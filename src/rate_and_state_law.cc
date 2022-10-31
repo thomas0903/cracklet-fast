@@ -386,11 +386,21 @@ void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
 void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,SpatialDirection dir) {
   
   UInt n_ele = D.size();
+  CrackProfile * stresses = datas[_top_dynamic_stress];
   
   for (UInt i = 0; i < n_ele; ++i) {
     (*dot_u_top)[i*3+dir] = (*dot_u_top)[i*3+dir] + 0.5*perturbation[i];
     (*dot_u_bot)[i*3+dir] = (*dot_u_bot)[i*3+dir] - 0.5*perturbation[i];
+
+    Real new_rate = (*dot_u_top)[i*3+dir] - (*dot_u_bot)[i*3+dir];
+    
+    Real tractions = (*stresses)[i*3+2] - accoust*(*dot_u_top)[i*3+2];
+    
+    phi[i] = formulation->getStableState(tractions,sigma_0,new_rate,a[i],b[i],D[i],f_0[i],v_star[i],phi_star[i]);
+    if (phi[0]<0)
+      cRacklet::error("The amplitude of the perturbation patch implies negative value of phi !");
   }
+  
 }
 
 /* -------------------------------------------------------------------------- */
