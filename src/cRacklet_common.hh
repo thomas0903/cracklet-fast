@@ -44,6 +44,8 @@
 typedef unsigned int UInt;
 typedef size_t Idx;
 typedef double Real;
+/// Help to use names for directions when calling the dumpers
+enum SpatialDirection { _x = 0, _y = 1, _z = 2 };
 //Default stable time step parameter beta such as c_s*dt = beta*dx
 static const double CS_DT_OVER_DX=0.2;
 namespace cRacklet {

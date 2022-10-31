@@ -48,9 +48,6 @@
 #include <fstream>
 /* -------------------------------------------------------------------------- */
 
-/// Help to use names for directions when calling the dumpers
-enum SpatialDirection { _x = 0, _y = 1, _z = 2 };
-
 // Structure used to compute field variation across the interface
 struct InterfaceFields{
   

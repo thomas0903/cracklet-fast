@@ -167,6 +167,11 @@ public:
   /** set the state variable such that frictional strengths equate current interface tractions (if possible)
    */
   void setStableState();
+  /** perturbe the velocity adding a vector to it
+      @param perturbation : perturbation vector
+      @param dir : direction of the perturbation (_x or _z)
+   */
+  void perturbVelocity(std::vector<Real> perturbation,SpatialDirection dir);
   /** insert gaussian perturbation patch in the velocity field
    */
   void insertPerturbationPatch(std::vector<UInt> patch_limits, Real new_rate);

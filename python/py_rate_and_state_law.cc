@@ -63,10 +63,11 @@ void register_rate_and_state_law(py::module& mod) {
     .def("computeNextAverageVelocity",&RateAndStateLaw::computeNextAverageVelocity,
 	 "Compute the interface conditions but do not update them! (Used in pseudo-velocity driven systems) and return the average velocity of the next (fictious) step.")
     .def("perturbState",[](RateAndStateLaw & self, Real epsilon, Real k) {self.perturbState(epsilon,k);},
-	 "perturb the state variable by adding a sinusoidale perturbation")
+	 "Perturb the state variable by adding a sinusoidal perturbation")
     .def("perturbState",[](RateAndStateLaw & self, std::vector<Real> perturbation) {self.perturbState(perturbation);},
-	 "perturbe the state variable by adding a vector to it")
+	 "Perturb the state variable by adding a vector to it")
     .def("setStableState", &RateAndStateLaw::setStableState, "Set the state variable such that frictional strengths equate current interface tractions")
+    .def("perturbVelocity", &RateAndStateLaw::perturbVelocity, " Perturb the sliding velocity field (in a given direction) by adding half of a vector to the top velocity and half is substracted from the bottom")
     .def("insertPerturbationPatch",&RateAndStateLaw::insertPerturbationPatch,
 	 py::arg("patch_limits"),py::arg("new_rate"),
 	 "Insert gaussian perturbation patch in the velocity field")

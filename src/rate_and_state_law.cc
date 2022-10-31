@@ -381,6 +381,18 @@ void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
     phi[i] += perturbation[i];
   }
 }
+
+/* -------------------------------------------------------------------------- */
+void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,SpatialDirection dir) {
+  
+  UInt n_ele = D.size();
+  
+  for (UInt i = 0; i < n_ele; ++i) {
+    (*dot_u_top)[i*3+dir] = (*dot_u_top)[i*3+dir] + 0.5*perturbation[i];
+    (*dot_u_bot)[i*3+dir] = (*dot_u_bot)[i*3+dir] - 0.5*perturbation[i];
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::setStableState() {
 
