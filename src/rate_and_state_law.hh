@@ -193,7 +193,11 @@ public:
   /** Method used in restart framework
    */
   void restart(bool pausing=false, UInt nele_2d=0);
-    
+
+  /** Disable the radiation damping term!
+   */
+  void disableRadiationDamping(){accoust=0;};
+  
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 
   void computeSteadyStateSliding();

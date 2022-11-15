@@ -79,6 +79,8 @@ void register_rate_and_state_law(py::module& mod) {
     .def("insertSkewedPerturbation",[](RateAndStateLaw & self, std::vector<Real> std_dev, std::vector<Real> amplitude, std::vector<Real> alpha, std::vector<Real> rel_loc) {self.insertSkewedPerturbation(std_dev,amplitude,alpha,rel_loc);},
 	 "Insert a skewed perturbation in the velocity field. The maximum of the perturbation is given by the amplitude")
     .def("restart",&RateAndStateLaw::restart,
-	 "Method used in restart framework");
+	 "Method used in restart framework")
+    .def("disableRadiationDamping",&RateAndStateLaw::disableRadiationDamping,
+	 "Set the radiation damping term to 0! Still requires proper testing");
 }
 } // namespace cracklet
