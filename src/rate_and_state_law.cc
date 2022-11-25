@@ -384,20 +384,30 @@ void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
 
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,SpatialDirection dir) {
+
+  std::cout << "Perturbing the velocity" << std::endl;
   
   UInt n_ele = D.size();
   CrackProfile * stresses = datas[_top_dynamic_stress];
+
+  UInt idx_V0 = 0;
+  // If dir is _z, then the correction for V_0 is 1 and not 2
+  if(dir==2){
+    idx_V0 = 1;
+  }
   
   for (UInt i = 0; i < n_ele; ++i) {
-    (*dot_u_top)[i*3+dir] = (*dot_u_top)[i*3+dir] + 0.5*perturbation[i];
-    (*dot_u_bot)[i*3+dir] = (*dot_u_bot)[i*3+dir] - 0.5*perturbation[i];
 
-    Real new_rate = (*dot_u_top)[i*3+dir] - (*dot_u_bot)[i*3+dir];
+    // Get the actual velocity jump and add V_0
+    Real new_rate = (*shear_velo_jump)[i] + V_0[i*2+idx_V0] + perturbation[i];
     
-    Real tractions = (*stresses)[i*3+2] - accoust*(*dot_u_top)[i*3+2];
+    (*dot_u_top)[i*3+dir] = 0.5*(new_rate-V_0[i*2+idx_V0]);
+    (*dot_u_bot)[i*3+dir] = -0.5*(new_rate-V_0[i*2+idx_V0]);
+    
+    Real tractions = (*stresses)[i*3+dir] - accoust*(new_rate-V_0[i*2+idx_V0])/2;    
     
     phi[i] = formulation->getStableState(tractions,sigma_0,new_rate,a[i],b[i],D[i],f_0[i],v_star[i],phi_star[i]);
-    if (phi[0]<0)
+    if (phi[i]<0)
       cRacklet::error("The amplitude of the perturbation patch implies negative value of phi !");
   }
   

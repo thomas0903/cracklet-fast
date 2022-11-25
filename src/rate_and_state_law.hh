@@ -172,7 +172,7 @@ public:
       @param dir : direction of the perturbation (_x or _z)
    */
   void perturbVelocity(std::vector<Real> perturbation,SpatialDirection dir);
-  /** insert gaussian perturbation patch in the velocity field
+  /** insert a perturbation in the velocity field and compute the state variable such that the interface is in equilibrium
    */
   void insertPerturbationPatch(std::vector<UInt> patch_limits, Real new_rate);
   /** insert gaussian perturbation in the velocity field 
