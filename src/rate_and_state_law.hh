@@ -194,9 +194,12 @@ public:
    */
   void restart(bool pausing=false, UInt nele_2d=0);
 
+  /** Scale the radiation damping by a factor!
+   */
+  void scaleRadiationDamping(Real factor){accoust=accoust*factor;};
   /** Disable the radiation damping term!
    */
-  void disableRadiationDamping(){accoust=0;};
+  void disableRadiationDamping(){scaleRadiationDamping(0);};
   
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 

@@ -80,6 +80,8 @@ void register_rate_and_state_law(py::module& mod) {
 	 "Insert a skewed perturbation in the velocity field. The maximum of the perturbation is given by the amplitude")
     .def("restart",&RateAndStateLaw::restart,
 	 "Method used in restart framework")
+    .def("scaleRadiationDamping",&RateAndStateLaw::scaleRadiationDamping,
+	 "Scale the radiation damping term by a factor! Still requires proper testing")
     .def("disableRadiationDamping",&RateAndStateLaw::disableRadiationDamping,
 	 "Set the radiation damping term to 0! Still requires proper testing");
 }
