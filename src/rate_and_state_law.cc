@@ -288,7 +288,6 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
   
   for (UInt i = 0; i < n_ele; ++i) {     
-
     Real V0 = sqrt(V_0[i*2+0]*V_0[i*2+0]+V_0[i*2+1]*V_0[i*2+1]);
     
     Real delta_cf,K;
@@ -326,6 +325,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
 	  converg_v = delta_v/rate;
 	  converg_cf = delta_cf;
 	  n += 1;
+
 	}
 	new_phi += (*state_evol)(rate, new_phi, D[i], delta_t/(Real)(nb_t_stp));
       }
@@ -385,11 +385,12 @@ void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,SpatialDirection dir) {
 
-  std::cout << "Perturbing the velocity" << std::endl;
+  std::cout << "Adding a perturbation to the velocity field" << std::endl;
   
   UInt n_ele = D.size();
-  CrackProfile * stresses = datas[_top_dynamic_stress];
-
+  // Get the stresses for the component of choice (includes the far field and the convolution)
+  CrackProfile shear_stresses = stresses->getStridedPart(3,dir);
+  
   UInt idx_V0 = 0;
   // If dir is _z, then the correction for V_0 is 1 and not 2
   if(dir==2){
@@ -397,16 +398,18 @@ void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,SpatialDire
   }
   
   for (UInt i = 0; i < n_ele; ++i) {
-
+    
     // Get the actual velocity jump and add V_0
-    Real new_rate = (*shear_velo_jump)[i] + V_0[i*2+idx_V0] + perturbation[i];
+    Real new_rate = (*dot_u_top)[i*3+dir] - (*dot_u_bot)[i*3+dir] + V_0[i*2+idx_V0] + perturbation[i];
     
     (*dot_u_top)[i*3+dir] = 0.5*(new_rate-V_0[i*2+idx_V0]);
     (*dot_u_bot)[i*3+dir] = -0.5*(new_rate-V_0[i*2+idx_V0]);
     
-    Real tractions = (*stresses)[i*3+dir] - accoust*(new_rate-V_0[i*2+idx_V0])/2;    
+    Real tractions = shear_stresses[i] - accoust*(new_rate-V_0[i*2+idx_V0])/2;
     
     phi[i] = formulation->getStableState(tractions,sigma_0,new_rate,a[i],b[i],D[i],f_0[i],v_star[i],phi_star[i]);
+
+      
     if (phi[i]<0)
       cRacklet::error("The amplitude of the perturbation patch implies negative value of phi !");
   }
