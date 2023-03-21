@@ -70,6 +70,12 @@ if(CONSTANT_CRACK_SPEED)
   add_subdirectory(cst_speed)
 endif()
 
+option(COHESIVE_LAW_VISCOELASTIC "Testing viscoelastic cohesive law" ON)
+
+if(COHESIVE_LAW_VISCOELASTIC)
+  add_subdirectory(cohesive_law_viscoelastic)
+endif()
+
 if(CRACKLET_PYTHON_INTERFACE)
   option(TEST_PYTHON_INTERFACE "Testing python interface" ON)
   if(TEST_PYTHON_INTERFACE)

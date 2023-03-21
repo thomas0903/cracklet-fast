@@ -102,6 +102,8 @@ protected:
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */
   inline void computeShearVelocities(Real strength, UInt elem);
+  /** Compute shear velocities in case of relative slip */
+  inline void computeIndepShearVelocities(Real strength, UInt elem);
   /** Compute velocities in the case of contact at crack type */
   inline void computeContactVelocities(UInt ix, UInt iz);
 
