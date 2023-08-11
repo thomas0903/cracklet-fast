@@ -4,5 +4,7 @@
 *classes
 *.pdf
 build/
+build_debug/
 .ipynb_checkpoints
 *.ipynb
+*.cache/

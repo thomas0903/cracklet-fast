@@ -31,10 +31,12 @@
  * this program. If not, see <http://www.gnu.org/licenses/>.
  */
 /* -------------------------------------------------------------------------- */
+#include <limits>
 #include <math.h>
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <vector>
 
 #include "cRacklet_common.hh"
@@ -50,8 +52,13 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   }
 
   Real rate = (*velocities[0])[i * dim + 1] - (*velocities[1])[i * dim + 1];
+  Real new_rate = 0.;
   temp_veloc[0] = (*velocities[0])[i * dim + 1];
   temp_veloc[1] = (*velocities[1])[i * dim + 1];
+
+  // temp_veloc[0] = cs[0]/(mu[0]*eta[0]) * (cmpted_stress[0]-nor_strength[i]);
+  // temp_veloc[1] = cs[1]/(mu[1]*eta[1]) * (nor_strength[i] -
+  // cmpted_stress[1]); rate = temp_veloc[0] - temp_veloc[1];
 
   Real converg_v = 1.0;
   Real converg_s = 1.0;
@@ -61,9 +68,15 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   Real delta_s_0, delta_s_1, K;
   Real m = 0;
   Real local_strength, tangent;
+  Real new_strength = 0.;
+  Real max_rate = std::numeric_limits<Real>::max();
+  if (formulation->isLimiting()){
+    max_rate = lim_velocity[i];
+  }
   // partial derivatives of objective functions
   Real df0_dv0, df1_dv1;
   Real det_J;
+  Real alpha_0, alpha_1;
 
   // multivariate Newton method to compute velocities
   while ((!cRacklet::has_converged(converg_v))) {
@@ -75,19 +88,42 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     tangent = formulation->getTangent(
         max_nor_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
 
+    alpha_0 = mu[0] * eta[0] / cs[0];
+    alpha_1 = mu[1] * eta[1] / cs[1];
     df0_dv0 = -tangent - mu[0] * eta[0] / cs[0];
     df1_dv1 = -tangent - mu[1] * eta[1] / cs[1];
-    det_J = df0_dv0 * df1_dv1 - tangent * tangent;
+    // det_J = df0_dv0 * df1_dv1 - tangent * tangent;
+    det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
 
-    delta_s_0 = cmpted_stress[0] - local_strength -
-                mu[0] * eta[0] * temp_veloc[0] / cs[0];
-    delta_s_1 = local_strength - cmpted_stress[1] -
-                mu[1] * eta[1] * temp_veloc[1] / cs[1];
+    // delta_s_0 = cmpted_stress[0] - local_strength -
+    //             mu[0] * eta[0] * temp_veloc[0] / cs[0];
+    delta_s_0 = cmpted_stress[0] - local_strength - temp_veloc[0] * alpha_0;
+    // delta_s_1 = local_strength - cmpted_stress[1] -
+    //            mu[1] * eta[1] * temp_veloc[1] / cs[1];
+    delta_s_1 = local_strength - cmpted_stress[1] - temp_veloc[1] * alpha_1;
 
-    delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
+    // delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
+    delta_v_0 = -tangent * (cmpted_stress[0] - cmpted_stress[1] -
+                            temp_veloc[0] * alpha_0 - temp_veloc[1] * alpha_1) -
+                alpha_1 * (delta_s_0);
     delta_v_0 /= det_J;
-    delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
+    // delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
+    delta_v_1 = -tangent * (cmpted_stress[0] - cmpted_stress[1] -
+                            temp_veloc[0] * alpha_0 - temp_veloc[1] * alpha_1) -
+                alpha_0 * (delta_s_1);
     delta_v_1 /= det_J;
+
+    new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
+    new_strength = formulation->getStrength(
+        max_nor_strength[i] * (1 - this->op_eq[i]), new_rate, lim_velocity[i]);
+    while (new_strength > 2. * local_strength || new_rate >= max_rate) {
+      delta_v_0 /= 2.;
+      delta_v_1 /= 2.;
+      new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
+      new_strength =
+          formulation->getStrength(max_nor_strength[i] * (1 - this->op_eq[i]),
+                                   new_rate, lim_velocity[i]);
+    }
 
     temp_veloc[0] -= delta_v_0;
     temp_veloc[1] -= delta_v_1;
@@ -102,6 +138,10 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     m += 1;
 
     if (m > 5000) {
+      std::cout << "Strength : " << local_strength << std::endl;
+      std::cout << "Tangent : " << tangent << std::endl;
+      std::cout << "Rate : " << rate << std::endl;
+      std::cout << "op_eq : " << this->op_eq[i] << std::endl;
       std::cout << "Normal..." << std::endl;
       std::cout << "Delta v : " << delta_v_0 << ", " << delta_v_1 << std::endl;
       std::cout << "Delta s : " << delta_s_0 << ", " << delta_s_1 << std::endl;
