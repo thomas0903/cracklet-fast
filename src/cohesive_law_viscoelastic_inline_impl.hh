@@ -31,12 +31,12 @@
  * this program. If not, see <http://www.gnu.org/licenses/>.
  */
 /* -------------------------------------------------------------------------- */
-#include <limits>
 #include <math.h>
 
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <vector>
 
 #include "cRacklet_common.hh"
@@ -70,7 +70,7 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   Real local_strength, tangent;
   Real new_strength = 0.;
   Real max_rate = std::numeric_limits<Real>::max();
-  if (formulation->isLimiting()){
+  if (formulation->isLimiting()) {
     max_rate = lim_velocity[i];
   }
   // partial derivatives of objective functions
@@ -268,9 +268,16 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     Real delta_s_0, delta_s_1, K;
     Real m = 0;
     Real tangent;
+    Real new_strength = 0.;
+    Real new_rate = 0.;
+    Real max_rate = std::numeric_limits<Real>::max();
+    if (formulation->isLimiting()) {
+      max_rate = lim_velocity[i];
+    }
     // partial derivatives of objective functions
     Real df0_dv0, df1_dv1;
     Real det_J;
+    Real alpha_0, alpha_1;
 
     // multivariate Newton method to compute velocities
     while ((!cRacklet::has_converged(converg_v))) {  //&&(is_good)) {
@@ -283,22 +290,71 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
       tangent = formulation->getTangent(max_shr_strength[i] * (1 - op_eq[i]),
                                         rate, lim_velocity[i]);
 
-      df0_dv0 = -tangent - mu[0] / cs[0];
-      df1_dv1 = -tangent - mu[1] / cs[1];
-      det_J = df0_dv0 * df1_dv1 - tangent * tangent;
+//       df0_dv0 = -tangent - mu[0] / cs[0];
+//       df1_dv1 = -tangent - mu[1] / cs[1];
+//       det_J = df0_dv0 * df1_dv1 - tangent * tangent;
+// 
+//       delta_s_0 = dyn_stress[0] - local_strength - mu[0] * shr_veloc[0] / cs[0];
+//       delta_s_1 = local_strength - dyn_stress[1] - mu[1] * shr_veloc[1] / cs[1];
+// 
+//       delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
+//       delta_v_0 /= det_J;
+//       delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
+//       delta_v_1 /= det_J;
+// 
+//       shr_veloc[0] -= delta_v_0;
+//       shr_veloc[1] -= delta_v_1;
+// 
+//       rate = shr_veloc[0] - shr_veloc[1];
 
-      delta_s_0 = dyn_stress[0] - local_strength - mu[0] * shr_veloc[0] / cs[0];
-      delta_s_1 = local_strength - dyn_stress[1] - mu[1] * shr_veloc[1] / cs[1];
-
-      delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
-      delta_v_0 /= det_J;
-      delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
-      delta_v_1 /= det_J;
-
-      shr_veloc[0] -= delta_v_0;
-      shr_veloc[1] -= delta_v_1;
-
-      rate = shr_veloc[0] - shr_veloc[1];
+       //
+       // Try to avoid floating point error and overshoot
+       //
+       alpha_0 = mu[0] / cs[0];
+       alpha_1 = mu[1] / cs[1];
+       df0_dv0 = -tangent - mu[0] / cs[0];
+       df1_dv1 = -tangent - mu[1] / cs[1];
+       // det_J = df0_dv0 * df1_dv1 - tangent * tangent;
+       det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
+ 
+       // delta_s_0 = cmpted_stress[0] - local_strength -
+       //             mu[0] * eta[0] * temp_veloc[0] / cs[0];
+       delta_s_0 = dyn_stress[0] - local_strength - shr_veloc[0] * alpha_0;
+       // delta_s_1 = local_strength - cmpted_stress[1] -
+       //            mu[1] * eta[1] * temp_veloc[1] / cs[1];
+       delta_s_1 = local_strength - dyn_stress[1] - shr_veloc[1] * alpha_1;
+ 
+       // delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
+       delta_v_0 = -tangent * (dyn_stress[0] - dyn_stress[1] -
+                               shr_veloc[0] * alpha_0 - shr_veloc[1] * alpha_1) -
+                   alpha_1 * (delta_s_0);
+       delta_v_0 /= det_J;
+       // delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
+       delta_v_1 = -tangent * (dyn_stress[0] - dyn_stress[1] -
+                               shr_veloc[0] * alpha_0 - shr_veloc[1] * alpha_1) -
+                   alpha_0 * (delta_s_1);
+       delta_v_1 /= det_J;
+ 
+       new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
+       new_strength =
+           formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
+                                    new_rate, lim_velocity[i]);
+       while (new_strength > 2. * local_strength || new_rate >= max_rate) {
+         delta_v_0 /= 2.;
+         delta_v_1 /= 2.;
+         new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
+         new_strength =
+             formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
+                                      new_rate, lim_velocity[i]);
+       }
+ 
+       shr_veloc[0] -= delta_v_0;
+       shr_veloc[1] -= delta_v_1;
+ 
+       rate = shr_veloc[0] - shr_veloc[1];
+       //
+       // End of alternative part
+       //
 
       // Here we add a fictional minimum for the rate as being 1 to avoid
       // problems when the rate is equal to 0
