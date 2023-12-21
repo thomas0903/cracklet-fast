@@ -281,6 +281,11 @@ void DataRegister::restart(bool pausing, UInt nele_2d) {
   CrackProfile * bot_velocities = datas[_bottom_velocities];
   DataRegister::restartData(bot_velocities->getValues(),"restart_bottom_velocities.cra",pausing, 3*nele_2d);
 
+  CrackProfile * top_loading = datas[_top_loading];
+  DataRegister::restartData(top_loading->getValues(),"restart_top_loading.cra",pausing, 3*nele_2d);
+  CrackProfile * bot_loading = datas[_bottom_loading];
+  DataRegister::restartData(bot_loading->getValues(),"restart_bottom_loading.cra",pausing, 3*nele_2d); 
+
 }
   
 /* -------------------------------------------------------------------------- */
