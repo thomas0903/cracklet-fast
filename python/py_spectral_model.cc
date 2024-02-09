@@ -93,6 +93,8 @@ void register_spectral_model(py::module& mod) {
 	 "Set the loading based on the norm, and the angles phi (in the plane x,y) and psi (in the plane,x,z)")
     .def("setLoadingFromVector",&SpectralModel::setLoadingFromVector,py::arg("loading"),
 	 "Set loading from a vector")
+    .def("perturbLoadingFromVector",&SpectralModel::perturbLoadingFromVector,py::arg("perturbation"),
+	 "Spatially perturb the loading such that loading(dim,x,z) += perturbation(dim,x,z)")
     .def("setLoadingShape",&SpectralModel::setLoadingShape,py::arg("shape"),
 	 "Spatial enveloppe to modifiy the loading shape")
     .def("incrementLoad",&SpectralModel::incrementLoad,py::arg("increment"),py::arg("loading_direction"),

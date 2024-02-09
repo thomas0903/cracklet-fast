@@ -218,6 +218,10 @@ public:
   /** Spatial enveloppe to modifiy the loading shape
       @param shape : (array<Real>) spatial profile of the loading
   */
+  void perturbLoadingFromVector(std::vector<Real> perturbation);
+  /** Spatially perturb the loading such that loading(dim,x,z) += perturation(dim,x,z)
+      @param shape : (array<Real>) spatial profile of the loading perturbation
+  */
   void setLoadingShape(std::vector<Real> shape);
   // Increment uniformly the load in a given direction
   void incrementLoad(Real increment,UInt loading_direction);
