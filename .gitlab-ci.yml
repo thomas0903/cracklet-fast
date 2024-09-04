@@ -152,12 +152,3 @@ pages:
       - public
   only:
     - master
-
-# SAST https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/templates/Jobs/SAST.gitlab-ci.yml
-flawfinder-sast:
-  rules:
-    - if: $CI_COMMIT_BRANCH
-      exists:
-        - '**/*.c'
-        - '**/*.cpp'
-        - '**/*.cc'
