@@ -383,7 +383,7 @@ void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
 }
 
 /* -------------------------------------------------------------------------- */
-void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,SpatialDirection dir) {
+void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,UInt dir) {
 
   std::cout << "Adding a perturbation to the velocity field" << std::endl;
   
