@@ -1,7 +1,7 @@
 /**
  * @file   mode_II_slip_weakening.cc
  * @author Fabian Barras <fabian.barras@epfl.ch>
- * @date   Mon Apr 30 18:47:26 2018
+ * @date   Mon Mar 19 15:47:26 2018
  *
  * @brief  Mode-II cract tip equation of motion
  *
@@ -35,6 +35,7 @@
 #include "simulation_driver.hh"
 #include "interfacer.hh"
 #include "cohesive_law.hh"
+#include "cohesive_law_all.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
 #include "data_dumper.hh"
@@ -54,7 +55,6 @@ int main(int argc, char *argv[]){
   std::cout << "./mode_II_slip_weakening <output_folder_name> <nb_ele_x> <nb_time_steps>" << std::endl;
   
   std::string output_folder=argv[1];
-   
   // Geometry description
   UInt nb_time_steps = std::atoi(argv[3]); 
   UInt nex = std::atoi(argv[2]); 
@@ -77,8 +77,7 @@ int main(int argc, char *argv[]){
   Real max_n_str = 5e6;
   Real max_s_str = 5e6;
   Real G_length = crit_n_open*max_n_str/(load*load*M_PI)*E/(1-nu*nu);
-  //Real G_length = 2*mu*crit_n_open*max_n_str/(load*load*M_PI);
-  
+
   Real dom_sizex = 15*G_length;
   Real dx = dom_sizex/(Real)(nex);
 
@@ -86,7 +85,7 @@ int main(int argc, char *argv[]){
    
   std::string sim_name = "Mode-II crack tip equation of motion";
 
-  std::cout << "./mode_II_rate_and_state " 
+  std::cout << "./Mode-II crack tip equation of motion " 
 	    << "output folder: " << output_folder << " " 
 	    << "nb_elements alog x: " << nex << " "
 	    << "nb_time_steps: " << nb_time_steps << " "
@@ -100,14 +99,14 @@ int main(int argc, char *argv[]){
   UInt x_lap = 0.05*nex;
 
   SpectralModel * model;
-    
+  
   model = new SpectralModel(nex, 0, dom_sizex,
 				nu, E, cs, tcut,
 				sim_name, output_folder);      
-  
+
   SimulationDriver sim_driver(*model);
-   
-  Interfacer<_linear_coupled_cohesive> interfacer(*model);   
+
+  Interfacer<_coupled_cohesive> interfacer(*model);   
 
   DataRegister::registerParameter("critical_normal_opening",crit_n_open);
   DataRegister::registerParameter("critical_shear_opening",crit_s_open);
@@ -115,26 +114,29 @@ int main(int argc, char *argv[]){
   DataRegister::registerParameter("max_shear_strength",max_s_str);
   interfacer.createUniformInterface();
   //  interfacer.createThroughCrack(0.,crack_size);
-  interfacer.createThroughCrack((dom_sizex-crack_size)/2.,(dom_sizex+crack_size)/2.);
-    
+  interfacer.createThroughCrack((dom_sizex-crack_size)/2.,(dom_sizex+crack_size)/2.);    
   //  interfacer.createThroughWall(0.95*dom_sizex,dom_sizex);
 
-  CohesiveLaw& cohesive_law = dynamic_cast<CohesiveLaw&>((model->getInterfaceLaw()));
+  CohesiveLawAll& cohesive_law = dynamic_cast<CohesiveLawAll&>((model->getInterfaceLaw()));
+  
   cohesive_law.preventSurfaceOverlapping(NULL);
-    
+
+  // Linear slip weakening law
+  cohesive_law.initRegularFormulation();
+
   sim_driver.initConstantLoading(load, psi, phi);
     
   /* -------------------------------------------------------------------------- */
   //Set-up simulation  outputs
      
   DataDumper dumper(*model);
-  
+
   //dumper.initDumper("ST_Diagram_nor_velo_jump.cra", _normal_velocity_jumps, 1.0, 1, 0, _binary);
   //dumper.initVectorDumper("ST_Diagram_nor_tractions.cra", _interface_tractions, 1, 1.0, 1, 0, _binary);
-  dumper.initVectorDumper("ST_Diagram_top_z_velo.cra", _top_velocities, 0, 1.0, 1, 0, _binary);
-  dumper.initVectorDumper("ST_Diagram_top_z_displ.cra", _top_displacements, 0, 1.0, 1, 0, _binary);
-  dumper.initVectorDumper("ST_Diagram_shear_stress.cra", _interface_tractions, 0, 1.0, 1, 0, _binary);
-  dumper.initDumper("ST_Diagram_id.cra", _id_crack, 1.0, 1, 0, _binary);
+  dumper.initVectorDumper("ST_Diagram_top_z_velo.cra", _top_velocities, 0, 1.0, 1, 0, _text);
+  dumper.initVectorDumper("ST_Diagram_top_z_displ.cra", _top_displacements, 0, 1.0, 1, 0, _text);
+  dumper.initVectorDumper("ST_Diagram_shear_stress.cra", _interface_tractions, 0, 1.0, 1, 0, _text);
+  dumper.initDumper("ST_Diagram_id.cra", _id_crack, 1.0, 1, 0, _text);
 
   /* -------------------------------------------------------------------------- */
     
@@ -144,7 +146,7 @@ int main(int argc, char *argv[]){
 
     sim_driver.solveStep();
     x_tip = model->getCrackTipPosition(nex/2,nex);
-          
+
     if (t%10==0){
       dumper.dumpAll();
     }
@@ -159,6 +161,7 @@ int main(int argc, char *argv[]){
     }
 
     ++t;
+    
   }
   delete model;
   return 0;
