@@ -24,3 +24,7 @@ The following publications have been made possible with cRacklet:
 - `Lebihain, M., Roch, T., Violay, M., & Molinari, J.-F. (2021). Earthquake Nucleation Along Fault With Heterogeneous Weakening Rate. Geophysical Research Letters, 48 e2021GL094901. <https://doi.org/10.1029/2021GL094901>`_
 
 - `Roch, T., Brener, E. A., Molinari, J.-F., & Bouchbinder, E. (2022). Velocity-driven frictional sliding: Coarsening and steady-state pulse trains. Journal of the Mechanics and Physics of Solids, 158, 104607. <https://doi.org/10.1016/j.jmps.2021.104607>`_
+
+- `Roch, T., Lebihain, M. & Molinari, J.-F. (2023). Dynamic crack-front deformation in cohesive materials. Physical Review Letters, 131(9)<https://doi.org/10.1103/PhysRevLett.131.096101>`_
+
+- `Pomyalov, A., Barras, F., Roch, T., Brener, E.A. & Bouchbinder, E. (2023). The dynamics of unsteady frictional slip pulses. Proceedings of the National Academy of Sciences, 120(34) e2309374120<https://doi.org/10.1073/pnas.230937412>`_

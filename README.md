@@ -182,6 +182,12 @@ The following publications have been made possible with cRacklet:
 
 - [Roch, T., Brener, E. A., Molinari, J.-F., & Bouchbinder, E. (2022). Velocity-driven frictional sliding: Coarsening and steady-state pulses. Journal of the Mechanics and Physics of Solids, 128, 104607](https://doi.org/10.1016/j.jmps.2021.104607)
 
+- [Roch, T., Lebihain, M. & Molinari, J.-F. (2023). Dynamic crack-front deformation in cohesive materials. Physical Review Letters, 131(9)](https://doi.org/10.1103/PhysRevLett.131.096101)
+
+- [Pomyalov, A., Barras, F., Roch, T., Brener, E.A. & Bouchbinder, E. (2023). The dynamics of unsteady frictional slip pulses. Proceedings of the National Academy of Sciences, 120(34) e2309374120](https://doi.org/10.1073/pnas.230937412)
+
+
+
                                                                                                   
                         ´.-,,,...´´                                                                     
                        .,,,,,,,-----,,,....´´                                                           
