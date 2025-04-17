@@ -44,6 +44,13 @@ void CohesiveLawAll::initRegularFormulationCoulomb(Real pressure, Real mus, Real
 }
 
 /* -------------------------------------------------------------------------- */
+void CohesiveLawAll::initRestrengtheningFormulation(Real re_factor, Real re_factor_2) {
+    this->re_factor = re_factor;
+    this->re_factor_2 = re_factor_2;
+    formulation = std::make_shared<RestrengtheningCohesiveFormulation>();
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLawAll::initDualFormulation(Real nor_op_factor, Real shr_op_factor,
 Real nor_str_factor, Real shr_str_factor) {
   this->nor_op_factor = nor_op_factor;
@@ -61,10 +68,31 @@ void CohesiveLawAll::initTanhFormulation(Real center, Real smoothing) {
 }
 
 /* -------------------------------------------------------------------------- */
+void CohesiveLawAll::initSmoothFormulation(Real smoothing) {
+  this->smoothing = smoothing;
+  formulation = std::make_shared<SmoothCohesiveFormulation>();  
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLawAll::initSmoothDualFormulation(Real nor_op_factor, Real shr_op_factor,
+Real nor_str_factor, Real shr_str_factor) {
+  this->nor_op_factor = nor_op_factor;
+  this->shr_op_factor = shr_op_factor;
+  this->nor_str_factor = nor_str_factor;
+  this->shr_str_factor = shr_str_factor;
+  formulation = std::make_shared<SmoothDualCohesiveFormulation>();
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLawAll::initMultiFormulation(std::vector<double> op_list, std::vector<double> str_list) {
   this->op_list = op_list;
   this->str_list = str_list;
   formulation = std::make_shared<MultiCohesiveFormulation>();
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLawAll::initStepFormulation() {
+  formulation = std::make_shared<StepCohesiveFormulation>();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -105,7 +133,7 @@ void CohesiveLawAll::computeInitialVelocities() {
     for (UInt i = 0; i < n_ele[0]; ++i) {
       for (UInt j = 0; j < n_ele[1]; ++j) {
 	
-	(*stresses[side])[(i*dim+1)+j*n_ele[0]*dim] = (*loads[side])[(i*dim+1)+j*n_ele[0]*dim];
+	      (*stresses[side])[(i*dim+1)+j*n_ele[0]*dim] = (*loads[side])[(i*dim+1)+j*n_ele[0]*dim];
       }
     }
   }
@@ -168,11 +196,11 @@ void CohesiveLawAll::computeVelocities(){
       
       Real trac = (*stresses[0])[(i*dim+1)+j*n_ele[0]*dim] - mu[0]*eta[0]* (*velocities[0])[(i*dim+1)+j*n_ele[0]*dim]/cs[0];
       if ((nor_strength[i+n_ele[0]*j] < trac)||(nor_strength[i+n_ele[0]*j]==0)) {
-	computeIndepNormalVelocities(i,j);
+	      computeIndepNormalVelocities(i,j);
       }
       else {
-	(*intfc_trac)[(i*dim+1)+j*n_ele[0]*dim] = trac;
-	computeShearVelocities(shr_strength[i+n_ele[0]*j], i+j*n_ele[0]);
+        (*intfc_trac)[(i*dim+1)+j*n_ele[0]*dim] = trac;
+        computeShearVelocities(shr_strength[i+n_ele[0]*j], i+j*n_ele[0]);
       }
     }
   }

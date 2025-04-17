@@ -56,13 +56,22 @@ public:
   void initRegularFormulation();
   /** regular slip weakening law with coulomb contact*/
   void initRegularFormulationCoulomb(Real pressure, Real mus, Real mud);
+  /** restrengtheningslip weakening law*/
+  void initRestrengtheningFormulation(Real re_factor, Real re_factor_2);
   /** dual-scale slip weakening law*/
   void initDualFormulation(Real nor_op_factor, Real shr_op_factor, 
   Real nor_str_factor, Real shr_str_factor);
+  /** dual-scale smooth slip weakening law*/
+  void initSmoothDualFormulation(Real nor_op_factor, Real shr_op_factor, 
+  Real nor_str_factor, Real shr_str_factor);
   /** tanh smoothing between the maximum and residul strength */
   void initTanhFormulation(Real center, Real smoothing);
+  /** halg tanh smoothing between the maximum and residul strength */
+  void initSmoothFormulation(Real smoothing);
   /** multi-scale slip weakening law */
   void initMultiFormulation(std::vector<double> op_list, std::vector<double> str_list);
+  /** step slip weakening law */
+  void initStepFormulation();
 
   /** Initialize interface fields */
   void initInterfaceConditions();
@@ -94,6 +103,8 @@ public:
   inline static Real shr_op_factor;
   inline static Real nor_str_factor;
   inline static Real shr_str_factor;
+  inline static Real re_factor;
+  inline static Real re_factor_2;
   inline static Real center;
   inline static Real smoothing;
   inline static std::vector<double> op_list;

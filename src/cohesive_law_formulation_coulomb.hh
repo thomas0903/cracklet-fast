@@ -43,8 +43,8 @@ struct CohesiveCoulombFormulation {
     }
     
     else {
-    id_crack = 1;
-    coeff = cf_s - (cf_s - cf_d) * aux;
+      id_crack = 1;
+      coeff = cf_s - (cf_s - cf_d) * aux;
     }
     return coeff;
 
