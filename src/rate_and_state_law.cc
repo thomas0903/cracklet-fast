@@ -288,6 +288,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
   
   for (UInt i = 0; i < n_ele; ++i) {     
+
     Real V0 = sqrt(V_0[i*2+0]*V_0[i*2+0]+V_0[i*2+1]*V_0[i*2+1]);
     
     Real delta_cf,K;
@@ -325,7 +326,6 @@ void RateAndStateLaw::updateInterfaceConditions() {
 	  converg_v = delta_v/rate;
 	  converg_cf = delta_cf;
 	  n += 1;
-
 	}
 	new_phi += (*state_evol)(rate, new_phi, D[i], delta_t/(Real)(nb_t_stp));
       }

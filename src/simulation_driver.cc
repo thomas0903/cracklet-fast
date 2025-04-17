@@ -36,7 +36,7 @@
 SimulationDriver::SimulationDriver(SpectralModel & model_to_drive,
 				   Real target_speed, Real crack_start)
   : model(model_to_drive) { 
-
+  
   this->target_crack_speed=target_speed;
   double new_beta = this->adjustStableTimeStep();
   nb_t_by_elem=1/(new_beta*target_crack_speed);
@@ -350,7 +350,6 @@ void SimulationDriver::launchCrack(Real crack_start, Real launched_size,
     x_tip = model.getCrackTipPosition(x_start,model.getNbElements()[0]);
     
     if (model.getCurrentTimeStep()%every_t==0) {
-
       if (((x_tip-x_tip_prev)>2)&&(x_tip_prev!=0.)) {
 	break;
       }
