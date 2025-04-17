@@ -87,7 +87,7 @@ int main(int argc, char *argv[]){
    
   std::string sim_name = "Mode-III crack tip equation of motion";
 
-  std::cout << "./mode_III_rate_and_state " 
+  std::cout << "./mode_III_slip_weakening " 
 	    << "output folder: " << output_folder << " " 
 	    << "nb_elements alog x: " << nex << " "
 	    << "nb_time_steps: " << nb_time_steps << " "
