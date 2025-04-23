@@ -157,14 +157,17 @@ struct DualCohesiveFormulation : public CohesiveFormulation {
   Real shr_op, Real max_nor_str, Real max_shr_str, Real res_nor_str, 
   Real res_shr_str, Real &nor_str, Real &shr_str){
     Real aux;
+    Real op;
     UInt id_crack;
-    Real nor_op_factor = CohesiveLawAll::nor_op_factor;
-    Real shr_op_factor = CohesiveLawAll::shr_op_factor;
-    Real nor_str_factor = CohesiveLawAll::nor_str_factor;
-    Real shr_str_factor = CohesiveLawAll::shr_str_factor;
+    Real int_shr_op = CohesiveLawAll::int_shr_op;
+    Real int_nor_op = CohesiveLawAll::int_nor_op;
+    Real int_shr_str = CohesiveLawAll::int_shr_str;
+    Real int_nor_str = CohesiveLawAll::int_nor_str;
 
     aux = sqrt((nor_op/crit_nor_op)*(nor_op/crit_nor_op)+
 		(shr_op/crit_shr_op)*(shr_op/crit_shr_op));
+
+    op = sqrt((nor_op*nor_op)+(shr_op*shr_op));
 
     if ((aux>=1)||(nor_str==res_nor_str)||(shr_str==res_shr_str)) {
 
@@ -178,16 +181,16 @@ struct DualCohesiveFormulation : public CohesiveFormulation {
       }
     }
 
-    else if (aux/shr_op_factor <= 1) {
+    else if (op/int_shr_op <= 1) {
       id_crack = 1;
-      nor_str = max_nor_str - (max_nor_str-res_nor_str*nor_str_factor)/(nor_op_factor)*aux;
-      shr_str = max_shr_str - (max_shr_str-res_shr_str*shr_str_factor)/(shr_op_factor)*aux;
+      nor_str = max_nor_str - (max_nor_str-int_nor_str)/int_nor_op*op;
+      shr_str = max_shr_str - (max_shr_str-int_shr_str)/int_shr_op*op;
     }
 
     else { //else if (aux < 1) 
       id_crack = 1;
-      shr_str = (res_shr_str*(1-shr_str_factor)/(1-shr_op_factor)) * (aux - 1) + res_shr_str;
-      nor_str = (res_nor_str*(1-nor_str_factor)/(1-nor_op_factor)) * (aux - 1) + res_nor_str;
+      shr_str = (res_shr_str - int_shr_str)*(op-crit_shr_op)/(crit_shr_op-int_shr_op) + res_shr_str;
+      nor_str = (res_nor_str - int_nor_str)*(op-crit_nor_op)/(crit_nor_op-int_nor_op) + res_nor_str;
     }
 
     return id_crack; 

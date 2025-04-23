@@ -57,8 +57,10 @@ public:
   /** restrengtheningslip weakening law*/
   void initRestrengtheningFormulation(Real re_factor, Real re_factor_2);
   /** dual-scale slip weakening law*/
-  void initDualFormulation(Real nor_op_factor, Real shr_op_factor, 
-  Real nor_str_factor, Real shr_str_factor);
+  // void initDualFormulation(Real nor_op_factor, Real shr_op_factor, 
+  // Real nor_str_factor, Real shr_str_factor);
+  void initDualFormulation(Real int_nor_op, Real int_shr_op, 
+    Real int_nor_str, Real int_shr_str);
   /** dual-scale smooth slip weakening law*/
   void initSmoothDualFormulation(Real nor_op_factor, Real shr_op_factor, 
   Real nor_str_factor, Real shr_str_factor);
@@ -101,6 +103,10 @@ public:
   inline static Real shr_op_factor;
   inline static Real nor_str_factor;
   inline static Real shr_str_factor;
+  inline static Real int_shr_op;
+  inline static Real int_nor_op;
+  inline static Real int_shr_str;
+  inline static Real int_nor_str;
   inline static Real re_factor;
   inline static Real re_factor_2;
   inline static Real center;

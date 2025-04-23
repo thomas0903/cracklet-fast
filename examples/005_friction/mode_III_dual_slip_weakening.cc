@@ -92,14 +92,16 @@ int main(int argc, char *argv[]){
   Real res_n_str = 0.25e6;
   Real res_s_str = 0.25e6;
   // Specific to the dual formulation
-  Real nor_op_factor = 0.02;
-  Real shr_op_factor = 0.02;
-  Real nor_str_factor = 8;
-  Real shr_str_factor = 8;
+  Real int_n_open = 1.0e-5;
+  Real int_s_open = 1.0e-5;
+  Real int_n_str = 2.0e6;
+  Real int_s_str = 2.0e6;
 
-  Real Gc = shr_op_factor*crit_s_open*(0.5*(max_s_str - shr_str_factor*res_s_str) + 
-    shr_str_factor*res_s_str - res_s_str) + 0.5*crit_s_open*(1-shr_op_factor)*
-    (shr_str_factor*res_s_str-res_s_str);  
+  Real Gc = (max_s_str - int_s_str)/2*int_s_open
+    + (int_s_str - res_s_str)*int_s_open
+    + (int_s_str - res_s_str)/2*(crit_s_open-int_s_open);
+
+  std::cout << "Gc: " << Gc << std::endl;
 
   Real G_length = 4*mu*Gc/(M_PI*std::pow(loads.back()-res_s_str, 2));
   
@@ -148,8 +150,8 @@ int main(int argc, char *argv[]){
   CohesiveLawAll& cohesive_law = dynamic_cast<CohesiveLawAll&>((model->getInterfaceLaw()));
   
   cohesive_law.preventSurfaceOverlapping(NULL);
-
-  cohesive_law.initDualFormulation(nor_op_factor, shr_op_factor, nor_str_factor, shr_str_factor);  
+  
+  cohesive_law.initDualFormulation(int_n_open, int_s_open, int_n_str, int_s_str);
     
   /* -------------------------------------------------------------------------- */
   //Set-up simulation  outputs
