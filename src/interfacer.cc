@@ -48,10 +48,6 @@ template void Interfacer<_weakening_rate_and_state>::createHeterogeneousRateandS
 template void Interfacer<_regularized_rate_and_state>::createHeterogeneousRateandStateIntfc(std::vector<Real> vec_D, std::vector<Real> vec_f0, std::vector<Real> vec_a, std::vector<Real> vec_b, std::vector<Real> vec_v_star, std::vector<Real> vec_phi_star);
 template void Interfacer<_regularized_weakening_rate_and_state>::createHeterogeneousRateandStateIntfc(std::vector<Real> vec_D, std::vector<Real> vec_f0, std::vector<Real> vec_a, std::vector<Real> vec_b, std::vector<Real> vec_v_star, std::vector<Real> vec_phi_star);
 
-// Homegeneous cohesive coulomb interfaces
-template void Interfacer<_cohesive_coulomb>::createHomogeneousCoulombIntfc();
-template void Interfacer<_dual_cohesive_coulomb>::createHomogeneousCoulombIntfc();
-
 template<FractureLawType F>
 void Interfacer<F>::createHomogeneousCoulombIntfc() {
   Real crit_nor_opening = DataRegister::getParameter<Real>("critical_normal_opening");

@@ -36,14 +36,11 @@
 #include "spectral_model.hh"
 #include "interface_law.hh"
 #include "rate_and_state_law.hh"
-#include "cohesive_law_coulomb.hh"
 /* -------------------------------------------------------------------------- */
 enum FractureLawType {
   _linear_coupled_cohesive,
   _coupled_cohesive,
   _viscoelastic_coupled_cohesive,
-  _cohesive_coulomb,
-  _dual_cohesive_coulomb,
   _rate_and_state,  
   _weakening_rate_and_state,
   _regularized_rate_and_state,

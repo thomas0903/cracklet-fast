@@ -36,14 +36,6 @@ void CohesiveLawAll::initRegularFormulation() {
 }
 
 /* -------------------------------------------------------------------------- */
-void CohesiveLawAll::initRegularFormulationCoulomb(Real pressure, Real mus, Real mud) {
-    this->pressure = pressure;
-    this->mus = mus;
-    this->mud = mud;
-    formulation = std::make_shared<CohesiveFormulationCoulomb>();
-}
-
-/* -------------------------------------------------------------------------- */
 void CohesiveLawAll::initRestrengtheningFormulation(Real re_factor, Real re_factor_2) {
     this->re_factor = re_factor;
     this->re_factor_2 = re_factor_2;

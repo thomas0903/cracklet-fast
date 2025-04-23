@@ -54,8 +54,6 @@ public:
 public:
   /** regular slip weakening law*/
   void initRegularFormulation();
-  /** regular slip weakening law with coulomb contact*/
-  void initRegularFormulationCoulomb(Real pressure, Real mus, Real mud);
   /** restrengtheningslip weakening law*/
   void initRestrengtheningFormulation(Real re_factor, Real re_factor_2);
   /** dual-scale slip weakening law*/
