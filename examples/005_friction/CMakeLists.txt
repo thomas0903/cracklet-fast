@@ -50,3 +50,5 @@ add_cracklet_simulation(mode_III_slip_weakening mode_III_slip_weakening.cc)
 add_cracklet_simulation(mode_III_dual_slip_weakening mode_III_dual_slip_weakening.cc)
 
 add_cracklet_simulation(mode_III_multi_slip_weakening mode_III_multi_slip_weakening.cc)
+
+add_cracklet_simulation(mode_III_restrengthening_slip_weakening mode_III_restrengthening_slip_weakening.cc)

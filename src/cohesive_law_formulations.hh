@@ -116,11 +116,17 @@ struct RestrengtheningCohesiveFormulation : public CohesiveFormulation {
   virtual inline Real getStrength(Real crit_nor_op, Real crit_shr_op, Real nor_op, Real shr_op, Real max_nor_str, 
   Real max_shr_str, Real res_nor_str, Real res_shr_str, Real &nor_str, Real &shr_str){
     Real aux;
+    Real aux2;
+    Real aux3;
     UInt id_crack;
-    Real re_factor = CohesiveLawAll::re_factor;
-    Real re_factor_2 = CohesiveLawAll::re_factor_2;
+    Real crit_op_2 = CohesiveLawAll::crit_op_2;
+    Real crit_op_3 = CohesiveLawAll::crit_op_3;
     aux = sqrt((nor_op/crit_nor_op)*(nor_op/crit_nor_op)+
 		(shr_op/crit_shr_op)*(shr_op/crit_shr_op));
+    aux2 = sqrt((nor_op/crit_op_2)*(nor_op/crit_op_2)+
+		(shr_op/crit_op_2)*(shr_op/crit_op_2));
+    aux3 = sqrt((nor_op/crit_op_3)*(nor_op/crit_op_3)+
+		(shr_op/crit_op_3)*(shr_op/crit_op_3));
 
     if (aux<1) {
       id_crack = 1;
@@ -128,13 +134,13 @@ struct RestrengtheningCohesiveFormulation : public CohesiveFormulation {
       shr_str = max_shr_str - (max_shr_str-res_shr_str)*aux;
     }
 
-    else if ((aux/re_factor)>=1 & (aux/re_factor_2)<1) {
+    else if ((aux2>=1) & (aux3<1)) {
       id_crack = 1;
-      nor_str = (max_nor_str - res_nor_str)/(crit_nor_op*(re_factor_2-re_factor))*(nor_op-crit_nor_op*re_factor)+res_nor_str;
-      shr_str = (max_shr_str - res_shr_str)/(crit_shr_op*(re_factor_2-re_factor))*(shr_op-crit_shr_op*re_factor)+res_shr_str;
+      nor_str = (max_nor_str - res_nor_str)/(crit_op_3 - crit_op_2)*(nor_op-crit_op_2)+res_nor_str;
+      shr_str = (max_shr_str - res_shr_str)/(crit_op_3 - crit_op_2)*(shr_op-crit_op_2)+res_shr_str;
     }
 
-    else if (aux/re_factor_2>=1) {
+    else if (aux3>=1) {
       id_crack = 2;
       nor_str = max_nor_str;
       shr_str = max_shr_str;

@@ -36,21 +36,11 @@ void CohesiveLawAll::initRegularFormulation() {
 }
 
 /* -------------------------------------------------------------------------- */
-void CohesiveLawAll::initRestrengtheningFormulation(Real re_factor, Real re_factor_2) {
-    this->re_factor = re_factor;
-    this->re_factor_2 = re_factor_2;
+void CohesiveLawAll::initRestrengtheningFormulation(Real crit_op_2, Real crit_op_3) {
+    this->crit_op_2 = crit_op_2;
+    this->crit_op_3 = crit_op_3;
     formulation = std::make_shared<RestrengtheningCohesiveFormulation>();
 }
-
-// /* -------------------------------------------------------------------------- */
-// void CohesiveLawAll::initDualFormulation(Real nor_op_factor, Real shr_op_factor,
-// Real nor_str_factor, Real shr_str_factor) {
-//   this->nor_op_factor = nor_op_factor;
-//   this->shr_op_factor = shr_op_factor;
-//   this->nor_str_factor = nor_str_factor;
-//   this->shr_str_factor = shr_str_factor;
-//   formulation = std::make_shared<DualCohesiveFormulation>();
-// }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawAll::initDualFormulation(Real int_nor_op, Real int_shr_op,
