@@ -317,6 +317,7 @@ struct MultiCohesiveFormulation : CohesiveFormulation {
   Real shr_op, Real max_nor_str, Real max_shr_str, Real res_nor_str, 
   Real res_shr_str, Real &nor_str, Real &shr_str){
     Real aux;
+    Real op;
     Real id_crack;
 
     std::vector<double> op_list = CohesiveLawAll::op_list; 
@@ -330,6 +331,8 @@ struct MultiCohesiveFormulation : CohesiveFormulation {
     aux = sqrt((nor_op/crit_nor_op)*(nor_op/crit_nor_op)+
 		(shr_op/crit_shr_op)*(shr_op/crit_shr_op));
 
+    op = sqrt((nor_op*nor_op)+(shr_op*shr_op));
+
     if ((aux>=1)||(nor_str==res_nor_str)||(shr_str==res_shr_str)) {
       bool in_contact = ((nor_str == res_nor_str)&&(cRacklet::is_negative((nor_op))));
       // the case of contact is handled by the associated ContactLaw
@@ -341,17 +344,17 @@ struct MultiCohesiveFormulation : CohesiveFormulation {
     }
 
     else {
-      auto it_lower = std::lower_bound(op_list.begin(), op_list.end(), aux);
-      auto it_upper = std::upper_bound(op_list.begin(), op_list.end(), aux);
+      auto it_lower = std::lower_bound(op_list.begin(), op_list.end(), op);
+      auto it_upper = std::upper_bound(op_list.begin(), op_list.end(), op);
     
-      double lower_aux = *(--it_lower);
+      double lower_op = *(--it_lower);
       auto idx_lower = std::distance(op_list.begin(), it_lower);
-      double upper_aux = *it_upper;
+      double upper_op = *it_upper;
       auto idx_upper = std::distance(op_list.begin(), it_upper);
 
       id_crack = 1;
-      nor_str = (str_list[idx_upper] - str_list[idx_lower]) / (lower_aux - upper_aux) * (aux - upper_aux) + str_list[idx_upper];
-      shr_str = -(str_list[idx_upper] - str_list[idx_lower]) / (lower_aux - upper_aux) * (aux - upper_aux) + str_list[idx_upper];
+      nor_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
+      shr_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
     }
     return id_crack;
   }
@@ -367,7 +370,7 @@ struct MultiCohesiveFormulation : CohesiveFormulation {
   op_list.insert(op_list.end(), 1.0);
 
   for (int i=1; i<op_list.size(); i++) {
-    Gc = Gc + crit_shr_op*(op_list[i] - op_list[i-1])*(0.5*(str_list[i-1]-str_list[i]) + (str_list[i] - str_list.back()));
+    Gc = Gc + (op_list[i] - op_list[i-1])*(0.5*(str_list[i-1]-str_list[i]) + (str_list[i] - str_list.back()));
   }
   return Gc;
   }
