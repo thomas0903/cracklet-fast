@@ -478,6 +478,33 @@ void RateAndStateLaw::insertGaussianPerturbation(Real std_dev, Real amplitude) {
 }
 
 /* -------------------------------------------------------------------------- */
+void RateAndStateLaw::insertCircularGaussianPerturbation(std::vector<Real> std_devs, Real amplitude) {
+  
+  Real mu1 = n_ele[0]/2.;
+  Real mu2 = n_ele[1]/2.;
+  CrackProfile * stresses = datas[_top_dynamic_stress];
+  
+  for (UInt h = 0; h < n_ele[0]; ++h) {     
+    for (UInt j = 0; j < n_ele[1]; ++j) {
+
+        Real gauss = exp(-0.5*(((h-mu1)/std_devs[0])*((h-mu1)/std_devs[0]) +
+          ((j-mu2)/std_devs[1])*((j-mu2)/std_devs[1])));
+        UInt i=h+j*n_ele[0];
+        Real new_rate = amplitude*gauss+V_0[i*2+1];
+
+        (*dot_u_top)[i*dim+2] = 0.5*(new_rate-V_0[i*2+1]);
+        (*dot_u_bot)[i*dim+2] = -0.5*(new_rate-V_0[i*2+1]);
+
+        Real tractions = (*stresses)[i*3+2] - accoust*(new_rate-V_0[i*2+1])/2;
+        
+        phi[i] = formulation->getStableState(tractions,sigma_0,new_rate,a[i],b[i],D[i],f_0[i],v_star[i],phi_star[i]);
+        if (phi[0]<0)
+          cRacklet::error("The amplitude of the gaussian perturbation implies negative value of phi !");
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 void RateAndStateLaw::insertSkewedPerturbation(Real std_dev, Real amplitude, Real alpha, Real rel_loc) {
   
   UInt n_ele = D.size();
