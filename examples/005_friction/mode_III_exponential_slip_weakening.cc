@@ -77,9 +77,9 @@ int main(int argc, char *argv[]){
   Real end = 2.25e6; // final load value
   UInt n = 5000; // number of time steps to increase the load
   if (nb_time_steps < n) {
-    throw std::runtime_error("Number of time step must be greater than " + std::to_string(n));
+    std::cerr << "Error: nb_time_steps (" << nb_time_steps << ") must be greater than n (" << n << ")." << std::endl;
+    return EXIT_FAILURE;
   }
-
   std::vector<double> loads(n, 0.0);
   double increment = (end - start) / (n - 1);
   std::transform(loads.begin(), loads.end(), loads.begin(), [start, increment](double) mutable {

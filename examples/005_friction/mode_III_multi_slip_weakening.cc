@@ -76,7 +76,6 @@ int main(int argc, char *argv[]){
   Real start = 0.0; // starting value
   Real end = 4.5e6; // final load value
   UInt n = 5000; // number of time steps to increase the load
-
   if (nb_time_steps < n) {
     std::cerr << "Error: nb_time_steps (" << nb_time_steps << ") must be greater than n (" << n << ")." << std::endl;
     return EXIT_FAILURE;
