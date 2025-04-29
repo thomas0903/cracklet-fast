@@ -60,6 +60,11 @@ void CohesiveLawAll::initMultiFormulation(std::vector<double> op_list, std::vect
 }
 
 /* -------------------------------------------------------------------------- */
+void CohesiveLawAll::initExponentialFormulation(){
+  formulation = std::make_shared<ExponentialFormulation>();
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLawAll::initInterfaceConditions() {
   
   memcpy(&this->max_nor_strength[0],&this->nor_strength[0],this->nor_strength.size()*sizeof(Real));

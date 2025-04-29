@@ -60,7 +60,8 @@ public:
   void initDualFormulation(Real int_nor_op, Real int_shr_op, 
     Real int_nor_str, Real int_shr_str);
   void initMultiFormulation(std::vector<double> op_list, std::vector<double> str_list);
-
+  /** Exponential weakening law*/
+  void initExponentialFormulation();
   /** Initialize interface fields */
   void initInterfaceConditions();
   /** Compute interface tractions and velocities in function of the new strength profile */
