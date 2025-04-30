@@ -478,10 +478,10 @@ void RateAndStateLaw::insertGaussianPerturbation(Real std_dev, Real amplitude) {
 }
 
 /* -------------------------------------------------------------------------- */
-void RateAndStateLaw::insertCircularGaussianPerturbation(std::vector<Real> std_devs, Real amplitude) {
+void RateAndStateLaw::insertCircularGaussianPerturbation(std::vector<Real> std_devs, Real amplitude, std::vector<Real> rel_locs = {0.5, 0.5}) {
   
-  Real mu1 = n_ele[0]/2.;
-  Real mu2 = n_ele[1]/2.;
+  Real mu1 = n_ele[0]*rel_locs[0];
+  Real mu2 = n_ele[1]*rel_locs[1];
   CrackProfile * stresses = datas[_top_dynamic_stress];
   
   for (UInt h = 0; h < n_ele[0]; ++h) {     

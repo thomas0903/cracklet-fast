@@ -75,7 +75,7 @@ void register_rate_and_state_law(py::module& mod) {
 	 py::arg("std_dev"),py::arg("amplitude"),
 	 "Insert gaussian perturbation in the velocity field")
    .def("insertCircularGaussianPerturbation",&RateAndStateLaw::insertCircularGaussianPerturbation,
-    py::arg("std_devs"),py::arg("amplitude"),
+    py::arg("std_devs"),py::arg("amplitude"),py::arg("rel_locs")=std::vector<Real>{0.5, 0.5},
     "Insert circular gaussian perturbation in the velocity field")
     .def("insertSkewedPerturbation",[](RateAndStateLaw & self, Real std_dev, Real amplitude, Real alpha, Real rel_loc = 0.5) {self.insertSkewedPerturbation(std_dev,amplitude,alpha,rel_loc); },
 	 "Insert a skewed perturbation in the velocity field. The maximum of the perturbation is given by the amplitude")
