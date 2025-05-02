@@ -3,10 +3,34 @@ Interface Law
 
 cRacklet has several interfacial behavior implemented which are described in this section. These law are listed in :cpp:enum:`FractureLawType <FractureLawType>`.
 
-Mixed-mode cohesive law
------------------------
+Mixed-mode cohesive laws
+------------------------
 
-This cohesive law has its strength decreasing linearly with the opening. The opening considered here is the norm of the opening displacement, thus taking into account both normal and shear componenets. The critical displacement :math:`\delta_c` is the critical displacement required to transition from the peak stress :math:`\tau_c` to the residual value :math:`\tau_r` (By default is 0). The shear and normal components can be prescribed independantly. While the norm of the opening :math:`||\delta||` is lower than :math:`\delta_c`, the strength is given by:  
+This type of cohesive law has its strength decreasing with the opening. The opening considered here is the norm of the opening displacement, thus taking into account both normal and shear componenets. The critical displacement :math:`\delta_c` is the critical displacement required to transition from the peak stress :math:`\tau_c` to the residual value :math:`\tau_r` (By default is 0). 
+To create and initialize this type of law, you should do::
+   #include "interfacer.hh"
+   #include "cohesive_law_all.hh"
+
+   int main(){
+
+   // Model creation...
+
+   Interfacer<_coupled_cohesive> interfacer(*model);
+   CohesiveLawAll& cohesive_law = dynamic_cast<CohesiveLawAll&>((model->getInterfaceLaw()));
+
+   }
+
+
+Linear slip-weakening law
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. figure:: figures/linear.svg
+   :width: 50%
+   :align: center
+
+   Linear slip-weakening law
+
+The shear and normal components can be prescribed independantly. While the norm of the opening :math:`||\delta||` is lower than :math:`\delta_c`, the strength is given by:  
 
 .. math::
    \tau^{str} = \left( \tau_c - \tau_r \right) \left(1- ||\delta||/\delta_c \right)
@@ -15,6 +39,116 @@ If :math:`||\delta||` is larger than :math:`\delta_c`, the strength is given by:
 
 .. math::
    \tau^{str} = \tau_r
+
+To initialize the law, you should do::
+
+   cohesive_law.initRegularFormulation();
+
+An example is given in ``examples/005_friction/mode_III_slip_weakening``.
+
+Dual slip-weakening law
+^^^^^^^^^^^^^^^^^^^^^^^
+
+.. figure:: figures/dual.svg
+   :width: 50%
+   :align: center
+
+   Dual slip-weakening law.
+
+A dual law with two different weakening rates defines as:
+
+.. math::
+   \tau^{str} = \left\{
+       \begin{array}{ll}
+           \tau_c - \left(\tau_c - \tau_i \right) ||\delta|| / \delta_c^i & \mbox{if } ||\delta|| \leq \delta_c^i, \\
+           \tau_i - \left(\tau_i - \tau_r \right) \left(||\delta|| - \delta_c^i\right) / \left(\delta_c - \delta_c^i\right) & \mbox{if } \delta_c^i < ||\delta|| \leq \delta_c, \\
+           \tau_r & \mbox{else}.
+       \end{array}
+   \right.
+
+
+
+where :math:`\tau_i` is the intermediate stress, :math:`\delta_c^i` is the intermediate critical displacement. The shear and normal components of the intermediate stress and critical displacement can be prescribed independantly.
+
+To initialize the law, you should do::
+
+   cohesive_law.initDualFormulation(int_n_open, int_s_open, int_n_str, int_s_str);
+
+where ``int_n_open`` and ``int_s_open`` are the intermediate critical displacements in normal and shear directions, and ``int_n_str`` and ``int_s_str`` are the intermediate stresses in normal and shear directions.
+
+An example is given in ``examples/005_friction/mode_III_dual_slip_weakening``.
+
+Multilinear slip-weakening law
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. figure:: figures/multi.svg
+   :width: 50%
+   :align: center
+
+   Multilinear slip-weakening law.
+
+A multilinear slip-weakening law is defined on the same principle as the dual slip-weakening law, but with several intermediate critical displacements and stresses.
+
+To initialize the law, you should do::
+
+   cohesive_law.initMultiFormulation(op_list, str_list);
+
+where ``op_list`` is a vector of critical displacements and ``str_list`` is a vector of stresses. The size of the two vectors should be the same.
+``op_list`` should be in ascending order while ``str_list`` should be in descending order. The first element of ``op_list`` is the critical displacement at which the peak stress is reached, and the last element of ``op_list`` is the critical displacement at which the residual stress is reached.
+
+An example is given in ``examples/005_friction/mode_III_multi_slip_weakening``.
+
+Restrengthening slip-weakening law
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. figure:: figures/restren.svg
+   :width: 50%
+   :align: center
+
+   Restrengthening slip-weakening law.
+
+A slip-weakening law with a restrengthening branch is defined as a linear slip-weakening law in which slip decreases linearly from the peak to residual strength over the distance :math:`\delta_c`, remains constant at the residual strength up to :math:`\delta_c^2`, and then increase linearly back to the peak strength between :math:`\delta_c^2` and :math:`\delta_c^3`. 
+
+The strength is given by:
+
+.. math::
+   \tau^{str} = \left\{
+       \begin{array}{ll}
+         \left( \tau_c - \tau_r \right) \left(1- ||\delta||/\delta_c \right) & \mbox{if } ||\delta|| \leq \delta_c, \\
+         \tau_r & \mbox{if } \delta_c < ||\delta|| \leq \delta_c^2, \\
+         \tau_r + \left(\tau_c - \tau_r \right) (||\delta|| - \delta_c^2)/(\delta_c^3 - \delta_c^2) & \mbox{if } \delta_c^2 < ||\delta|| < \delta_c^3, \\
+         \tau_c & \mbox{else}.
+       \end{array}
+   \right.
+
+To initialize the law, you should do::
+
+   cohesive_law.initRestrengtheningFormulation(crit_op_2, crit_op_3);
+
+where ``crit_op_2`` is :math:`\delta_c^2`, and ``crit_op_3`` is :math:`\delta_c^3`.
+
+An example is given in ``examples/005_friction/mode_III_restrengthening_slip_weakening``.
+
+Exponential slip-weakening law
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. figure:: figures/expo.svg
+   :width: 50%
+   :align: center
+
+   Exponential slip-weakening law.
+
+The exponential slip-weakening law is defined as:
+
+.. math::
+
+   \tau^{str} = (\tau_c - \tau_r) \cdot \exp(-2 \cdot (||\delta|| / \delta_c)) + \tau_r
+
+To initialize the law, you should do::
+   cohesive_law.initExponentialFormulation();
+
+An example is given in ``examples/005_friction/mode_III_exponential_slip_weakening``.
+
 
 Friction law for cohesive law
 -----------------------------
