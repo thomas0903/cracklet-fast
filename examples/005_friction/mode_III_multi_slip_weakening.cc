@@ -1,9 +1,9 @@
 /**
- * @file   mode_III_dual_slip_weakening.cc
+ * @file   mode_III_multi_slip_weakening.cc
  * @author Roxane Ferry <roxane.ferry@epfl.ch>
  * @date   Tue Apr 15 09:23:45 2025
  *
- * @brief  Mode-III cract tip equation of motion
+ * @brief  Mode-III multi cract tip equation of motion
  *
  * @section LICENSE
  *
@@ -119,7 +119,7 @@ int main(int argc, char *argv[]){
 
   Real crack_size = 1*G_length;
    
-  std::string sim_name = "Mode-III crack tip equation of motion";
+  std::string sim_name = "Mode-III multi crack tip equation of motion";
 
   std::cout << "./mode_III_multi_slip_weakening " 
 	    << "output folder: " << output_folder << " " 

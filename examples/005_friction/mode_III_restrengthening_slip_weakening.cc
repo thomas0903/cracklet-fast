@@ -1,9 +1,9 @@
 /**
- * @file   mode_III_slip_weakening.cc
- * @author Fabian Barras <fabian.barras@epfl.ch>
- * @date   Mon Mar 19 15:47:26 2018
+ * @file   mode_III_re_strengthening_slip_weakening.cc
+ * @author Roxane Ferry <roxane.ferry@epfl.ch>
+ * @date   Thu May 1 14:33:18 2025
  *
- * @brief  Mode-III cract tip equation of motion
+ * @brief  Mode-III restrengthening cract tip equation of motion
  *
  * @section LICENSE
  *
@@ -92,7 +92,7 @@ int main(int argc, char *argv[]){
 
   Real crack_size = 1*G_length;
    
-  std::string sim_name = "Mode-III crack tip equation of motion";
+  std::string sim_name = "Mode-III restrenghtening crack tip equation of motion";
 
   std::cout << "./mode_III_restrengthening_slip_weakening " 
 	    << "output folder: " << output_folder << " " 

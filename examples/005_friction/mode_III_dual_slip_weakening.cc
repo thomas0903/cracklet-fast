@@ -3,7 +3,7 @@
  * @author Roxane Ferry <roxane.ferry@epfl.ch>
  * @date   Tue Apr 15 09:23:45 2025
  *
- * @brief  Mode-III cract tip equation of motion
+ * @brief  Mode-III dual cract tip equation of motion
  *
  * @section LICENSE
  *
