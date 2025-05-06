@@ -43,6 +43,11 @@ std::string FractureLawToString(FractureLawType F) {
       name = "LinearCoupledCohesive"; 
       break;
 
+    case _coupled_cohesive:
+      name = "CoupledCohesive"; 
+      break;
+
+
     case _viscoelastic_coupled_cohesive:
       name = "CohesiveViscoelastic"; 
       break;
@@ -71,6 +76,7 @@ std::string FractureLawToString(FractureLawType F) {
 void register_fracture_law_type(py::module&mod){
   py::enum_<FractureLawType>(mod,"FractureLawType")
     .value("_linear_coupled_cohesive",FractureLawType::_linear_coupled_cohesive)
+    .value("_coupled_cohesive",FractureLawType::_coupled_cohesive)
     .value("_viscoelastic_coupled_cohesive",FractureLawType::_viscoelastic_coupled_cohesive)
     .value("_rate_and_state",FractureLawType::_rate_and_state)
     .value("_regularized_rate_and_state",FractureLawType::_regularized_rate_and_state)
@@ -132,6 +138,18 @@ void register_fracture_law_type(py::module&mod){
 	   );
     //.def("createIncohIntfc",&Interfacer<F>::createIncohIntfc);
   }
+
+  template<FractureLawType F>
+  void wrap_interfacer_cohesive_all(py::module& mod) {
+    std::string class_name = FractureLawToString(F);
+    py::class_<Interfacer<F>,DataRegister>(mod,class_name.c_str())
+      .def(py::init<SpectralModel&>())
+      .def("createUniformInterface",&Interfacer<F>::createUniformInterface,"Create a uniform layer on the entire interface. Required parameters should be registered through the simulation parameters.")
+      .def("createThroughCrack",&Interfacer<F>::createThroughCrack,
+	   py::arg("crack_start"),py::arg("crack_end"),
+	   "Create a crack between x=crack_start and x=crack_end ");
+
+  }
   
   template<FractureLawType F>
   void wrap_interfacer_viscoelastic(py::module& mod) {
@@ -147,6 +165,7 @@ void register_fracture_law_type(py::module&mod){
   
   void register_interfacer(py::module& mod) {
     wrap_interfacer_cohesive<_linear_coupled_cohesive>(mod);
+    wrap_interfacer_cohesive_all<_coupled_cohesive>(mod);
     wrap_interfacer_viscoelastic<_viscoelastic_coupled_cohesive>(mod);
     wrap_interfacer_RANDS<_rate_and_state>(mod);
     wrap_interfacer_RANDS<_regularized_rate_and_state>(mod);
