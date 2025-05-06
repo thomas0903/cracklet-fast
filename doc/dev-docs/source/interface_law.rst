@@ -44,7 +44,7 @@ To initialize the law, you should do::
 
    cohesive_law.initRegularFormulation();
 
-An example is given in ``examples/005_friction/mode_III_slip_weakening``.
+Examples using C++ or the python interface are given in ``examples/005_friction/mode_III_slip_weakening`` and ``examples/python/004-mode-III-slip-weakening/mode_III_slip_weakening.py``.
 
 Dual slip-weakening law
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -76,7 +76,7 @@ To initialize the law, you should do::
 
 where ``int_n_open`` and ``int_s_open`` are the intermediate critical displacements in normal and shear directions, and ``int_n_str`` and ``int_s_str`` are the intermediate stresses in normal and shear directions.
 
-An example is given in ``examples/005_friction/mode_III_dual_slip_weakening``.
+Examples using C++ or the python interface are given in ``examples/005_friction/mode_III_dual_slip_weakening`` and ``examples/python/004-mode-III-slip-weakening/mode_III_dual_slip_weakening.py``.
 
 Multilinear slip-weakening law
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -96,7 +96,7 @@ To initialize the law, you should do::
 where ``op_list`` is a vector of critical displacements and ``str_list`` is a vector of stresses. The size of the two vectors should be the same.
 ``op_list`` should be in ascending order while ``str_list`` should be in descending order. The first element of ``op_list`` is the critical displacement at which the peak stress is reached, and the last element of ``op_list`` is the critical displacement at which the residual stress is reached.
 
-An example is given in ``examples/005_friction/mode_III_multi_slip_weakening``.
+Examples using C++ or the python interface are given in ``examples/005_friction/mode_III_multi_slip_weakening`` and ``examples/python/004-mode-III-slip-weakening/mode_III_multi_slip_weakening.py``.
 
 Restrengthening slip-weakening law
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -127,7 +127,7 @@ To initialize the law, you should do::
 
 where ``crit_op_2`` is :math:`\delta_c^2`, and ``crit_op_3`` is :math:`\delta_c^3`.
 
-An example is given in ``examples/005_friction/mode_III_restrengthening_slip_weakening``.
+Examples using C++ or the python interface are given in ``examples/005_friction/mode_III_restrengthening_slip_weakening`` and ``examples/python/004-mode-III-slip-weakening/mode_III_restrengthening_slip_weakening``.
 
 Exponential slip-weakening law
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -147,7 +147,7 @@ The exponential slip-weakening law is defined as:
 To initialize the law, you should do::
    cohesive_law.initExponentialFormulation();
 
-An example is given in ``examples/005_friction/mode_III_exponential_slip_weakening``.
+Examples using C++ or the python interface are given in ``examples/005_friction/mode_III_exponential_slip_weakening`` and ``examples/python/004-mode-III-slip-weakening/mode_III_exponential_slip_weakening.py``.
 
 
 Friction law for cohesive law
