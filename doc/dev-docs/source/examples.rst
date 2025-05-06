@@ -7,12 +7,12 @@ dedicated to various aspects of cRacklet:
 Bi-material interface
 ---------------------
 
-Dynamic debonding at a planar interface btw Aluminium (mtl) and Homalite (poly). This example is a 1D interface loaded in mixed mode (Mode I and Mode II). 
+The folder ``001_UIUC_AluHoma`` contains a script ``alu_homa.cc`` that simulates dynamic debonding at a planar interface btw Aluminium (mtl) and Homalite (poly). This example is a 1D interface loaded in mixed mode (Mode I and Mode II). 
 
 Super-shear transition and constant driving speed
 -------------------------------------------------
 
-This folder contains two script, dealing with a 1D interface between two similar bodies. The interface follows a linear coupled cohesive law. The properties of the interface are spatially heterogeneous and consist of successive weak and strong stripes.
+The folder ``002_2d_heterog`` contains two script, dealing with a 1D interface between two similar bodies. The interface follows a linear coupled cohesive law. The properties of the interface are spatially heterogeneous and consist of successive weak and strong stripes.
 
 andrews_transition.cc
 ^^^^^^^^^^^^^^^^^^^^^
@@ -27,7 +27,7 @@ Dynamic fracture at a constant crack speed in presence of heterogeneities. The l
 3D Interface in the presence of a strong asperity
 -------------------------------------------------
 
-3d interface in the presence of one asperity.
+The folder ``003_3d_asperity`` contains ``single_asp_3d.cc`` that simulates a 3d interface in the presence of one asperity.
 
 Rate and state friction laws
 ----------------------------
