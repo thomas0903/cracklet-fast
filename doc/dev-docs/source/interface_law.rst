@@ -8,6 +8,7 @@ Mixed-mode cohesive laws
 
 This type of cohesive law has its strength decreasing with the opening. The opening considered here is the norm of the opening displacement, thus taking into account both normal and shear componenets. The critical displacement :math:`\delta_c` is the critical displacement required to transition from the peak stress :math:`\tau_c` to the residual value :math:`\tau_r` (By default is 0). 
 To create and initialize this type of law, you should do::
+
    #include "interfacer.hh"
    #include "cohesive_law_all.hh"
 
@@ -142,7 +143,9 @@ The exponential slip-weakening law is defined as:
 
 .. math::
 
-   \tau^{str} = (\tau_c - \tau_r) \cdot \exp(-2 \cdot (||\delta|| / \delta_c)) + \tau_r
+   \tau^{str} = (\tau_c - \tau_r) \cdot \exp(-2 \cdot (||\delta|| / \delta_c)) + \tau_r.
+
+With this definition, a linear and an exponential slip-weakening law with the same parameters have the same fracture energy.
 
 To initialize the law, you should do::
    cohesive_law.initExponentialFormulation();
