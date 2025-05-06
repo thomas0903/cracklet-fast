@@ -130,7 +130,6 @@ void CohesiveLawAll::updateCohesiveLaw() {
     }
 
     else {
-
       ind_crack[i] = formulation->getStrength(crit_nor_opening[i], crit_shr_opening[i], 
         (*nor_opening)[i], (*shr_opening)[i], max_nor_strength[i], max_shr_strength[i], 
         res_nor_strength[i], res_shr_strength[i], nor_strength[i], shr_strength[i]);

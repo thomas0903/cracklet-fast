@@ -57,30 +57,26 @@ model = cra.SpectralModel(nex,nb_time_steps,
                           "Mode III linear slip weakening", output_folder)
 
 sim_driver = cra.SimulationDriver(model)
-# Init the model
-#model.initModel()
 
 cra.DataRegister.registerParameterReal("critical_normal_opening",crit_n_open)
 cra.DataRegister.registerParameterReal("critical_shear_opening",crit_s_open)
 cra.DataRegister.registerParameterReal("max_normal_strength",max_n_str)
 cra.DataRegister.registerParameterReal("max_shear_strength",max_s_str)
 
-### Creating the rate and state interface 
-
 # Create the interfacer
-interfacer = cra.InterfacerLinearCoupledCohesive(model)
+interfacer = cra.InterfacerCoupledCohesive(model)
 interfacer.createUniformInterface()
 interfacer.createThroughCrack((dom_sizex-crack_size)/2,(dom_sizex+crack_size)/2)
-
 cohesive_law = model.getInterfaceLaw()
 cohesive_law.preventSurfaceOverlapping(None)
+cohesive_law.initRegularFormulation()
 
 sim_driver.initConstantLoading(load, psi, phi)
 
 ### Set-up the dumper
 
 dumper = cra.DataDumper(model)
-dumper.initVectorDumper("STD_top_z_vel.cra",cra.DataFields._top_velocities,2)
+dumper.initVectorDumper("ST_Diagram_top_z_velo.cra",cra.DataFields._top_velocities,2)
 dumper.initVectorDumper("ST_Diagram_shear_stress.cra",cra.DataFields._interface_tractions,2)
 
 sim_driver.launchCrack(dom_sizex/2,1.75*G_length,0.075,False)
@@ -97,9 +93,8 @@ while((t < nb_time_steps)and(x_tip<0.9*nex)):
         
         
     if ((x_tip>x_lap)or(t%(0.05*nb_time_steps)==0)) :
-      #print("Process at ", t/nb_time_steps*100, "% ")
       print(f"Process at {t / nb_time_steps * 100:.2f} %")
-      print("Crack at ", 100*x_tip/nex,"% ")
+      print("Crack at ", 100*x_tip/nex,"% \n")
       
       if (x_tip>x_lap):
           x_lap += 0.05*nex

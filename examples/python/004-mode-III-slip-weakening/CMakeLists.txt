@@ -34,3 +34,7 @@
 copy_kernel_files(33 FALSE)
 
 configure_file(mode_III_slip_weakening.py mode_III_slip_weakening.py COPYONLY)
+configure_file(mode_III_dual_slip_weakening.py mode_III_dual_slip_weakening.py COPYONLY)
+configure_file(mode_III_multi_slip_weakening.py mode_III_multi_slip_weakening.py COPYONLY)
+configure_file(mode_III_restrengthening_slip_weakening.py mode_III_restrengthening_slip_weakening.py COPYONLY)
+configure_file(mode_III_exponential_slip_weakening.py mode_III_exponential_slip_weakening.py COPYONLY)
