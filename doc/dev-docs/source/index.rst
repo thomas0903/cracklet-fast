@@ -27,6 +27,7 @@ cRacklet - A boundary integral library for interfacial rupture simulations
    ./python_interface
    ./examples
    ./tutorials
+   ./version
    ./api_reference
    ./publications
    ./citing
