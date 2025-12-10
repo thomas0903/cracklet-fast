@@ -125,6 +125,9 @@ int main(){
 
     CohesiveLaw& cohesive_law = dynamic_cast<CohesiveLaw&>((model->getInterfaceLaw()));
     cohesive_law.preventSurfaceOverlapping(contactlaw);
+
+    // Linear slip weakening law
+    cohesive_law.initRegularFormulation();
     
     driver.initConstantLoading(load, psi, phi);
   

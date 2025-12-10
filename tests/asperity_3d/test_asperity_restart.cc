@@ -106,25 +106,28 @@
   
      model.initModel(0.37);
      model.setLoadingCase(load, psi, phi);
-
+     
      Interfacer<_linear_coupled_cohesive> interfacer(model);
-   
+     
      interfacer.createRightPropagatingCrackRoundAsp(crack_size, crit_n_open, crit_s_open, 
 						    max_n_str, max_s_str, dom_sizez/8,
 						    {0.4*dom_sizex,0.5*dom_sizez}, ratio);
      interfacer.createThroughWall(0.8,1.0);
-
+     
      CohesiveLaw& cohesive_law = dynamic_cast<CohesiveLaw&>((model.getInterfaceLaw()));
      cohesive_law.preventSurfaceOverlapping(contactlaw);
      
+     // Linear slip weakening law
+     cohesive_law.initRegularFormulation();
+     
      model.updateLoads();
      model.initInterfaceFields();
-  
+     
      const CrackProfile * t_displacements = model.readData(_top_displacements);
      const CrackProfile * b_displacements = model.readData(_bottom_displacements);
      const std::vector<Real> * nor_strength = model.readData(_normal_strength);
      const std::vector<Real> * shr_strength = model.readData(_shear_strength);
-
+     
      std::vector<UInt> integ_points_left(nez*nex/2);
   
      UInt local_index = 0;

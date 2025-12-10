@@ -145,7 +145,6 @@ void Interfacer<F>::createHomogeneousRateandStateIntfc() {
 		 << "sigma_0 " << sigma_0 << std::endl;
 }
 
-
 template<FractureLawType F>
 void Interfacer<F>::createHeterogeneousRateandStateIntfc(std::vector<Real> vec_D, std::vector<Real> vec_f0, std::vector<Real> vec_a, std::vector<Real> vec_b, std::vector<Real> vec_v_star, std::vector<Real> vec_phi_star) {
     

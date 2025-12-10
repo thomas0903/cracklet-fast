@@ -116,11 +116,15 @@ target_include_directories(cRacklet
 set_property(TARGET cRacklet APPEND PROPERTY INTERFACE_INCLUDE_DIRECTORIES
   $<BUILD_INTERFACE:${CRACKLET_INCLUDE_DIRS}>)
 
-
 set_target_properties(cRacklet
   PROPERTIES
-  INTERFACE_CXX_STANDARD 14
+  CXX_STANDARD 17
   )
+set_target_properties(cRacklet
+  PROPERTIES
+  CXX_STANDARD_REQUIRED YES
+  )
+target_compile_features(cRacklet PUBLIC cxx_std_17)
 
 if(CRACKLET_LIBRARY_PUBLIC_HDRS)
   set_property(TARGET cRacklet PROPERTY PUBLIC_HEADER ${CRACKLET_LIBRARY_PUBLIC_HDRS})

@@ -33,11 +33,14 @@
 #ifndef __COHESIVE_LAW__
 #define __COHESIVE_LAW__
 /* -------------------------------------------------------------------------- */
+#include <vector>
+#include <math.h>
+/* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "interface_law.hh"
 #include "contact_law.hh"
-#include <vector>
-#include <math.h>
+#include "cohesive_law_formulations.hh"
+
 /* -------------------------------------------------------------------------- */
 
 /**
@@ -52,45 +55,7 @@ class CohesiveLaw : public InterfaceLaw {
   /* ------------------------------------------------------------------------ */
 public:
   /// Default constructor
-  CohesiveLaw() 
-    :InterfaceLaw() {
-
-    UInt total_n_ele = n_ele[0]*n_ele[1];
-    
-    nor_strength.resize(total_n_ele);
-    shr_strength.resize(total_n_ele);
-    fric_strength.resize(total_n_ele);
-    ind_crack.resize(total_n_ele);
-
-    max_nor_strength.resize(total_n_ele);
-    max_shr_strength.resize(total_n_ele);
-    crit_nor_opening.resize(total_n_ele);
-    crit_shr_opening.resize(total_n_ele);
-    res_nor_strength.resize(total_n_ele);
-    res_shr_strength.resize(total_n_ele);
-    
-    this->registerData(_normal_strength, &nor_strength);
-    this->registerData(_shear_strength, &shr_strength);
-    this->registerData(_maximum_normal_strength, &max_nor_strength);
-    this->registerData(_maximum_shear_strength, &max_shr_strength);
-    this->registerData(_frictional_strength, &fric_strength);
-    this->registerData(_id_crack, &ind_crack);
-    this->registerData(_critical_normal_opening, &crit_nor_opening);
-    this->registerData(_critical_shear_opening, &crit_shr_opening); 
-    // Register also the residual level of strength
-    this->registerData(_residual_normal_strength, &res_nor_strength);
-    this->registerData(_residual_shear_strength, &res_shr_strength);
-    
-    mu = {getParameter<Real>("shear modulus top"),getParameter<Real>("shear modulus bottom")};
-    cs = {getParameter<Real>("shear wave speed top"),getParameter<Real>("shear wave speed bottom")};
-    stresses = {datas[_top_dynamic_stress],datas[_bottom_dynamic_stress]};
-    velocities = {datas[_top_velocities],datas[_bottom_velocities]};
-    displacements = {datas[_top_displacements],datas[_bottom_displacements]};
-    intfc_trac = datas[_interface_tractions];
-
-    contact_law = NULL;
-    allow_overlapping = true;
-  };
+  CohesiveLaw();
 
   /// Default destructor
   virtual ~CohesiveLaw();
@@ -99,6 +64,22 @@ public:
   /* Methods                                                                  */
   /* ------------------------------------------------------------------------ */
 public:
+  
+  // Init the various formulations for the constitutive behavior
+  /** Regular slip weakening law*/
+  void initRegularFormulation();
+  /** Init an interfacial law that is weakening then strenghtening?
+      @param crit_op_2 : (Real) ...
+      @param crit_op_3 : (Real) ...
+  */
+  void initRestrengtheningFormulation(Real crit_op_2, Real crit_op_3);
+  /** Dual-scale slip weakening law*/
+  void initDualFormulation(Real int_nor_op, Real int_shr_op, 
+			   Real int_nor_str, Real int_shr_str);
+  void initMultiFormulation(std::vector<Real> op_list, std::vector<Real> str_list);
+  /** Exponential weakening law*/
+  void initExponentialFormulation();
+
   
   /** Initialize interface fields */
   void initInterfaceConditions();
@@ -176,6 +157,9 @@ protected:
   // Associated contact law
   std::shared_ptr<ContactLaw> contact_law;
 
+  // Abstract object representing the associated formulation
+  std::shared_ptr<CohesiveFormulation> formulation;
+  
   /** Permanent access toward some fields registered in the DataRegister
       required to compute interface conditions */
   std::vector<Real> mu;

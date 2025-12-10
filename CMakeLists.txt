@@ -48,7 +48,6 @@ endif()
 set(cRacklet_CMAKE_DIR "${cRacklet_SOURCE_DIR}/cmake")
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${cRacklet_SOURCE_DIR}/cmake")
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${cRacklet_SOURCE_DIR}/cmake/Modules")
-set(CMAKE_CXX_FLAGS "-std=c++0x" CACHE STRING "" FORCE)
 
 set(BUILD_SHARED_LIBS ON CACHE BOOL "Build shared libraries.")
 mark_as_advanced(BUILD_SHARED_LIBS)

@@ -35,7 +35,6 @@
 #include "simulation_driver.hh"
 #include "interfacer.hh"
 #include "cohesive_law.hh"
-#include "cohesive_law_all.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
 #include "data_dumper.hh"
@@ -106,7 +105,7 @@ int main(int argc, char *argv[]){
 
   SimulationDriver sim_driver(*model);
 
-  Interfacer<_coupled_cohesive> interfacer(*model);   
+  Interfacer<_linear_coupled_cohesive> interfacer(*model);   
 
   DataRegister::registerParameter("critical_normal_opening",crit_n_open);
   DataRegister::registerParameter("critical_shear_opening",crit_s_open);
@@ -117,9 +116,9 @@ int main(int argc, char *argv[]){
   interfacer.createThroughCrack((dom_sizex-crack_size)/2.,(dom_sizex+crack_size)/2.);    
   //  interfacer.createThroughWall(0.95*dom_sizex,dom_sizex);
 
-  CohesiveLawAll& cohesive_law = dynamic_cast<CohesiveLawAll&>((model->getInterfaceLaw()));
+  CohesiveLaw& cohesive_law = dynamic_cast<CohesiveLaw&>((model->getInterfaceLaw()));
   
-  cohesive_law.preventSurfaceOverlapping(NULL);
+  cohesive_law.preventSurfaceOverlapping(nullptr);
 
   // Linear slip weakening law
   cohesive_law.initRegularFormulation();

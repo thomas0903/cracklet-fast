@@ -35,6 +35,7 @@
 /* -------------------------------------------------------------------------- */
 #include "spectral_model.hh"
 #include "interfacer.hh"
+#include "cohesive_law_all.hh"
 #include "cohesive_law.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
@@ -117,6 +118,9 @@
 
    CohesiveLaw& cohesive_law = dynamic_cast<CohesiveLaw&>((model.getInterfaceLaw()));
    cohesive_law.preventSurfaceOverlapping(contactlaw);
+
+   // Linear slip weakening law
+   cohesive_law.initRegularFormulation();
    
    model.updateLoads();
    model.initInterfaceFields();
