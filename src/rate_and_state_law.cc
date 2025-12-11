@@ -110,6 +110,15 @@ void RateAndStateLaw::initSlipStateEvolution() {
 }
 
 /* -------------------------------------------------------------------------- */
+void RateAndStateLaw::initCustomStateEvolution(Real v0) {
+  state_evol = std::make_shared<CustomStateEvolution>(v0);
+}
+
+/* -------------------------------------------------------------------------- */
+void RateAndStateLaw::initHybridStateEvolution() {
+  state_evol = std::make_shared<HybridStateEvolution>();
+}
+/* -------------------------------------------------------------------------- */
 void RateAndStateLaw::initStandardFormulation() {
   formulation = std::make_shared<RandSFormulation>();
 }

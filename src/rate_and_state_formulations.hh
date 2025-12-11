@@ -69,6 +69,38 @@ private:
 };
 
 /* -------------------------------------------------------------------------- */
+struct CustomStateEvolution : public StateEvolution {
+  CustomStateEvolution(Real v0) { this->v0 = v0; };
+  virtual ~CustomStateEvolution(){};
+  virtual inline Real operator()(Real rate, Real state, Real D, Real delta_t) {
+    Real custom_state = log(v0 * state / D);
+    Real custom_state_evol = v0 / D * exp(-custom_state) - rate / D;
+    Real new_custom_state = custom_state + custom_state_evol * delta_t;
+    return exp(new_custom_state) * D / v0 - state;
+  }
+  virtual inline Real getSteadyState(Real rate, Real D) { return D / rate; }
+
+private:
+  Real v0;
+};
+
+/* -------------------------------------------------------------------------- */
+struct HybridStateEvolution : public StateEvolution {
+  HybridStateEvolution() {};
+  virtual ~HybridStateEvolution(){};
+  virtual inline Real operator()(Real rate, Real state, Real D, Real delta_t) {
+    Real Pi1 = state / delta_t;
+    Real Pi2 = rate * state / D;
+
+    if (Pi2 >= 1) {
+      return state * (exp((1 - Pi2) / Pi1) - 1);
+    }
+    return state * ((1 - Pi2) / Pi1);
+  }
+  virtual inline Real getSteadyState(Real rate, Real D) { return D / rate; }
+};
+
+/* -------------------------------------------------------------------------- */
 struct RandSFormulation {
   RandSFormulation(){};
   virtual ~RandSFormulation(){};

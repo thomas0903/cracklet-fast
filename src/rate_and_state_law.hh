@@ -74,6 +74,12 @@ public:
   /** Init the slip state evolution law
    */
   void initSlipStateEvolution();
+    /** Init state evolution using phi (log(v0*theta/Dc)) instead of theta
+   */
+  void initCustomStateEvolution(Real v0);
+  /** Init state evolution using hybrid formulation with phi and theta
+   */
+  void initHybridStateEvolution();
   /** Init a given R&S formulation and state evolution
       standard rate and state formulation */
   void initStandardFormulation();
