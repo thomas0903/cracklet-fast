@@ -33,41 +33,17 @@
 #define __COHESIVE_LAW_VISCOELASTIC__
 /* -------------------------------------------------------------------------- */
 #include "cohesive_law.hh"
+#include "cohesive_law_viscoelastic_formulations.hh"
 /* -------------------------------------------------------------------------- */
 
 class CohesiveLawViscoelastic : public CohesiveLaw {
-
-  #include "cohesive_law_viscoelastic_formulations.hh"
 
   /* ------------------------------------------------------------------------ */
   /* Constructors/Destructors                                                 */
   /* ------------------------------------------------------------------------ */
 public:
   
-  CohesiveLawViscoelastic() 
-    :CohesiveLaw() {
-    
-    UInt total_n_ele = n_ele[0]*n_ele[1];
-    
-    lim_velocity.resize(total_n_ele);
-    op_eq.resize(total_n_ele);
-    prev_nor_vel.resize(total_n_ele);
-    prev_shr_vel.resize(total_n_ele);
-    
-    this->registerData(_lim_velocity, &lim_velocity);
-    
-    Real mu_top = this->getParameter<Real>("shear modulus top");
-    Real mu_bot = this->getParameter<Real>("shear modulus bottom");
-    Real cs_top = this->getParameter<Real>("shear wave speed top");
-    Real cs_bot = this->getParameter<Real>("shear wave speed bottom");
-    
-    if ((mu_top==mu_bot)&&(cs_top==cs_bot)) {
-      c_s = cs_top;
-    }
-    else
-      cRacklet::error("Viscoelastic is only implemented for homogeneous properties");
-    
-  };
+  CohesiveLawViscoelastic();
 
   virtual ~CohesiveLawViscoelastic();
   
@@ -85,19 +61,13 @@ public:
   
   /** Initialize interface fields */
   void initInterfaceConditions();
-  /** Compute interface tractions and velocities in function of the new strength profile */
-  void updateInterfaceConditions();
-  /** Method used in restart framework but no history-dependant variable within this law */
-  void restart(bool pausing=false, UInt nele_2d=0);
   
 protected:
   
-  /** compute velocities at t=0 */
-  void computeInitialVelocities();
   /** update interface strength from cohesive law */
-  void updateCohesiveLaw();
+  void updateCohesiveLaw() override;
   /** Compute velocities */
-  void computeVelocities();
+  void computeVelocities() override;
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */
@@ -131,7 +101,7 @@ private:
   std::vector<Real> op_eq;
   
   // Abstract object representing the associated viscoelastic formulation
-  std::shared_ptr<ViscoelasticFormulation> formulation;
+  std::shared_ptr<ViscoelasticFormulation> visco_formulation;
   
 };
 

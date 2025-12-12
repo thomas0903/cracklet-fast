@@ -33,68 +33,61 @@
 #include <fstream>
 #include <algorithm>
 #include <math.h> 
+
+/* -------------------------------------------------------------------------- */
+CohesiveLawViscoelastic::CohesiveLawViscoelastic()
+  :CohesiveLaw(), visco_formulation(nullptr){
+  
+  UInt total_n_ele = n_ele[0]*n_ele[1];
+  
+  lim_velocity.resize(total_n_ele);
+  op_eq.resize(total_n_ele);
+  prev_nor_vel.resize(total_n_ele);
+  prev_shr_vel.resize(total_n_ele);
+  
+  this->registerData(_lim_velocity, &lim_velocity);
+  
+  Real mu_top = this->getParameter<Real>("shear modulus top");
+  Real mu_bot = this->getParameter<Real>("shear modulus bottom");
+  Real cs_top = this->getParameter<Real>("shear wave speed top");
+  Real cs_bot = this->getParameter<Real>("shear wave speed bottom");
+  
+  if ((mu_top==mu_bot)&&(cs_top==cs_bot)) {
+    c_s = cs_top;
+  }
+  else
+    cRacklet::error("Viscoelastic is only implemented for homogeneous properties");
+  
+};
+
+
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initLinearFormulation() {
-  formulation = std::make_shared<ViscoelasticFormulation>();
+  visco_formulation = std::make_shared<ViscoelasticFormulation>();
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initQuadraticFormulation() {
-  formulation = std::make_shared<ViscoelasticQuadraticFormulation>();
+  visco_formulation = std::make_shared<ViscoelasticQuadraticFormulation>();
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initPowerLawFormulation() {
-  formulation = std::make_shared<ViscoelasticPowerLawFormulation>();
+  visco_formulation = std::make_shared<ViscoelasticPowerLawFormulation>();
   
   memcpy(&this->lim_velocity[0],&this->lim_velocity[0],this->lim_velocity.size()*sizeof(Real));
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initInterfaceConditions() {
+
+  if (this->visco_formulation == nullptr)
+    cRacklet::error("The viscoelastic formulation has not been initialized");
   
   memcpy(&this->max_nor_strength[0],&this->nor_strength[0],this->nor_strength.size()*sizeof(Real));
   memcpy(&this->max_shr_strength[0],&this->shr_strength[0],this->shr_strength.size()*sizeof(Real));
   
   this->computeInitialVelocities();
-}
-
-/* -------------------------------------------------------------------------- */
-void CohesiveLawViscoelastic::updateInterfaceConditions() {
-  this->updateCohesiveLaw();
-  this->computeVelocities();
-}
-
-/* -------------------------------------------------------------------------- */
-void CohesiveLawViscoelastic::restart(bool pausing, UInt nele_2d) {
-
-  std::vector<Real> * nor_strength = datas[_normal_strength];
-  DataRegister::restartData(*nor_strength,"restart_normal_strength.cra",pausing, nele_2d);
-  std::vector<Real> * shr_strength = datas[_shear_strength];
-  DataRegister::restartData(*shr_strength,"restart_shear_strength.cra",pausing, nele_2d);
-  
-  if(contact_law)
-    contact_law->restart(pausing,nele_2d);
-}
-
-/* -------------------------------------------------------------------------- */
-void CohesiveLawViscoelastic::computeInitialVelocities() {
-  
-  // Get the stresses
-
-  std::vector<CrackProfile*> loads = {datas[_top_loading],datas[_bottom_loading]};
-
-  for (UInt side = 0; side < 2; ++side) {
-    for (UInt i = 0; i < n_ele[0]; ++i) {
-      for (UInt j = 0; j < n_ele[1]; ++j) {
-	
-	(*stresses[side])[(i*dim+1)+j*n_ele[0]*dim] = (*loads[side])[(i*dim+1)+j*n_ele[0]*dim];
-      }
-    }
-  }
-
-  this->computeVelocities();
-  
 }
 
 /* -------------------------------------------------------------------------- */
@@ -117,8 +110,7 @@ void CohesiveLawViscoelastic::updateCohesiveLaw() {
     else {
       
       this->op_eq[i] = std::min(sqrt(((*nor_opening)[i]/crit_nor_opening[i])*((*nor_opening)[i]/crit_nor_opening[i])+
-				     ((*shr_opening)[i]/crit_shr_opening[i])*((*shr_opening)[i]/crit_shr_opening[i])),1.);
-      
+				     ((*shr_opening)[i]/crit_shr_opening[i])*((*shr_opening)[i]/crit_shr_opening[i])),1.);      
       
       
       if ((this->op_eq[i]>=1)||(nor_strength[i] * shr_strength[i] == 0)) {
@@ -141,8 +133,8 @@ void CohesiveLawViscoelastic::updateCohesiveLaw() {
 	Real rate_nor = ((*velocities[0])[i*dim+1]-(*velocities[1])[i*dim+1]);
 	Real rate_shr = sqrt( ( (*velocities[0])[i*dim+0]-(*velocities[1])[i*dim+0])*( (*velocities[0])[i*dim+0]-(*velocities[1])[i*dim+0]) + ( (*velocities[0])[i*dim+2]-(*velocities[1])[i*dim+2]) * ( (*velocities[0])[i*dim+2]-(*velocities[1])[i*dim+2]));
 	
-	nor_strength[i] = formulation->getStrength(max_nor_strength[i] * (1-this->op_eq[i]),rate_nor,lim_velocity[i]);
-	shr_strength[i] = formulation->getStrength(max_shr_strength[i] * (1-this->op_eq[i]),rate_shr,lim_velocity[i]);;
+	nor_strength[i] = visco_formulation->getStrength(max_nor_strength[i] * (1-this->op_eq[i]),rate_nor,lim_velocity[i]);
+	shr_strength[i] = visco_formulation->getStrength(max_shr_strength[i] * (1-this->op_eq[i]),rate_shr,lim_velocity[i]);;
       }
     }
   }    
