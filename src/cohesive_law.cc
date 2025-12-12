@@ -34,7 +34,90 @@
 #include <fstream>
 #include <algorithm>
 /* -------------------------------------------------------------------------- */
+CohesiveLaw::CohesiveLaw() : InterfaceLaw(),
+			     contact_law(nullptr),
+			     formulation(nullptr),
+			     allow_overlapping(true) {
+  
+  UInt total_n_ele = n_ele[0]*n_ele[1];
+    
+  nor_strength.resize(total_n_ele);
+  shr_strength.resize(total_n_ele);
+  fric_strength.resize(total_n_ele);
+  ind_crack.resize(total_n_ele);
+  
+  max_nor_strength.resize(total_n_ele);
+  max_shr_strength.resize(total_n_ele);
+  crit_nor_opening.resize(total_n_ele);
+  crit_shr_opening.resize(total_n_ele);
+  res_nor_strength.resize(total_n_ele);
+  res_shr_strength.resize(total_n_ele);
+  
+  this->registerData(_normal_strength, &nor_strength);
+  this->registerData(_shear_strength, &shr_strength);
+  this->registerData(_maximum_normal_strength, &max_nor_strength);
+  this->registerData(_maximum_shear_strength, &max_shr_strength);
+  this->registerData(_frictional_strength, &fric_strength);
+  this->registerData(_id_crack, &ind_crack);
+  this->registerData(_critical_normal_opening, &crit_nor_opening);
+  this->registerData(_critical_shear_opening, &crit_shr_opening); 
+  // Register also the residual level of strength
+  this->registerData(_residual_normal_strength, &res_nor_strength);
+  this->registerData(_residual_shear_strength, &res_shr_strength);
+  
+  mu = {getParameter<Real>("shear modulus top"),getParameter<Real>("shear modulus bottom")};
+  cs = {getParameter<Real>("shear wave speed top"),getParameter<Real>("shear wave speed bottom")};
+  stresses = {datas[_top_dynamic_stress],datas[_bottom_dynamic_stress]};
+  velocities = {datas[_top_velocities],datas[_bottom_velocities]};
+  displacements = {datas[_top_displacements],datas[_bottom_displacements]};
+  intfc_trac = datas[_interface_tractions];
+  
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::initRegularFormulation() {
+  formulation = std::make_shared<RegularCohesiveFormulation>();
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::initRestrengtheningFormulation(Real crit_op_2, Real crit_op_3) {
+  formulation = std::make_shared<RestrengtheningCohesiveFormulation>(crit_op_2,crit_op_3);
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::initDualFormulation(Real int_nor_op, Real int_shr_op,
+				      Real int_nor_str, Real int_shr_str) {
+  formulation = std::make_shared<DualCohesiveFormulation>(int_nor_op,int_shr_op,int_nor_str,int_shr_str);
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::initMultiFormulation(std::vector<Real> op_list, std::vector<Real> str_list) {
+  // Here we use only a given value of max_shr_str and res_shr_str to expand the list of the multislopes. Maybe there is a better way...
+  formulation = std::make_shared<MultiCohesiveFormulation>(op_list,str_list,max_shr_strength[0],res_shr_strength[0]);
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::initExponentialFormulation(){
+  formulation = std::make_shared<ExponentialCohesiveFormulation>();
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLaw::initInterfaceConditions() {
+  
+  // Add a check on the pointer formulation. If NULL, init the RegularFormulation    
+  if (this->formulation == nullptr){
+    // Depreciation output
+    
+    std::cerr << "--- DEPRECIATION WARNING ---" << std::endl;
+    std::cerr << "The formulation of the cohesive law needs to be initialized manually by calling one of the initFormulation function from CohesiveLaw" << std::endl;
+    std::cerr << "The formulation has been set to the Regular Formulation with initRegularFormulation()" << std::endl;
+    std::cerr << "ACTION REQUIRED: call cohesive_law.initRegularFormulation() in your main file before initInterfaceConditions (or initConstantSpeed/initLoadingFromFile if you are using a simulation driver)" << std::endl;
+    std::cerr << "Not initializing the cohesive law will result in an error in the next version" << std::endl;
+    std::cerr << "----------------------------" << std::endl;
+    
+    this->initRegularFormulation();
+    
+  }
   
   memcpy(&max_nor_strength[0],&nor_strength[0],nor_strength.size()*sizeof(Real));
   memcpy(&max_shr_strength[0],&shr_strength[0],shr_strength.size()*sizeof(Real));
@@ -69,12 +152,12 @@ void CohesiveLaw::updateInterfaceConditions() {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeInitialVelocities() {
-
+  
   Real strength;
   Real shr_trac;
   Real shr_velo;
   std::vector<Real> temp_f(2);
-
+  
   std::vector<CrackProfile*> loads = {datas[_top_loading],datas[_bottom_loading]};
   
   UInt i=0;
@@ -102,12 +185,12 @@ void CohesiveLaw::computeInitialVelocities() {
 	for (UInt k = 0; k < 2; ++k) {
 	  temp_f[k] = (*loads[side])[i*dim+2*k];
 	}
-      
+	
 	shr_trac = sqrt(temp_f[0]*temp_f[0]+temp_f[1]*temp_f[1]);
 	if (shr_trac ==0) {
-	
-	  for (UInt k = 0; k < 2; ++k) {
 	  
+	  for (UInt k = 0; k < 2; ++k) {
+	    
 	    (*velocities[side])[i*dim+2*k] = 0.0;
 	  }
 	}
@@ -126,7 +209,32 @@ void CohesiveLaw::computeInitialVelocities() {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::updateCohesiveLaw() {
-
+  
+  CrackProfile * shr_opening = datas[_shear_displacement_jumps];
+  CrackProfile * nor_opening = datas[_normal_displacement_jumps];
+  
+  UInt n_ele = max_nor_strength.size();
+  
+  for (UInt i = 0; i < n_ele; ++i) {
+    
+    if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
+      
+      nor_strength[i] = max_nor_strength[i];
+      shr_strength[i] = max_shr_strength[i];
+    }
+    
+    else {
+      formulation->updateStrengthAndIdCrack(nor_strength[i], shr_strength[i],
+					    (*nor_opening)[i], (*shr_opening)[i],
+					    ind_crack[i],
+					    crit_nor_opening[i], crit_shr_opening[i], 
+					    max_nor_strength[i], max_shr_strength[i], 
+					    res_nor_strength[i], res_shr_strength[i]);
+    }
+  }
+  
+  
+  /*
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
 
@@ -147,7 +255,7 @@ void CohesiveLaw::updateCohesiveLaw() {
 		 ((*shr_opening)[i]/crit_shr_opening[i])*((*shr_opening)[i]/crit_shr_opening[i]));
       
       if ((aux>=1)||(nor_strength[i]==res_nor_strength[i])||(shr_strength[i]==res_shr_strength[i])) {
-
+	
 	bool in_contact = ((nor_strength[i] == res_nor_strength[i])&&(cRacklet::is_negative((*nor_opening)[i])));
 	// the case of contact is handled by the associated ContactLaw
 	
@@ -168,6 +276,7 @@ void CohesiveLaw::updateCohesiveLaw() {
     }
     
   }    
+  */
 }
 
 /* -------------------------------------------------------------------------- */

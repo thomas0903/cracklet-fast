@@ -34,7 +34,7 @@
 #include "spectral_model.hh"
 #include "simulation_driver.hh"
 #include "interfacer.hh"
-#include "cohesive_law.hh"
+#include "cohesive_law_all.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
 #include "data_dumper.hh"
@@ -178,7 +178,10 @@ int main(int argc, char *argv[]){
 
     interfacer.createThroughWall(0.95*dom_sizex,dom_sizex);
     CohesiveLaw& cohesive_law = dynamic_cast<CohesiveLaw&>((model->getInterfaceLaw()));
-    cohesive_law.preventSurfaceOverlapping(NULL);
+    cohesive_law.preventSurfaceOverlapping(nullptr);
+    
+    // Linear slip weakening law
+    cohesive_law.initRegularFormulation();
     
     sim_driver.initConstantLoading(load, psi, phi);
     

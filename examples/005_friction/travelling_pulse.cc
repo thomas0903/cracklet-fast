@@ -31,9 +31,7 @@
 #include "spectral_model.hh"
 #include "simulation_driver.hh"
 #include "interfacer.hh"
-#include "cohesive_law.hh"
 #include "rate_and_state_law.hh"
-#include "regularized_coulomb_law.hh"
 #include "data_dumper.hh"
 #include <vector>
 #include <iostream>
@@ -110,7 +108,7 @@ int main(int argc, char *argv[]){
 	    << "Patch velocity vm : " << vm << std::endl;
 
   Interfacer<_regularized_rate_and_state> interfacer(model);
-
+  
   RateAndStateLaw& r_and_s = dynamic_cast<RateAndStateLaw&>((model.getInterfaceLaw()));
 
   r_and_s.initRegularizedStateEvolution(DataRegister::getParameter<Real>("v0"));

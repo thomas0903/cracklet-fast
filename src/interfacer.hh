@@ -39,7 +39,6 @@
 /* -------------------------------------------------------------------------- */
 enum FractureLawType {
   _linear_coupled_cohesive,
-  _coupled_cohesive,
   _viscoelastic_coupled_cohesive,
   _rate_and_state,  
   _weakening_rate_and_state,

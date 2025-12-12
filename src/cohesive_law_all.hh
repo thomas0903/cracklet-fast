@@ -37,7 +37,6 @@
 
 class CohesiveLawAll : public CohesiveLaw {
 
-  #include "cohesive_law_formulations.hh"
 
   /* ------------------------------------------------------------------------ */
   /* Constructors/Destructors                                                 */
@@ -52,67 +51,11 @@ public:
   /* Methods                                                                  */
   /* ------------------------------------------------------------------------ */
 public:
-  /** regular slip weakening law*/
-  void initRegularFormulation();
-  /** restrengtheningslip weakening law*/
-  void initRestrengtheningFormulation(Real crit_op_2, Real crit_op_3);
-  /** dual-scale slip weakening law*/
-  void initDualFormulation(Real int_nor_op, Real int_shr_op, 
-    Real int_nor_str, Real int_shr_str);
-  void initMultiFormulation(std::vector<double> op_list, std::vector<double> str_list);
-  /** Exponential weakening law*/
-  void initExponentialFormulation();
-  /** Initialize interface fields */
-  void initInterfaceConditions();
-  /** Compute interface tractions and velocities in function of the new strength profile */
-  void updateInterfaceConditions();
-  /** Method used in restart framework but no history-dependant variable within this law */
-  void restart(bool pausing=false, UInt nele_2d=0);
 
 protected:
   
   /** compute velocities at t=0 */
   void computeInitialVelocities();
-  /** update interface strength from cohesive law */
-  void updateCohesiveLaw();
-  /** Compute velocities */
-  void computeVelocities();
-  /** Compute normal velocities in case of relative slip */
-  //inline void computeIndepNormalVelocities(UInt ix, UInt iz);
-  /** Compute shear velocities with a given shear strength */
-  //inline void computeShearVelocities(Real strength, UInt elem);
-  /** Compute velocities in the case of contact at crack type */
-  //inline void computeContactVelocities(UInt ix, UInt iz);
-
-  /* ------------------------------------------------------------------------ */
-  /* Accessors                                                                */
-  /* ------------------------------------------------------------------------ */
-public:
-  inline static Real nor_op_factor;
-  inline static Real shr_op_factor;
-  inline static Real nor_str_factor;
-  inline static Real shr_str_factor;
-  inline static Real int_shr_op;
-  inline static Real int_nor_op;
-  inline static Real int_shr_str;
-  inline static Real int_nor_str;
-  inline static Real crit_op_2;
-  inline static Real crit_op_3;
-  inline static Real center;
-  inline static Real smoothing;
-  inline static std::vector<double> op_list;
-  inline static std::vector<double> str_list;
-  inline static Real pressure; // for the Coulomb laws
-  inline static Real mus;
-  inline static Real mud;
-
-  /* ------------------------------------------------------------------------ */
-  /* Class Members                                                            */
-  /* ------------------------------------------------------------------------ */
-private:
-
-  // Abstract object representing the associated formulation
-  std::shared_ptr<CohesiveFormulation> formulation;
 };
 
 #endif /* __COHESIVE_LAW_ALL__ */

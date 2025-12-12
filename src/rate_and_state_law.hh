@@ -33,11 +33,14 @@
 #ifndef __RATE_AND_STATE_LAW__
 #define __RATE_AND_STATE_LAW__
 /* -------------------------------------------------------------------------- */
+#include <vector>
+#include <math.h>
+/* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "interface_law.hh"
 #include "crack_profile.hh"
-#include <vector>
-#include <math.h>
+#include "rate_and_state_formulations.hh"
+
 /* -------------------------------------------------------------------------- */
 /**
  * @class  RateAndStateLaw rate_and_state_law.hh
@@ -46,66 +49,13 @@
  *
 */
 class RateAndStateLaw : public InterfaceLaw {
-
-  #include "rate_and_state_formulations.hh"
   
   /* ------------------------------------------------------------------------ */
   /* Constructors/Destructors                                                 */
   /* ------------------------------------------------------------------------ */
 public:  
   /// Default constructor
-  RateAndStateLaw()
-    
-    :InterfaceLaw() {
-
-    UInt total_n_ele = n_ele[0]*n_ele[1];
-   
-    phi.resize(total_n_ele,0.0);
-    cf.resize(total_n_ele,0.0);
-    fric_strength.resize(total_n_ele);
-
-    D.resize(total_n_ele);
-    f_0.resize(total_n_ele);
-    a.resize(total_n_ele);
-    b.resize(total_n_ele);
-    v_star.resize(total_n_ele);
-    phi_star.resize(total_n_ele);
-   
-    this->registerData(_state_variable, &(phi));
-    this->registerData(_friction_coefficient, &(cf));
-    this->registerData(_frictional_strength, &fric_strength);
-    this->registerData(_rands_D, &D);
-    this->registerData(_rands_f_0, &f_0);
-    this->registerData(_rands_a, &a);
-    this->registerData(_rands_b, &b);
-    this->registerData(_rands_v_star, &v_star);
-    this->registerData(_rands_phi_star, &phi_star);
-    
-    sigma_0 = DataRegister::getParameter<Real>("sigma_0");
-
-    shear_velo_jump = datas[_shear_velocity_jumps];
-    dot_u_top = datas[_top_velocities];
-    dot_u_bot = datas[_bottom_velocities];
-    stresses = datas[_top_dynamic_stress];
-    intfc_trac = datas[_interface_tractions];
-    
-    Real mu_top = this->getParameter<Real>("shear modulus top");
-    Real mu_bot = this->getParameter<Real>("shear modulus bottom");
-    Real cs_top = this->getParameter<Real>("shear wave speed top");
-    Real cs_bot = this->getParameter<Real>("shear wave speed bottom");
-    Real beta = this->getParameter<Real>("beta");
-    Real dxmin = this->getParameter<Real>("delta min");
-    
-    if ((mu_top==mu_bot)&&(cs_top==cs_bot)) {
-      c_s = cs_top;
-      accoust = mu_top/c_s;
-    }
-    else
-      cRacklet::error("Rate and state law is only implemented for homogeneous elastic properties");
-    
-    delta_t = beta*dxmin/c_s;
-    V_0.resize(2*total_n_ele,0.);
-  };
+  RateAndStateLaw();
 
   /// Default destructor
   virtual ~RateAndStateLaw();

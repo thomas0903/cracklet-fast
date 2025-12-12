@@ -66,7 +66,7 @@ public:
     }
     else
       cRacklet::error("Viscoelastic is only implemented for homogeneous properties");
-
+    
   };
 
   virtual ~CohesiveLawViscoelastic();

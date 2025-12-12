@@ -35,9 +35,9 @@ void CohesiveLaw::computeIndepNormalVelocities(UInt ix, UInt iz){
   std::vector<Real> temp_veloc(2);
   std::vector<Real> cmpted_stress(2);
   Real delta_overlap;
-
+  
   UInt i = ix+iz*n_ele[0];
-
+  
   for (UInt side = 0; side < 2; ++side) {
     cmpted_stress[side] = (*stresses[side])[i*dim+1]; 
   }
