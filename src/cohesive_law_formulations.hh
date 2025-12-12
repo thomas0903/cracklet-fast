@@ -30,7 +30,6 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
-//#include "cohesive_law_all.hh"
 #include <vector>
 #include <algorithm>
 

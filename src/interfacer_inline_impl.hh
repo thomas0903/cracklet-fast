@@ -30,7 +30,6 @@
  */
 #include "cohesive_law.hh"
 #include "cohesive_law_viscoelastic.hh"
-#include "cohesive_law_all.hh"
 #include <random>
 #include <chrono>
 /* -------------------------------------------------------------------------- */

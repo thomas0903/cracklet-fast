@@ -34,7 +34,6 @@
 #include "spectral_model.hh"
 #include "simulation_driver.hh"
 #include "interfacer.hh"
-#include "cohesive_law_all.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
 #include "data_dumper.hh"
