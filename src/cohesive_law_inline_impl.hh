@@ -51,9 +51,9 @@ void CohesiveLaw::computeIndepNormalVelocities(UInt ix, UInt iz){
 
   if (cRacklet::is_negative(delta_overlap)&&(!allow_overlapping)) computeContactVelocities(ix, iz); 
   else {
-
+    
     for (UInt side = 0; side < 2; ++side) {
-
+      
       (*velocities[side])[i*dim+1] = temp_veloc[side];
     }
     (*intfc_trac)[i*dim+1] = nor_strength[i]; 
@@ -86,7 +86,7 @@ void CohesiveLaw::computeContactVelocities(UInt ix, UInt iz){
   temp_trac = cmpted_stress[0] - eta[0]*mu[0]*temp_velot/cs[0];
   (*intfc_trac)[i*dim+1] = temp_trac;
   
-  if(contact_law!=NULL){
+  if(contact_law!=nullptr){
     contact_law->computeFricStrength(temp_trac, strength, i, it);
   }
 
@@ -122,14 +122,15 @@ void CohesiveLaw::computeShearVelocities(Real strength, UInt i) {
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeIndepShearVelocities(Real strength, UInt i){
 
+  
   std::vector<Real> cmpted_stress(2);
   Real dyn_stress;
   Real shr_veloc;
 
   for (UInt side = 0; side < 2; ++side) {
-     
+    
     for (UInt j = 0; j < 2; ++j) {
-       
+      
       cmpted_stress[j] = (*stresses[side])[i*dim+2*j];
     }
     
@@ -140,9 +141,9 @@ void CohesiveLaw::computeIndepShearVelocities(Real strength, UInt i){
     
     else
       shr_veloc = cs[1]/mu[1]*(strength-dyn_stress);   
-
+    
     for (UInt j = 0; j < 2; ++j) {
-       
+      
       if(dyn_stress==0)
 	{(*velocities[side])[i*dim+2*j]=0;}
       else

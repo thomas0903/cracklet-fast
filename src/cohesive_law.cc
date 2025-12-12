@@ -92,7 +92,7 @@ void CohesiveLaw::initDualFormulation(Real int_nor_op, Real int_shr_op,
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::initMultiFormulation(std::vector<Real> op_list, std::vector<Real> str_list) {
-  // Here we use only a given value of max_shr_str and res_shr_str to expand the list of the multislopes. Maybe there is a better way...
+  // Here we use only a given value of max_shr_str and res_shr_str to expand the list of the multislopes. This assumes that the interface is homogeneous.
   formulation = std::make_shared<MultiCohesiveFormulation>(op_list,str_list,max_shr_strength[0],res_shr_strength[0]);
 }
 
@@ -104,7 +104,6 @@ void CohesiveLaw::initExponentialFormulation(){
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::initInterfaceConditions() {
   
-  // Add a check on the pointer formulation. If NULL, init the RegularFormulation    
   if (this->formulation == nullptr){
     // Depreciation output
     
@@ -152,60 +151,24 @@ void CohesiveLaw::updateInterfaceConditions() {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeInitialVelocities() {
-  
-  Real strength;
-  Real shr_trac;
-  Real shr_velo;
-  std::vector<Real> temp_f(2);
-  
+
+  // Set the stress equals to the load
   std::vector<CrackProfile*> loads = {datas[_top_loading],datas[_bottom_loading]};
   
-  UInt i=0;
-  for (UInt h = 0; h < n_ele[0]; ++h) {
-    for (UInt j = 0; j < n_ele[1]; ++j) {
-      i=h+j*n_ele[0];
-      
-      if((nor_strength[i]==res_nor_strength[i])&&((*loads[0])[i*dim+1] < 0.0)) { 
-	
-	contact_law->computeFricStrength((*loads[0])[i*dim+1], strength, i, it); 
-	
-	for (UInt side = 0; side < 2; ++side) {
-	  (*velocities[side])[i*dim+1] = 0.0;
-	}
-      }
-      else{//velocities u2
-	(*velocities[0])[i*dim+1] = std::max(((*loads[0])[i*dim+1]-nor_strength[i])/(mu[0]*eta[0])*cs[0],0.0);
-	(*velocities[1])[i*dim+1] = std::min((nor_strength[i]-(*loads[1])[i*dim+1])/(mu[1]*eta[1])*cs[1],0.0);
-      }
-      
-      //velocities u1 & u3
-      for (UInt side = 0; side < 2; ++side) {
-	strength = shr_strength[i];
-	
-	for (UInt k = 0; k < 2; ++k) {
-	  temp_f[k] = (*loads[side])[i*dim+2*k];
-	}
-	
-	shr_trac = sqrt(temp_f[0]*temp_f[0]+temp_f[1]*temp_f[1]);
-	if (shr_trac ==0) {
-	  
-	  for (UInt k = 0; k < 2; ++k) {
-	    
-	    (*velocities[side])[i*dim+2*k] = 0.0;
-	  }
-	}
-	else {
-	  if (side==0) shr_velo = std::max((shr_trac-strength)/mu[0]*cs[0],0.0);
-	  else shr_velo = std::min((strength - shr_trac)/mu[0]*cs[1],0.0);
-	  
-	  for (UInt k = 0; k < 2; ++k) {
-	    (*velocities[side])[i*dim+2*k] = shr_velo*temp_f[k]/shr_trac;
-	  } 
+  for (UInt side = 0; side < 2; ++side) {
+    for (UInt i = 0; i < n_ele[0]; ++i) {
+      for (UInt j = 0; j < n_ele[1]; ++j) {
+	for (UInt d = 0; d < dim; ++d) {
+	  (*stresses[side])[(i*dim+d)+j*n_ele[0]*dim] = (*loads[side])[(i*dim+d)+j*n_ele[0]*dim];
 	}
       }
     }
   }
+  
+  this->computeVelocities();
+  
 }
+
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::updateCohesiveLaw() {
@@ -260,7 +223,7 @@ void CohesiveLaw::updateCohesiveLaw() {
 	// the case of contact is handled by the associated ContactLaw
 	
 	if (!in_contact) { 
-
+	
 	  ind_crack[i] = 2;
 	  nor_strength[i] = res_nor_strength[i];
 	  shr_strength[i] = res_shr_strength[i];
@@ -287,7 +250,7 @@ void CohesiveLaw::computeVelocities(){
   Real trac;
    
   deltaStresses = (*stresses[0]) - (*stresses[1]);
-   
+  
   Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]); 
   
   (*velocities[0]) =  deltaStresses * cste;
