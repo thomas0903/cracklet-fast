@@ -82,3 +82,10 @@ if(CRACKLET_PYTHON_INTERFACE)
     add_subdirectory(python_interface)
   endif()
 endif()
+
+# ---- Unit tests based on GoogleTest ----
+option(ENABLE_UNIT_TESTS "Build C++ unit tests with GoogleTest" ON)
+
+if(ENABLE_UNIT_TESTS)
+  add_subdirectory(unit)
+endif()
