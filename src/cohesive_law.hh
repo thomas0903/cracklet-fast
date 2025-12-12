@@ -66,18 +66,29 @@ public:
 public:
   
   // Init the various formulations for the constitutive behavior
-  /** Regular slip weakening law*/
+  /** Init a regular linear slip weakening law*/
   void initRegularFormulation();
-  /** Init an interfacial law that is weakening then strenghtening?
-      @param crit_op_2 : (Real) ...
-      @param crit_op_3 : (Real) ...
+  /** Init an interfacial law that is weakening then strenghtening.
+      @param crit_op_2 : (Real) Slip at which strenghtening begins 
+      @param crit_op_3 : (Real) Slip at which strength is fully recovered
   */
   void initRestrengtheningFormulation(Real crit_op_2, Real crit_op_3);
-  /** Dual-scale slip weakening law*/
+  /** Init a dual-scale interface law with two linear weakening stages.
+  *  Stage one weakens to intermediate strength; stage two to residual strength.
+      @param int_nor_op : (Real) Intermediate normal opening 
+      @param int_shr_op : (Real) Intermediate shear opening 
+      @param int_nor_str : (Real) Intermediate normal strength 
+      @param int_shr_str : (Real) Intermediate shear strength 
+  */
   void initDualFormulation(Real int_nor_op, Real int_shr_op, 
 			   Real int_nor_str, Real int_shr_str);
+  /** Init a multi-stage interface law with arbitrary weakening stages.
+   * Stage openings must be in ascending order.
+      @param op_list   Vector of real opening values (ascending)
+      @param str_list  Vector of real corresponding strengths for each stage
+  */
   void initMultiFormulation(std::vector<Real> op_list, std::vector<Real> str_list);
-  /** Exponential weakening law*/
+  /** Init an exponential weakening law*/
   void initExponentialFormulation();
 
   

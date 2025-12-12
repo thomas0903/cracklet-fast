@@ -200,15 +200,15 @@ public:
     if(!this->checkIfBroken(nor_str,shr_str,ind_crack,nor_op,aux,crit_aux,res_nor_str,res_shr_str)){
       
       if (op/int_shr_op <= 1) {
-	nor_str = max_nor_str - (max_nor_str-int_nor_str)/int_nor_op*op;
-	shr_str = max_shr_str - (max_shr_str-int_shr_str)/int_shr_op*op;
-	ind_crack = 1;
+        nor_str = max_nor_str - (max_nor_str-int_nor_str)/int_nor_op*op;
+        shr_str = max_shr_str - (max_shr_str-int_shr_str)/int_shr_op*op;
+        ind_crack = 1;
       }
       
       else { //else if (aux < 1) 
-	nor_str = (res_nor_str - int_nor_str)*(op-crit_nor_op)/(crit_nor_op-int_nor_op) + res_nor_str;
-	shr_str = (res_shr_str - int_shr_str)*(op-crit_shr_op)/(crit_shr_op-int_shr_op) + res_shr_str;
-	ind_crack = 1;
+        nor_str = (res_nor_str - int_nor_str)*(op-crit_nor_op)/(crit_nor_op-int_nor_op) + res_nor_str;
+        shr_str = (res_shr_str - int_shr_str)*(op-crit_shr_op)/(crit_shr_op-int_shr_op) + res_shr_str;
+        ind_crack = 1;
       }
     }
   }
@@ -262,15 +262,6 @@ public:
       nor_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
       shr_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
     }    
-  }
-
-  virtual inline Real getGc(Real crit_shr_op, Real max_shr_str, Real res_shr_str){
-  Real Gc=0;
-
-  for (UInt i=1; i<op_list.size(); i++) {
-    Gc = Gc + (op_list[i] - op_list[i-1])*(0.5*(str_list[i-1]-str_list[i]) + (str_list[i] - str_list.back()));
-  }
-  return Gc;
   }
   
 };    
