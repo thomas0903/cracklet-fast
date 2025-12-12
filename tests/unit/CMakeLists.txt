@@ -1,4 +1,9 @@
-# Fetch GoogleTest
+cmake_minimum_required(VERSION 3.14)
+
+# Include project source headers
+include_directories(${cRacklet_SOURCE_DIR}/src)
+
+# --- Fetch GoogleTest ---
 include(FetchContent)
 
 FetchContent_Declare(
@@ -11,17 +16,19 @@ set(INSTALL_GTEST OFF CACHE BOOL "Disable installation" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 file(GLOB UNIT_TEST_SOURCES "*.cc")
-
 add_executable(unit_tests ${UNIT_TEST_SOURCES})
 
 target_link_libraries(unit_tests PRIVATE
-    cRacklet          
+    cRacklet
     GTest::gtest
     GTest::gtest_main
 )
 
+copy_kernel_files(33 FALSE)
+
 include(GoogleTest)
 gtest_discover_tests(unit_tests
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     DISCOVERY_MODE PRE_TEST
 )
 
