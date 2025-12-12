@@ -70,7 +70,7 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   Real local_strength, tangent;
   Real new_strength = 0.;
   Real max_rate = std::numeric_limits<Real>::max();
-  if (formulation->isLimiting()) {
+  if (visco_formulation->isLimiting()) {
     max_rate = lim_velocity[i];
   }
   // partial derivatives of objective functions
@@ -82,10 +82,10 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   while ((!cRacklet::has_converged(converg_v))) {
     // Compute the strength
 
-    local_strength = formulation->getStrength(
+    local_strength = visco_formulation->getStrength(
         max_nor_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
 
-    tangent = formulation->getTangent(
+    tangent = visco_formulation->getTangent(
         max_nor_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
 
     alpha_0 = mu[0] * eta[0] / cs[0];
@@ -114,14 +114,14 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     delta_v_1 /= det_J;
 
     new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
-    new_strength = formulation->getStrength(
+    new_strength = visco_formulation->getStrength(
         max_nor_strength[i] * (1 - this->op_eq[i]), new_rate, lim_velocity[i]);
     while (new_strength > 2. * local_strength || new_rate >= max_rate) {
       delta_v_0 /= 2.;
       delta_v_1 /= 2.;
       new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
       new_strength =
-          formulation->getStrength(max_nor_strength[i] * (1 - this->op_eq[i]),
+          visco_formulation->getStrength(max_nor_strength[i] * (1 - this->op_eq[i]),
                                    new_rate, lim_velocity[i]);
     }
 
@@ -151,7 +151,7 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     }
   }
 
-  local_strength = formulation->getStrength(
+  local_strength = visco_formulation->getStrength(
       max_nor_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
 
   Real dt = dxmin * beta / (std::max(cs[0], cs[1]));
@@ -244,7 +244,7 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
 
   Real rate = this->prev_shr_vel[i];
 
-  Real local_strength = formulation->getStrength(
+  Real local_strength = visco_formulation->getStrength(
       max_shr_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
 
   if (dyn_stress[0] == 0) {
@@ -271,7 +271,7 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     Real new_strength = 0.;
     Real new_rate = 0.;
     Real max_rate = std::numeric_limits<Real>::max();
-    if (formulation->isLimiting()) {
+    if (visco_formulation->isLimiting()) {
       max_rate = lim_velocity[i];
     }
     // partial derivatives of objective functions
@@ -284,10 +284,10 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
 
       // Compute the strength
 
-      local_strength = formulation->getStrength(
+      local_strength = visco_formulation->getStrength(
           max_shr_strength[i] * (1 - op_eq[i]), rate, lim_velocity[i]);
 
-      tangent = formulation->getTangent(max_shr_strength[i] * (1 - op_eq[i]),
+      tangent = visco_formulation->getTangent(max_shr_strength[i] * (1 - op_eq[i]),
                                         rate, lim_velocity[i]);
 
 //       df0_dv0 = -tangent - mu[0] / cs[0];
@@ -337,14 +337,14 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
  
        new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
        new_strength =
-           formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
+           visco_formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
                                     new_rate, lim_velocity[i]);
        while (new_strength > 2. * local_strength || new_rate >= max_rate) {
          delta_v_0 /= 2.;
          delta_v_1 /= 2.;
          new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
          new_strength =
-             formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
+             visco_formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
                                       new_rate, lim_velocity[i]);
        }
  

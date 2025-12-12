@@ -35,7 +35,6 @@
 /* -------------------------------------------------------------------------- */
 #include "spectral_model.hh"
 #include "interfacer.hh"
-#include "cohesive_law_all.hh"
 #include "cohesive_law.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"

@@ -115,9 +115,9 @@ protected:
   /** compute velocities at t=0 */
   void computeInitialVelocities();
   /** update interface strength from cohesive law */
-  void updateCohesiveLaw();
+  virtual void updateCohesiveLaw();
   /** Compute velocities */
-  void computeVelocities();
+  virtual void computeVelocities();
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */
