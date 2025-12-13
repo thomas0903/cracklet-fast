@@ -13,7 +13,7 @@ struct NucleationParams {
 };
 
 // Helper function to run the SBIM simulation for a given factor
-bool runSimulation(double factor, UInt nex = 1000) {
+bool runSimulation(double factor, UInt nex = 400) {
     // Geometry description
     UInt nb_time_steps = 100; 
     Real mu = 3e9;
