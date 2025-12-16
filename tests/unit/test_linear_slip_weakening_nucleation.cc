@@ -91,15 +91,25 @@ bool runSimulation(double factor, UInt nex = 400) {
 
 // Parameterized GoogleTest
 class LinearSlipWeakeningRupture : public ::testing::TestWithParam<NucleationParams> {};
-
 TEST_P(LinearSlipWeakeningRupture, GriffithNucleationCheck) {
     NucleationParams p = GetParam();
-    bool nucleated = runSimulation(p.factor);
-    if (p.shouldNucleate) {
-        EXPECT_GT(nucleated, 0) << "Expected nucleation but did not occur";
-    } else {
-        EXPECT_EQ(nucleated, 0) << "Expected no nucleation but it occurred";
-    }
+
+    // runSimulation in a separate process to isolate globals
+    ASSERT_EXIT({
+        bool nucleated = runSimulation(p.factor);
+        if (p.shouldNucleate) {
+            if (!nucleated) {
+                std::cerr << "Expected nucleation but did not occur\n";
+                exit(1);
+            }
+        } else {
+            if (nucleated) {
+                std::cerr << "Expected no nucleation but it occurred\n";
+                exit(1);
+            }
+        }
+        exit(0);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 // Instantiate tests
