@@ -73,7 +73,7 @@ build:docker:
   stage: test
   script:
     - cd build
-    - ctest -T test --no-compress-output --timeout 1800 --output-junit junit-report.xml
+    - ctest -T test --no-compress-output --timeout 1800 --output-junit junit-report.xml --output-on-failure --verbose
     - if [ ${BUILD_TYPE} = "Coverage" ]; then
     - gcovr --xml-pretty --exclude-unreachable-branches --print-summary -o coverage.xml --root ${CI_PROJECT_DIR}
     - fi
