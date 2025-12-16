@@ -14,10 +14,10 @@ default:
   image: registry.gitlab.com/cracklet/cracklet
 
 build:docker:
-  image: docker:19.03.12
+  image: docker:27.3.1
   stage: .pre
   services:
-    - docker:19.03.12-dind
+    - docker:27.3.1-dind
   only:
     refs:
       - branches
