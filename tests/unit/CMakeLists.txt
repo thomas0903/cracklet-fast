@@ -22,6 +22,7 @@ target_link_libraries(unit_tests PRIVATE
     cRacklet
     GTest::gtest
     GTest::gtest_main
+    stdc++fs
 )
 
 copy_kernel_files(33 FALSE)
