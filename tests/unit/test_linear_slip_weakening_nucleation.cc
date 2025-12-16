@@ -6,6 +6,7 @@
 #include "data_dumper.hh"
 #include <string>
 #include <cmath>
+#include <filesystem>
 
 struct NucleationParams {
     double factor;
@@ -14,6 +15,9 @@ struct NucleationParams {
 
 // Helper function to run the SBIM simulation for a given factor
 bool runSimulation(double factor, UInt nex = 400) {
+    // Create directory for the test
+    std::filesystem::create_directories("tmp");
+
     // Geometry description
     UInt nb_time_steps = 100; 
     Real mu = 3e9;
