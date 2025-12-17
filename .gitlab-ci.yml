@@ -76,7 +76,7 @@ build:docker:
     - cd build
     - ctest -T test --no-compress-output --timeout 1800 --output-junit junit-report.xml --output-on-failure --verbose
     - if [ ${BUILD_TYPE} = "Coverage" ]; then
-    - gcovr --xml-pretty --exclude-unreachable-branches --print-summary -o coverage.xml --root ${CI_PROJECT_DIR}
+    - gcovr --xml-pretty --exclude-unreachable-branches --print-summary -o coverage.xml --root ${CI_PROJECT_DIR} --gcov-ignore-parse-errors suspicious_hits.warn
     - fi
   coverage: /^\s*lines:\s*\d+.\d+\%/
   artifacts:
