@@ -34,4 +34,4 @@
 add_subdirectory(001-mode-I)
 add_subdirectory(002-bimaterial)
 add_subdirectory(003-mode-III-RAS-3D)
-add_subdirectory(004-mode-III-slip-weakening)
+add_subdirectory(004-hybrid)

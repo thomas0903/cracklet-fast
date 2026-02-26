@@ -503,6 +503,31 @@ void SpectralModel::fftOnDisplacements() {
 }
 
 /* -------------------------------------------------------------------------- */
+void SpectralModel::computeDisplacementFFT() {
+  Real *it_U;
+  for (UInt side = 0; side < 2; ++side) {
+    it_U = (side == 0) ? U_top : U_bot;
+    displacements[side].stridedFFT(it_U, dim); // fill U_top/U_bot, no history advance
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+void SpectralModel::storeSpectralDisplacements() {
+  Real *it_U;
+  SpectralConvolutionManager *convo_manager;
+  for (UInt side = 0; side < 2; ++side) {
+    if (side == 0) {
+      it_U = U_top;
+      convo_manager = convo_manager_top;
+    } else {
+      it_U = U_bot;
+      convo_manager = convo_manager_bot;
+    }
+    convo_manager->storeFields(it_U); // advances ring-buffer step/history
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 void SpectralModel::computeStress() {
   
   Real normalize = 1/(Real)total_n_ele; //manuel FFTW

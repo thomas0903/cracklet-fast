@@ -76,7 +76,7 @@ public:
   void initSlipStateEvolution();
     /** Init state evolution using phi (log(v0*theta/Dc)) instead of theta
    */
-  void initCustomStateEvolution(Real v0);
+  void initExpStateEvolution(Real v0);
   /** Init state evolution using hybrid formulation with phi and theta
    */
   void initHybridStateEvolution();

@@ -69,9 +69,9 @@ private:
 };
 
 /* -------------------------------------------------------------------------- */
-struct CustomStateEvolution : public StateEvolution {
-  CustomStateEvolution(Real v0) { this->v0 = v0; };
-  virtual ~CustomStateEvolution(){};
+struct ExpStateEvolution : public StateEvolution {
+  ExpStateEvolution(Real v0) { this->v0 = v0; };
+  virtual ~ExpStateEvolution(){};
   virtual inline Real operator()(Real rate, Real state, Real D, Real delta_t) {
     Real custom_state = log(v0 * state / D);
     Real custom_state_evol = v0 / D * exp(-custom_state) - rate / D;
@@ -89,8 +89,9 @@ struct HybridStateEvolution : public StateEvolution {
   HybridStateEvolution() {};
   virtual ~HybridStateEvolution(){};
   virtual inline Real operator()(Real rate, Real state, Real D, Real delta_t) {
-    Real Pi1 = state / delta_t;
-    Real Pi2 = rate * state / D;
+    long double Pi1 = state / delta_t;
+    long double Pi2 = rate * state / D;
+    long double result = 0;
 
     if (Pi2 >= 1) {
       return state * (exp((1 - Pi2) / Pi1) - 1);
