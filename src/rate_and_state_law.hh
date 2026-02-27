@@ -108,6 +108,9 @@ public:
   /** Compute the interface conditions but do not update them! (Used in pseudo-velocity driven systems)
    */
   std::vector<Real> computeNextAverageVelocity();
+  /** Update the strength of the material in function of the opening profile WITH time refinement over whole interface
+   */
+  void updateInterfaceConditionsWhole();
   /** Update the strength of the material in function of the opening profile
    */
   void updateInterfaceConditions();

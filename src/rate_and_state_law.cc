@@ -294,8 +294,143 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 
   return av_vel;
 }
-
 /* -------------------------------------------------------------------------- */
+void RateAndStateLaw::updateInterfaceConditionsWhole() {
+  // This method is used to update the interface conditions with time refinement
+  // applied over whole interface in case of negative phi values at any node.
+
+  UInt n_ele = D.size();
+
+  CrackProfile tau_x = stresses->getStridedPart(3, 0);
+  CrackProfile tau_z = stresses->getStridedPart(3, 2);
+
+  CrackProfile shear_stress = tau_x * tau_x + tau_z * tau_z;
+  shear_stress.squareRoot();
+  bool is_good = false;
+  bool reset_flag = false;
+  // Store initial conditions to reset them over whole interface in case of
+  // negative phi values
+  std::vector<Real> initial_phi = phi;
+  std::vector<Real> initial_cf = cf;
+  std::vector<Real> initial_fric_strength = fric_strength;
+  UInt nb_t_stp = 1;
+
+  while (!is_good) {
+    // Set initial conditions for the whole interface
+    phi = initial_phi;
+    cf = initial_cf;
+    fric_strength = initial_fric_strength;
+
+    for (UInt i = 0; i < n_ele; ++i) {
+      Real V0 = sqrt(V_0[i * 2 + 0] * V_0[i * 2 + 0] +
+                     V_0[i * 2 + 1] * V_0[i * 2 + 1]);
+
+      Real delta_cf, K;
+      Real gamma = 0.1;
+      Real stress, rate;
+      std::vector<Real> shear_ratio = {tau_x[i] / shear_stress[i],
+                                       tau_z[i] / shear_stress[i]};
+
+      stress = shear_stress[i];
+      rate = (*shear_velo_jump)[i] + V0;
+      long double new_phi = phi[i];
+
+      for (UInt t = 0; t < nb_t_stp; ++t) {
+        Real converg_v = 1.0;
+        Real converg_cf = 1.0;
+        Real delta_v = 0.0;
+        UInt n = 0;
+
+        // Newton-Raphson loop to solve for rate and state
+        while ((!cRacklet::has_converged(converg_v)) &&
+               (!cRacklet::has_converged(converg_cf))) {
+
+          rate += delta_v;
+
+          cf[i] = (*formulation)(rate, new_phi, a[i], b[i], D[i], f_0[i],
+                                 v_star[i], phi_star[i]);
+          delta_cf =
+              stress / sigma_0 - cf[i] - accoust * (rate - V0) / (2 * sigma_0);
+          K = accoust / (2 * sigma_0) +
+              formulation->getTangent(rate, new_phi, a[i], b[i], D[i], f_0[i],
+                                      v_star[i], phi_star[i]);
+          delta_v = delta_cf / K;
+          if ((delta_v > 0))
+            delta_v = std::min(std::abs(delta_v), gamma * std::abs(rate));
+          else
+            delta_v = -std::min(std::abs(delta_v), gamma * std::abs(rate));
+          converg_v = delta_v / rate;
+          converg_cf = delta_cf;
+          n += 1;
+          if (n > 100000) {
+            std::cerr
+                << "ERROR ! No convergence in the rate and state solver ! "
+                << "Aborting simulation. " << std::endl;
+            std::cerr << "Convergence on velocity: " << converg_v
+                      << " Convergence on friction: " << converg_cf
+                      << " Delta_v: " << delta_v << " Rate: " << rate
+                      << " Stress: " << stress << " Cf: " << cf[i]
+                      << " phi: " << new_phi << std::endl;
+            abort();
+          }
+        }
+        new_phi +=
+            (*state_evol)(rate, new_phi, D[i], delta_t / (Real)(nb_t_stp));
+        // Check for negative phi values and refine time step if needed (double
+        // break)
+        if (new_phi <= 0) {
+          nb_t_stp *= 2;
+          reset_flag = true;
+          std::cerr << "WARNING ! Negative Phi values have been observed ! "
+                    << "Situated at element " << i << " with phi=" << new_phi
+                    << " and rate=" << rate << std::endl;
+          std::cerr << "Internal time step is globally refined, leading to "
+                       "potential instabilities. Rafined to nb_t_stp="
+                    << nb_t_stp << std::endl;
+          break;
+        }
+      }
+
+      if (new_phi > 0) {
+        phi[i] = new_phi;
+      }
+
+      if (nb_t_stp > pow(2, 8)) {
+        std::cerr << "ERROR ! Too many sub time steps required to converge ! "
+                     "(>2^8) "
+                  << "Aborting simulation. " << std::endl;
+        abort();
+      }
+      // Restart to first element if negative phi has been observed at any node
+      // to apply time refinement over whole interface
+      if (reset_flag) {
+        break;
+      }
+
+      if (phi[i] < 0) {
+        std::cout << "Phi: " << phi[i] << " V: " << rate << std::endl;
+        abort();
+      }
+
+      for (UInt s = 0; s < 2; ++s) {
+        (*dot_u_top)[i * 3 + 2 * s] =
+            0.5 * (rate * shear_ratio[s] - V_0[i * 2 + s]);
+        (*dot_u_bot)[i * 3 + 2 * s] =
+            -0.5 * (rate * shear_ratio[s] - V_0[i * 2 + s]);
+        (*intfc_trac)[3 * i + 2 * s] =
+            stress * shear_ratio[s] -
+            accoust * (rate * shear_ratio[s] - V_0[i * 2 + s]) / 2;
+      }
+
+      fric_strength[i] = sigma_0 * cf[i];
+    }
+
+    is_good = true;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::updateInterfaceConditions() {
 
   UInt n_ele = D.size();
@@ -323,7 +458,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
       stress = shear_stress[i];
       rate = (*shear_velo_jump)[i] + V0;
       long double new_phi = phi[i];
-      
+
       for (UInt t = 0; t < nb_t_stp; ++t) {
 
         Real converg_v = 1.0;
@@ -369,8 +504,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
           nb_t_stp *= 2;
           is_good = false;
           std::cerr << "WARNING ! Negative Phi values have been observed ! "
-                    << "Situated at element " << i << " with phi=" << new_phi << " and rate=" << rate
-                    << std::endl;
+                    << "Situated at element " << i << " with phi=" << new_phi
+                    << " and rate=" << rate << std::endl;
           std::cerr << "Internal time step is locally refined, leading to "
                        "potential instabilities. Rafined to nb_t_stp="
                     << nb_t_stp << std::endl;
@@ -378,16 +513,16 @@ void RateAndStateLaw::updateInterfaceConditions() {
         }
       }
       if (new_phi <= 0) {
-        //nb_t_stp *= 2;
+        // nb_t_stp *= 2;
         is_good = false;
       } else {
         is_good = true;
         phi[i] = new_phi;
       }
       if (nb_t_stp > pow(2, 8)) {
-        std::cerr
-            << "ERROR ! Too many sub time steps required to converge ! (>2^8) "
-            << "Aborting simulation. " << std::endl;
+        std::cerr << "ERROR ! Too many sub time steps required to converge ! "
+                     "(>2^8) "
+                  << "Aborting simulation. " << std::endl;
         abort();
       }
     }
@@ -411,7 +546,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::perturbState(Real epsilon, Real k) {
 
   UInt n_ele = D.size();
@@ -421,7 +557,8 @@ void RateAndStateLaw::perturbState(Real epsilon, Real k) {
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
 
   UInt n_ele = D.size();
@@ -431,7 +568,8 @@ void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,
                                       UInt dir) {
 
@@ -470,7 +608,8 @@ void RateAndStateLaw::perturbVelocity(std::vector<Real> perturbation,
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::setStableState() {
 
   UInt n_ele = D.size();
@@ -489,7 +628,8 @@ void RateAndStateLaw::setStableState() {
                       "negative value of phi !");
   }
 }
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::insertPerturbationPatch(std::vector<UInt> patch_limits,
                                               Real new_rate) {
 
@@ -516,7 +656,8 @@ void RateAndStateLaw::insertPerturbationPatch(std::vector<UInt> patch_limits,
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::insertGaussianPerturbation(Real std_dev, Real amplitude) {
 
   UInt n_ele = D.size();
@@ -543,7 +684,8 @@ void RateAndStateLaw::insertGaussianPerturbation(Real std_dev, Real amplitude) {
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::insertCircularGaussianPerturbation(
     std::vector<Real> std_devs, Real amplitude,
     std::vector<Real> rel_locs = {0.5, 0.5}) {
@@ -577,7 +719,8 @@ void RateAndStateLaw::insertCircularGaussianPerturbation(
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::insertSkewedPerturbation(Real std_dev, Real amplitude,
                                                Real alpha, Real rel_loc) {
 
@@ -617,7 +760,8 @@ void RateAndStateLaw::insertSkewedPerturbation(Real std_dev, Real amplitude,
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::insertSkewedPerturbation(std::vector<Real> std_dev,
                                                std::vector<Real> amplitude,
                                                std::vector<Real> alpha,
@@ -677,7 +821,8 @@ void RateAndStateLaw::insertSkewedPerturbation(std::vector<Real> std_dev,
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::addGaussianNoiseToStateField(Real std_dev) {
 
   UInt n_ele = D.size();
@@ -691,7 +836,8 @@ void RateAndStateLaw::addGaussianNoiseToStateField(Real std_dev) {
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 void RateAndStateLaw::insertPerturbationFromFile(std::string input_file) {
 
   UInt n_ele = D.size();
@@ -706,7 +852,8 @@ void RateAndStateLaw::insertPerturbationFromFile(std::string input_file) {
   }
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
 
 void RateAndStateLaw::restart(bool pausing, UInt nele_2d) {
 
@@ -715,4 +862,5 @@ void RateAndStateLaw::restart(bool pausing, UInt nele_2d) {
   DataRegister::restartData(V_0, "restart_V0.cra", pausing, nele_2d);
 }
 
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+ */
