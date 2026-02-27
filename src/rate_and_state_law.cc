@@ -39,13 +39,13 @@
 #include <random>
 /* -------------------------------------------------------------------------- */
 namespace {
-  // Constants for updateInterfaceConditionsWhole() function
-  // TODO : implement accessors/make cleaner implementation?
-  constexpr Real NEWTON_STEP_FRACTION = 0.1;      // Damping factor for NR step
-  constexpr UInt MAX_NEWTON_ITERATIONS = 100000;  // Convergence iteration limit
-  constexpr UInt MAX_REFINEMENT_DEPTH = 8;        // Max time-step doublings (2^8)
-  constexpr Real SHEAR_STRESS_TOLERANCE = 1e-14;  // Min shear stress
-}
+// Constants for updateInterfaceConditionsWhole() function
+// TODO : implement accessors/make cleaner implementation?
+constexpr Real NEWTON_STEP_FRACTION = 0.1;     // Damping factor for NR step
+constexpr UInt MAX_NEWTON_ITERATIONS = 100000; // Convergence iteration limit
+constexpr UInt MAX_REFINEMENT_DEPTH = 8;       // Max time-step doublings (2^8)
+constexpr Real SHEAR_STRESS_TOLERANCE = 1e-14; // Min shear stress
+} // namespace
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::initStateEvolution() {
   state_evol = std::make_shared<StateEvolution>();
@@ -314,7 +314,8 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
   //
   // Time integration scheme:
   //   1. Newton-Raphson solve: implicit coupling of slip rate and state (phi)
-  //   2. State evolution: explicit ODE integration of phi via state_evol operator
+  //   2. State evolution: explicit ODE integration of phi via state_evol
+  //   operator
   // Operator order preserves stability for semi-implicit integration.
 
   UInt n_ele = D.size();
@@ -326,7 +327,7 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
   shear_stress.squareRoot();
   bool is_good = false;
   bool reset_flag = false;
-  
+
   // Save initial state before entering refinement loop
   std::vector<Real> initial_phi = phi;
   std::vector<Real> initial_cf = cf;
@@ -343,23 +344,20 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
     cf = initial_cf;
     fric_strength = initial_fric_strength;
 
-    // Process each element on the interface
     for (UInt element_idx = 0; element_idx < n_ele; ++element_idx) {
       // Compute nodal velocity magnitude from 2D components
-      Real nodal_velocity_magnitude = 
+      Real nodal_velocity_magnitude =
           sqrt(V_0[element_idx * 2 + 0] * V_0[element_idx * 2 + 0] +
                V_0[element_idx * 2 + 1] * V_0[element_idx * 2 + 1]);
 
       Real friction_residual, friction_jacobian;
-      // Newton-Raphson damping: limits step size to fraction of current rate
-      // for improved convergence stability with stiff friction laws
       Real stress, slip_rate;
-      
+
       // Compute shear stress direction (normalized components)
       Real shear_stress_magnitude = shear_stress[element_idx];
-      std::vector<Real> shear_stress_direction = 
-          {tau_x[element_idx] / shear_stress_magnitude,
-           tau_z[element_idx] / shear_stress_magnitude};
+      std::vector<Real> shear_stress_direction = {
+          tau_x[element_idx] / shear_stress_magnitude,
+          tau_z[element_idx] / shear_stress_magnitude};
 
       stress = shear_stress_magnitude;
       slip_rate = (*shear_velo_jump)[element_idx] + nodal_velocity_magnitude;
@@ -379,31 +377,37 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
 
           slip_rate += velocity_step;
 
-          // Evaluate friction coefficient from rate-and-state constitutive law
-          cf[element_idx] = (*formulation)(slip_rate, updated_state_variable, 
-                                           a[element_idx], b[element_idx], 
-                                           D[element_idx], f_0[element_idx],
-                                           v_star[element_idx], phi_star[element_idx]);
-          
+          cf[element_idx] =
+              (*formulation)(slip_rate, updated_state_variable, a[element_idx],
+                             b[element_idx], D[element_idx], f_0[element_idx],
+                             v_star[element_idx], phi_star[element_idx]);
+
           // Compute normalized stress deficit and elastic coupling damping
           Real normalized_stress = stress / sigma_0;
-          Real impedance_damping = accoust * (slip_rate - nodal_velocity_magnitude) / (2 * sigma_0);
-          friction_residual = normalized_stress - cf[element_idx] - impedance_damping;
-          
+          Real impedance_damping =
+              accoust * (slip_rate - nodal_velocity_magnitude) / (2 * sigma_0);
+          friction_residual =
+              normalized_stress - cf[element_idx] - impedance_damping;
+
           // Compute friction law Jacobian (slope) for Newton linearization
-          friction_jacobian = accoust / (2 * sigma_0) +
-              formulation->getTangent(slip_rate, updated_state_variable, 
-                                     a[element_idx], b[element_idx], 
-                                     D[element_idx], f_0[element_idx],
-                                     v_star[element_idx], phi_star[element_idx]);
-          
+          friction_jacobian =
+              accoust / (2 * sigma_0) +
+              formulation->getTangent(
+                  slip_rate, updated_state_variable, a[element_idx],
+                  b[element_idx], D[element_idx], f_0[element_idx],
+                  v_star[element_idx], phi_star[element_idx]);
+
           // Newton step with damping to prevent overshooting
           velocity_step = friction_residual / friction_jacobian;
           if ((velocity_step > 0))
-            velocity_step = std::min(std::abs(velocity_step), NEWTON_STEP_FRACTION * std::abs(slip_rate));
+            velocity_step =
+                std::min(std::abs(velocity_step),
+                         NEWTON_STEP_FRACTION * std::abs(slip_rate));
           else
-            velocity_step = -std::min(std::abs(velocity_step), NEWTON_STEP_FRACTION * std::abs(slip_rate));
-          
+            velocity_step =
+                -std::min(std::abs(velocity_step),
+                          NEWTON_STEP_FRACTION * std::abs(slip_rate));
+
           velocity_convergence = velocity_step / slip_rate;
           friction_convergence = friction_residual;
           newton_iteration_count += 1;
@@ -414,25 +418,28 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
             std::cerr << "Element: " << element_idx
                       << " Velocity convergence: " << velocity_convergence
                       << " Friction convergence: " << friction_convergence
-                      << " Velocity step: " << velocity_step << " Slip rate: " << slip_rate
-                      << " Stress: " << stress << " Cf: " << cf[element_idx]
+                      << " Velocity step: " << velocity_step
+                      << " Slip rate: " << slip_rate << " Stress: " << stress
+                      << " Cf: " << cf[element_idx]
                       << " phi: " << updated_state_variable << std::endl;
             abort();
           }
         }
         // Explicit time integration of state evolution law
         updated_state_variable +=
-            (*state_evol)(slip_rate, updated_state_variable, D[element_idx], 
-                         delta_t / (Real)(nb_t_stp));
-        
-        // Check for negative state variable: triggers global time-step refinement
+            (*state_evol)(slip_rate, updated_state_variable, D[element_idx],
+                          delta_t / (Real)(nb_t_stp));
+
+        // Check for negative state variable: triggers global time-step
+        // refinement
         if (updated_state_variable <= 0) {
           nb_t_stp *= 2;
           reset_flag = true;
           std::cerr << "WARNING ! Negative state variable (phi) detected! "
-                    << "Element " << element_idx << ": phi=" << updated_state_variable
+                    << "Element " << element_idx
+                    << ": phi=" << updated_state_variable
                     << " slip_rate=" << slip_rate << std::endl;
-          std::cerr << "Global time-step refinement triggered. New nb_t_stp=" 
+          std::cerr << "Global time-step refinement triggered. New nb_t_stp="
                     << nb_t_stp << " (may cause instabilities)" << std::endl;
           break;
         }
@@ -444,12 +451,13 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
       }
 
       // Check refinement depth limit
-      if (nb_t_stp > (1U << MAX_REFINEMENT_DEPTH)) {  // 1U << 8 = 256
+      if (nb_t_stp > (1U << MAX_REFINEMENT_DEPTH)) { // 1U << 8 = 256
         std::cerr << "ERROR ! Refinement depth limit exceeded (>2^8)! "
-                  << "Time-stepping cannot converge. Aborting simulation." << std::endl;
+                  << "Time-stepping cannot converge. Aborting simulation."
+                  << std::endl;
         abort();
       }
-      
+
       // Exit element loop if refinement was triggered: restart entire interface
       // with larger nb_t_stp
       if (reset_flag) {
@@ -459,18 +467,23 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
       // Update interface kinematics: compute relative slip velocity and
       // interface traction based on converged slip rate; accounts for elastic
       // coupling via acoustic impedance.
-      const Real component_count = 2;  // 2D shear components
+      const Real component_count = 2; // 2D shear components
       for (UInt component = 0; component < component_count; ++component) {
         // Velocity: offset by slip velocity relative to steady-state V_0
         (*dot_u_top)[element_idx * 3 + 2 * component] =
-            0.5 * (slip_rate * shear_stress_direction[component] - V_0[element_idx * 2 + component]);
+            0.5 * (slip_rate * shear_stress_direction[component] -
+                   V_0[element_idx * 2 + component]);
         (*dot_u_bot)[element_idx * 3 + 2 * component] =
-            -0.5 * (slip_rate * shear_stress_direction[component] - V_0[element_idx * 2 + component]);
-        
+            -0.5 * (slip_rate * shear_stress_direction[component] -
+                    V_0[element_idx * 2 + component]);
+
         // Traction: shear stress with acoustic damping term
         (*intfc_trac)[3 * element_idx + 2 * component] =
             stress * shear_stress_direction[component] -
-            accoust * (slip_rate * shear_stress_direction[component] - V_0[element_idx * 2 + component]) / 2;
+            accoust *
+                (slip_rate * shear_stress_direction[component] -
+                 V_0[element_idx * 2 + component]) /
+                2;
       }
 
       // Cache frictional strength
