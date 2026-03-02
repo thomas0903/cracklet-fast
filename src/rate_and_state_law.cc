@@ -338,6 +338,7 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
   // refine time-stepping across the entire interface until physically valid
   // (phi > 0) at all nodes.
   while (!is_good) {
+    reset_flag = false;
     // Reset to initial conditions for retry with larger nb_t_stp
     // (if previous iteration triggered refinement)
     phi = initial_phi;
@@ -445,11 +446,6 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
         }
       }
 
-      // Accept converged state if physically valid
-      if (updated_state_variable > 0) {
-        phi[element_idx] = updated_state_variable;
-      }
-
       // Check refinement depth limit
       if (nb_t_stp > (1U << MAX_REFINEMENT_DEPTH)) { // 1U << 8 = 256
         std::cerr << "ERROR ! Refinement depth limit exceeded (>2^8)! "
@@ -462,6 +458,11 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
       // with larger nb_t_stp
       if (reset_flag) {
         break;
+      }
+
+      // Accept converged state if physically valid
+      if (updated_state_variable > 0) {
+        phi[element_idx] = updated_state_variable;
       }
 
       // Update interface kinematics: compute relative slip velocity and
@@ -491,7 +492,9 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
     }
 
     // If no elements triggered refinement, interface computation is successful
-    is_good = true;
+    if (!reset_flag) {
+      is_good = true;
+    }
   }
 }
 
