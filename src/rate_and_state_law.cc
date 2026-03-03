@@ -304,7 +304,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
   return av_vel;
 }
 /* -------------------------------------------------------------------------- */
-void RateAndStateLaw::updateInterfaceConditionsWhole() {
+void RateAndStateLaw::updateInterfaceConditions() {
   // Update interface conditions using adaptive global time-stepping.
   //
   // Algorithm: Rate-and-state friction with operator-splitting integration.
@@ -497,132 +497,13 @@ void RateAndStateLaw::updateInterfaceConditionsWhole() {
     }
   }
 }
-
-/* --------------------------------------------------------------------------
- */
-void RateAndStateLaw::updateInterfaceConditions() {
-
-  UInt n_ele = D.size();
-
-  CrackProfile tau_x = stresses->getStridedPart(3, 0);
-  CrackProfile tau_z = stresses->getStridedPart(3, 2);
-
-  CrackProfile shear_stress = tau_x * tau_x + tau_z * tau_z;
-  shear_stress.squareRoot();
-
-  for (UInt i = 0; i < n_ele; ++i) {
-    Real V0 =
-        sqrt(V_0[i * 2 + 0] * V_0[i * 2 + 0] + V_0[i * 2 + 1] * V_0[i * 2 + 1]);
-
-    Real delta_cf, K;
-    Real gamma = 0.1;
-    UInt nb_t_stp = 1;
-    bool is_good = false;
-    Real stress, rate;
-    std::vector<Real> shear_ratio = {tau_x[i] / shear_stress[i],
-                                     tau_z[i] / shear_stress[i]};
-
-    while (!is_good) {
-
-      stress = shear_stress[i];
-      rate = (*shear_velo_jump)[i] + V0;
-      long double new_phi = phi[i];
-
-      for (UInt t = 0; t < nb_t_stp; ++t) {
-
-        Real converg_v = 1.0;
-        Real converg_cf = 1.0;
-        Real delta_v = 0.0;
-        UInt n = 0;
-
-        while ((!cRacklet::has_converged(converg_v)) &&
-               (!cRacklet::has_converged(converg_cf))) { //&&(is_good)) {
-
-          rate += delta_v;
-
-          cf[i] = (*formulation)(rate, new_phi, a[i], b[i], D[i], f_0[i],
-                                 v_star[i], phi_star[i]);
-          delta_cf =
-              stress / sigma_0 - cf[i] - accoust * (rate - V0) / (2 * sigma_0);
-          K = accoust / (2 * sigma_0) +
-              formulation->getTangent(rate, new_phi, a[i], b[i], D[i], f_0[i],
-                                      v_star[i], phi_star[i]);
-          delta_v = delta_cf / K;
-          if ((delta_v > 0))
-            delta_v = std::min(std::abs(delta_v), gamma * std::abs(rate));
-          else
-            delta_v = -std::min(std::abs(delta_v), gamma * std::abs(rate));
-          converg_v = delta_v / rate;
-          converg_cf = delta_cf;
-          n += 1;
-          if (n > 100000) {
-            std::cerr
-                << "ERROR ! No convergence in the rate and state solver ! "
-                << "Aborting simulation. " << std::endl;
-            std::cerr << "Convergence on velocity: " << converg_v
-                      << " Convergence on friction: " << converg_cf
-                      << " Delta_v: " << delta_v << " Rate: " << rate
-                      << " Stress: " << stress << " Cf: " << cf[i]
-                      << " phi: " << new_phi << std::endl;
-            abort();
-          }
-        }
-        new_phi +=
-            (*state_evol)(rate, new_phi, D[i], delta_t / (Real)(nb_t_stp));
-        if (new_phi <= 0) {
-          nb_t_stp *= 2;
-          is_good = false;
-          std::cerr << "WARNING ! Negative Phi values have been observed ! "
-                    << "Situated at element " << i << " with phi=" << new_phi
-                    << " and rate=" << rate << std::endl;
-          std::cerr << "Internal time step is locally refined, leading to "
-                       "potential instabilities. Rafined to nb_t_stp="
-                    << nb_t_stp << std::endl;
-          break;
-        }
-      }
-      if (new_phi <= 0) {
-        // nb_t_stp *= 2;
-        is_good = false;
-      } else {
-        is_good = true;
-        phi[i] = new_phi;
-      }
-      if (nb_t_stp > pow(2, 8)) {
-        std::cerr << "ERROR ! Too many sub time steps required to converge ! "
-                     "(>2^8) "
-                  << "Aborting simulation. " << std::endl;
-        abort();
-      }
-    }
-
-    if (phi[i] < 0) {
-      std::cout << "Phi: " << phi[i] << " V: " << rate << std::endl;
-      abort();
-    }
-
-    for (UInt s = 0; s < 2; ++s) {
-      (*dot_u_top)[i * 3 + 2 * s] =
-          0.5 * (rate * shear_ratio[s] - V_0[i * 2 + s]);
-      (*dot_u_bot)[i * 3 + 2 * s] =
-          -0.5 * (rate * shear_ratio[s] - V_0[i * 2 + s]);
-      (*intfc_trac)[3 * i + 2 * s] =
-          stress * shear_ratio[s] -
-          accoust * (rate * shear_ratio[s] - V_0[i * 2 + s]) / 2;
-    }
-
-    fric_strength[i] = sigma_0 * cf[i];
-  }
-}
-
-/* --------------------------------------------------------------------------
- */
+/* -------------------------------------------------------------------------- */
 void RateAndStateLaw::perturbState(Real epsilon, Real k) {
-
+  
   UInt n_ele = D.size();
 
-  for (UInt i = 0; i < n_ele; ++i) {
-    phi[i] += epsilon * sin(k * i * 2 * M_PI / (Real)(n_ele));
+  for (UInt i = 0; i < n_ele; ++i) {     
+    phi[i] += epsilon*sin(k*i*2*M_PI/(Real)(n_ele));
   }
 }
 
