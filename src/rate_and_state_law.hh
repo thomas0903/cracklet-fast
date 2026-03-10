@@ -140,6 +140,9 @@ public:
   /** insert circular gaussian perturbation in the velocity field 
    */
   void insertCircularGaussianPerturbation(std::vector<Real> std_devs, Real amplitude, std::vector<Real> rel_locs);
+  /** insert circular gaussian perturbation in the state field 
+   */
+  void insertCircularGaussianPerturbationState(std::vector<Real> std_devs, Real amplitude, std::vector<Real> rel_locs);
   /** insert a skewed perturbation in the velocity field. The maximum of the perturbation is givenby the amplitude
    */
   void insertSkewedPerturbation(Real std_dev, Real amplitude, Real alpha, Real rel_loc = 0.5);

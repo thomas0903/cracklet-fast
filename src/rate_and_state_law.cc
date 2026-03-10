@@ -499,11 +499,11 @@ void RateAndStateLaw::updateInterfaceConditions() {
 }
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::perturbState(Real epsilon, Real k) {
-  
+
   UInt n_ele = D.size();
 
-  for (UInt i = 0; i < n_ele; ++i) {     
-    phi[i] += epsilon*sin(k*i*2*M_PI/(Real)(n_ele));
+  for (UInt i = 0; i < n_ele; ++i) {
+    phi[i] += epsilon * sin(k * i * 2 * M_PI / (Real)(n_ele));
   }
 }
 
@@ -662,7 +662,33 @@ void RateAndStateLaw::insertCircularGaussianPerturbation(
       phi[i] =
           formulation->getStableState(tractions, sigma_0, new_rate, a[i], b[i],
                                       D[i], f_0[i], v_star[i], phi_star[i]);
-      if (phi[0] < 0)
+      if (phi[i] < 0)
+        cRacklet::error("The amplitude of the gaussian perturbation implies "
+                        "negative value of phi !");
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+ */
+void RateAndStateLaw::insertCircularGaussianPerturbationState(
+    std::vector<Real> std_devs, Real amplitude,
+    std::vector<Real> rel_locs = {0.5, 0.5}) {
+
+  Real mu1 = n_ele[0] * rel_locs[0];
+  Real mu2 = n_ele[1] * rel_locs[1];
+  CrackProfile *stresses = datas[_top_dynamic_stress];
+
+  for (UInt h = 0; h < n_ele[0]; ++h) {
+    for (UInt j = 0; j < n_ele[1]; ++j) {
+
+      Real gauss =
+          exp(-0.5 * (((h - mu1) / std_devs[0]) * ((h - mu1) / std_devs[0]) +
+                      ((j - mu2) / std_devs[1]) * ((j - mu2) / std_devs[1])));
+      UInt i = h + j * n_ele[0];
+      phi[i] += amplitude * gauss;
+
+      if (phi[i] < 0)
         cRacklet::error("The amplitude of the gaussian perturbation implies "
                         "negative value of phi !");
     }

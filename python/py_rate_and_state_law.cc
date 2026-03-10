@@ -56,8 +56,8 @@ void register_rate_and_state_law(py::module &mod) {
            "Init Regularized state evolution")
       .def("initSlipStateEvolution", &RateAndStateLaw::initSlipStateEvolution,
            "Init slip state evolution")
-      .def("initExpStateEvolution",
-           &RateAndStateLaw::initExpStateEvolution, py::arg("v0"),
+      .def("initExpStateEvolution", &RateAndStateLaw::initExpStateEvolution,
+           py::arg("v0"),
            "Init state evolution using phi (log(v0*theta/Dc)) instead of theta")
       .def("initHybridStateEvolution",
            &RateAndStateLaw::initHybridStateEvolution,
@@ -113,6 +113,15 @@ void register_rate_and_state_law(py::module &mod) {
            py::arg("std_devs"), py::arg("amplitude"),
            py::arg("rel_locs") = std::vector<Real>{0.5, 0.5},
            "Insert circular gaussian perturbation in the velocity field")
+      .def("insertCircularGaussianPerturbationState",
+           &RateAndStateLaw::insertCircularGaussianPerturbationState,
+           py::arg("std_devs"), py::arg("amplitude"),
+           py::arg("rel_locs") = std::vector<Real>{0.5, 0.5},
+           "Insert circular gaussian perturbation in the state field")
+      .def("addGaussianNoiseToStateField",
+           &RateAndStateLaw::addGaussianNoiseToStateField, py::arg("std_dev"),
+           "Add gaussian noise to the state field with a given standard "
+           "deviation")
       .def(
           "insertSkewedPerturbation",
           [](RateAndStateLaw &self, Real std_dev, Real amplitude, Real alpha,
