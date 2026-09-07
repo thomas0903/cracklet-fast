@@ -667,6 +667,9 @@ void RateAndStateLaw::insertCircularGaussianPerturbation(
                         "negative value of phi !");
     }
   }
+  std::cout << "Perturbation added to the state variable field" << std::endl;
+  std::cout << "Max value of phi: " << (*std::max_element(phi.begin(), phi.end())) << std::endl;
+  std::cout << "Min value of phi: " << (*std::min_element(phi.begin(), phi.end())) << std::endl;
 }
 
 /* --------------------------------------------------------------------------
@@ -677,7 +680,6 @@ void RateAndStateLaw::insertCircularGaussianPerturbationState(
 
   Real mu1 = n_ele[0] * rel_locs[0];
   Real mu2 = n_ele[1] * rel_locs[1];
-  CrackProfile *stresses = datas[_top_dynamic_stress];
 
   for (UInt h = 0; h < n_ele[0]; ++h) {
     for (UInt j = 0; j < n_ele[1]; ++j) {
@@ -686,13 +688,16 @@ void RateAndStateLaw::insertCircularGaussianPerturbationState(
           exp(-0.5 * (((h - mu1) / std_devs[0]) * ((h - mu1) / std_devs[0]) +
                       ((j - mu2) / std_devs[1]) * ((j - mu2) / std_devs[1])));
       UInt i = h + j * n_ele[0];
-      phi[i] += amplitude * gauss;
+      phi[i] -= phi[i] * amplitude * gauss;
 
       if (phi[i] < 0)
         cRacklet::error("The amplitude of the gaussian perturbation implies "
                         "negative value of phi !");
     }
   }
+  std::cout << "Perturbation added to the state variable field" << std::endl;
+  std::cout << "Max value of phi: " << (*std::max_element(phi.begin(), phi.end())) << std::endl;
+  std::cout << "Min value of phi: " << (*std::min_element(phi.begin(), phi.end())) << std::endl;
 }
 
 /* --------------------------------------------------------------------------

@@ -34,4 +34,5 @@
 copy_kernel_files(33 FALSE)
 
 configure_file(hybrid.py hybrid.py COPYONLY)
+configure_file(utils.py utils.py COPYONLY)
 configure_file(input_rate_and_state.cra input_rate_and_state.cra COPYONLY)

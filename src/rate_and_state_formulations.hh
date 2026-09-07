@@ -142,7 +142,8 @@ struct WeakeningRandSFormulation : public RandSFormulation {
   }
   virtual inline Real getStableState(Real interface_traction, Real sigma_0, Real rate,
 				     Real a, Real b, Real D, Real f0, Real rate_st, Real state_st) {
-    return 0;
+    Real ln = (interface_traction/sigma_0 - f0 - a*log(rate/rate_st))/(b*f0);
+    return state_st*exp(ln);
   }
 };
 

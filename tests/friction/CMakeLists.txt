@@ -37,4 +37,8 @@ include_directories (${cRacklet_SOURCE_DIR}/src)
 register_cRacklet_test(test_rate_and_state_PMMA "Rate and state instability along PMMA")
 register_cRacklet_test(test_rate_and_state_PMMA_regularized "Regularized Rate and state formulation")
 
+register_cRacklet_test(test_rate_and_state_PMMA_hybrid "Hybrid rate and state evolution along PMMA")
+
+register_cRacklet_test(test_rate_and_state_PMMA_exponential "Exponential rate and state evolution along PMMA")
+
 copy_kernel_files(33 FALSE)
