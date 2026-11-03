@@ -825,6 +825,10 @@ void RateAndStateLaw::insertPerturbationFromFile(std::string input_file) {
 
   std::ifstream fin(input_file); // opening the perturbation file
 
+  if (!fin.is_open()) {
+    cRacklet::error("Could not open the perturbation file: " + input_file);
+  }
+
   Real pert;
 
   for (UInt i = 0; i < n_ele; ++i) {
