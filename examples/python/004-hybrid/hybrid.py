@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 
 """
-Created on Wed Apr 9 18:10:30 2025
+Created on Tue Nov 3 18:10:30 2026
 
-@author: Roxane Ferry
+@author: Gaëtan Cortes
 """
 # 3
 
@@ -24,7 +24,7 @@ dx = Wx / Nx
 dz = Wz / Nz
 
 
-def main(beta=0.6, output_folder="output_mode_III_RAS_3D/", method="hybrid"):
+def main(beta=0.4, output_folder="output_mode_III_RAS_3D/", method="hybrid"):
     os.makedirs(output_folder, exist_ok=True)
 
     # time settings

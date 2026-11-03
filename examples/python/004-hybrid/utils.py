@@ -72,8 +72,8 @@ def parse_plot_args():
     parser.add_argument(
         "--beta",
         type=float,
-        default=0.6,
-        help="Beta parameter for the simulation (default: 0.6).",
+        default=0.4,
+        help="Beta parameter for the simulation (default: 0.4).",
     )
     parser.add_argument(
         "--output-folder",
