@@ -33,6 +33,10 @@
 
 # ===============================================================================
 
+import signal
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -180,7 +184,101 @@ def test_insert_perturbation_from_file(rs_model, read_state, tmp_path):
     assert np.allclose(read_state(), 2 * before)
 
 
-if __name__ == "__main__":
-    import sys
+# Child script run by test_nonfinite_state_guard_aborts: builds a small model,
+# overflows the state variable to inf and takes one more step, which must
+# abort on the non-finite solver guard through cRacklet::error
+GUARD_CHILD_SCRIPT = """\
+import sys
 
+import numpy as np
+
+import cracklet as cra
+
+NB = 32
+out_dir = sys.argv[1].rstrip("/") + "/"
+
+nu = 0.33
+E = 2 * 9e9 * (1 + nu)
+cs = 2738.6
+tcut = 100
+
+cra.DataRegister.readInputFile("input_rate_and_state.cra")
+
+model = cra.SpectralModel(
+    [NB, NB], 10, [0.5, 0.5], nu, E, cs, tcut, "guard test", out_dir
+)
+model.initModel(0.2)
+
+v0 = cra.DataRegister.getParameterReal("v0")
+interfacer = cra.InterfacerWeakeningRateAndState(model)
+law = model.getInterfaceLaw()
+law.initHybridStateEvolution()
+interfacer.createUniformInterface()
+law.setVelocityPredictor([0.0, 0.0, v0])
+
+model.setLoadingCase(0.36e6, 90, 90)
+model.updateLoads()
+
+
+def step(first):
+    model.updateDisplacements()
+    model.fftOnDisplacements()
+    model.computeStress()
+    if first:
+        model.initInterfaceFields()
+    else:
+        model.computeInterfaceFields()
+    model.increaseTimeStep()
+
+
+step(True)  # one clean step
+
+# Overflow phi to inf: (1 + 1e308) applied twice
+pert_file = out_dir + "perturbation_big.dat"
+with open(pert_file, "w") as f:
+    f.write("\\n".join(["1e308"] * (NB * NB)) + "\\n")
+law.insertPerturbationFromFile(pert_file)
+law.insertPerturbationFromFile(pert_file)
+
+dumper = cra.DataDumper(model)
+dumper.initDumper("phi_check.cra", cra.DataFields._state_variable)
+dumper.dump("phi_check.cra")
+print(
+    "PHI_MAX_AFTER_INJECTION:",
+    np.loadtxt(out_dir + "phi_check.cra", ndmin=2)[-1].max(),
+)
+
+step(False)  # must abort on the non-finite solver guard
+print("REACHED_END_WITHOUT_ABORT")
+"""
+
+
+def test_nonfinite_state_guard_aborts(tmp_path):
+    """A non-finite state variable aborts the simulation via cRacklet::error.
+
+    The solver guards are failure paths never reached by passing
+    simulations, so they are exercised in a child process (the abort would
+    otherwise kill the pytest process): phi is overflowed to inf through
+    insertPerturbationFromFile and the next time step must abort with a
+    diagnostic instead of silently corrupting the fields.
+    """
+    out_dir = tmp_path / "guard"
+    out_dir.mkdir()
+    script = tmp_path / "guard_child.py"
+    script.write_text(GUARD_CHILD_SCRIPT)
+
+    proc = subprocess.run(
+        [sys.executable, str(script), str(out_dir)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert "REACHED_END_WITHOUT_ABORT" not in proc.stdout
+    assert proc.returncode == -signal.SIGABRT, proc.stderr
+    assert "!!! cRacklet Error !!!" in proc.stderr
+    assert "Non-finite" in proc.stderr
+
+
+if __name__ == "__main__":
     pytest.main(sys.argv)
