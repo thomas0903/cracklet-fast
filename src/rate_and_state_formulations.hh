@@ -91,7 +91,6 @@ struct HybridStateEvolution : public StateEvolution {
   virtual inline Real operator()(Real rate, Real state, Real D, Real delta_t) {
     long double Pi1 = state / delta_t;
     long double Pi2 = rate * state / D;
-    long double result = 0;
 
     if (Pi2 >= 1) {
       return state * (exp((1 - Pi2) / Pi1) - 1);

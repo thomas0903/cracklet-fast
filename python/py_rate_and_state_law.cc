@@ -61,7 +61,9 @@ void register_rate_and_state_law(py::module &mod) {
            "Init state evolution using phi (log(v0*theta/Dc)) instead of theta")
       .def("initHybridStateEvolution",
            &RateAndStateLaw::initHybridStateEvolution,
-           "Init state evolution using hybrid formulation with phi and theta")
+           "Init state evolution using the hybrid formulation: aging-law "
+           "update in theta when healing is slow (v*theta/D < 1), "
+           "positivity-preserving exponential update otherwise")
 
       .def("setVelocityPredictor", &RateAndStateLaw::setVelocityPredictor,
            py::arg("v_0_pred"),

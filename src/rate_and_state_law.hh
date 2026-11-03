@@ -77,7 +77,9 @@ public:
     /** Init state evolution using phi (log(v0*theta/Dc)) instead of theta
    */
   void initExpStateEvolution(Real v0);
-  /** Init state evolution using hybrid formulation with phi and theta
+  /** Init state evolution using the hybrid formulation: aging-law update in
+      theta when healing is slow (v*theta/D < 1), positivity-preserving
+      exponential update otherwise
    */
   void initHybridStateEvolution();
   /** Init a given R&S formulation and state evolution
@@ -108,9 +110,6 @@ public:
   /** Compute the interface conditions but do not update them! (Used in pseudo-velocity driven systems)
    */
   std::vector<Real> computeNextAverageVelocity();
-  /** Update the strength of the material in function of the opening profile WITH time refinement over whole interface
-   */
-  void updateInterfaceConditionsWhole();
   /** Update the strength of the material in function of the opening profile
    */
   void updateInterfaceConditions();

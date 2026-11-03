@@ -39,12 +39,11 @@
 #include <random>
 /* -------------------------------------------------------------------------- */
 namespace {
-// Constants for updateInterfaceConditionsWhole() function
+// Constants for updateInterfaceConditions()
 // TODO : implement accessors/make cleaner implementation?
 constexpr Real NEWTON_STEP_FRACTION = 0.1;     // Damping factor for NR step
 constexpr UInt MAX_NEWTON_ITERATIONS = 100000; // Convergence iteration limit
 constexpr UInt MAX_REFINEMENT_DEPTH = 8;       // Max time-step doublings (2^8)
-constexpr Real SHEAR_STRESS_TOLERANCE = 1e-14; // Min shear stress
 } // namespace
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::initStateEvolution() {
