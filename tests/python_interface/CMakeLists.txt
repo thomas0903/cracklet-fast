@@ -36,9 +36,15 @@ include_directories (${cRacklet_SOURCE_DIR}/src)
 copy_kernel_files(33 FALSE)
 
 configure_file(fixtures.py fixtures.py COPYONLY)
+configure_file(${cRacklet_SOURCE_DIR}/examples/python/004-hybrid/input_rate_and_state.cra
+               input_rate_and_state.cra COPYONLY)
 
 register_cRacklet_test(test_pybind_2d "Python Interface for 2D model"
   PYTHON)
 
 register_cRacklet_test(test_pybind_3d "Python Interface for 3D model"
+  PYTHON)
+
+register_cRacklet_test(test_rate_and_state_bindings
+  "Python Interface for rate and state law"
   PYTHON)
