@@ -1,7 +1,7 @@
 #===============================================================================
 # @file   CMakeLists.txt
 #
-# @author Gaetan Cortes <gaetan.cortes@epfl.ch>
+# @author Gaëtan Cortes <gaetan.cortes@epfl.ch>
 #
 # @date   Tue Nov 3 10:00:00 2026
 #

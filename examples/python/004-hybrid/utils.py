@@ -4,8 +4,6 @@
 import argparse
 import os
 
-import imageio.v2 as imageio
-import matplotlib.pyplot as plt
 import numpy as np
 
 FIELD_OPTIONS = {
@@ -145,6 +143,9 @@ def _compute_scale_limits(values):
 
 
 def _plot_surface_frame(ax, X, Z, frame, timer_value, field, vmin, vmax, wx, wz):
+    # Imported here so the simulation part can run without plotting dependencies
+    import matplotlib.pyplot as plt
+
     surf = ax.plot_surface(
         Z,
         X,
@@ -174,6 +175,8 @@ def _plot_surface_frame(ax, X, Z, frame, timer_value, field, vmin, vmax, wx, wz)
 
 
 def _save_static_plots(field, timer, values, X, Z, vmin, vmax, wx, wz, folder="."):
+    import matplotlib.pyplot as plt
+
     os.makedirs(folder, exist_ok=True)
     first_fig = plt.figure()
     first_ax = first_fig.add_subplot(111, projection="3d")
@@ -201,7 +204,15 @@ def _save_static_plots(field, timer, values, X, Z, vmin, vmax, wx, wz, folder=".
     )
 
 
-def plotVelocity(field_option="z", make_static=True, nx=128, nz=128, wx=2.0, wz=2.0, output_folder="."):
+def plotVelocity(
+    field_option="z",
+    make_static=True,
+    nx=128,
+    nz=128,
+    wx=2.0,
+    wz=2.0,
+    output_folder=".",
+):
     field, timer, values = _load_field(field_option, nx, nz, folder=output_folder)
     x = np.linspace(0, wx, nx)
     z = np.linspace(0, wz, nz)
@@ -211,7 +222,9 @@ def plotVelocity(field_option="z", make_static=True, nx=128, nz=128, wx=2.0, wz=
     vmin, vmax = _compute_scale_limits(plot_values)
 
     if make_static:
-        _save_static_plots(field, timer, plot_values, X, Z, vmin, vmax, wx, wz, folder=output_folder)
+        _save_static_plots(
+            field, timer, plot_values, X, Z, vmin, vmax, wx, wz, folder=output_folder
+        )
 
 
 def gifVelocity(
@@ -234,8 +247,12 @@ def gifVelocity(
     vmin, vmax = _compute_scale_limits(plot_values)
 
     if make_static:
-        _save_static_plots(field, timer, plot_values, X, Z, vmin, vmax, wx, wz, folder=output_folder)
-        print(f"Plotting {field['name']} with vmin={vmin:.3e}, vmax={vmax:.3e} (log transform: {field['log_transform']})")
+        _save_static_plots(
+            field, timer, plot_values, X, Z, vmin, vmax, wx, wz, folder=output_folder
+        )
+        print(
+            f"Plotting {field['name']} with vmin={vmin:.3e}, vmax={vmax:.3e} (log transform: {field['log_transform']})"
+        )
 
     if not make_animation:
         return
@@ -251,6 +268,8 @@ def gifVelocity(
     print(f"Using {scale_msg} for {field['name']}.")
 
     print(f"Generating frames for {field['name']} MP4...")
+    import matplotlib.pyplot as plt
+
     for i in range(len(timer)):
         fig = plt.figure(figsize=(10, 8))
         ax = fig.add_subplot(111, projection="3d")
@@ -273,6 +292,8 @@ def gifVelocity(
         plt.close(fig)
 
     print(f"Creating MP4 for {field['name']}...")
+    import imageio.v2 as imageio
+
     images = [imageio.imread(filename) for filename in filenames]
     fps = max(1.0, len(images) / duration)
     output_file = os.path.join(output_folder, f"{field['basename']}_evolution.mp4")

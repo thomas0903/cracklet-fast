@@ -41,6 +41,7 @@
 #include <stdio.h>
 #include <string>
 #include <vector>
+#include <filesystem>
 
 /* -------------------------------------------------------------------------- */
 
@@ -69,6 +70,8 @@ int main(int argc, char *argv[]) {
     nb_elements = std::atoi(argv[3]);
   if (argc > 4)
     output_folder = argv[4];
+
+  std::filesystem::create_directories(output_folder);
 
   // Geometry description
   Real mu = 3.6e9;
