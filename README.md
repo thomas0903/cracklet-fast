@@ -106,7 +106,7 @@ During configuration, activate `CRACKLET_PYTHON_INTERFACE`. The make command wil
 
 You can activate the python example with the option `CRACKLET_EXAMPLES_PYTHON`
 
-An example of the use of the python interface is provided in `build/examples/python/001-modeI/modeI.py`
+An example of the use of the python interface is provided in `build/examples/python/001-mode-I/modeI.py`
 
 ## Tutorials
 

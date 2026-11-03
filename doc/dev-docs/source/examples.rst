@@ -32,4 +32,4 @@ The folder ``003_3d_asperity`` contains ``single_asp_3d.cc`` that simulates a 3d
 Rate and state friction laws
 ----------------------------
 
-Rupture nucleation on an interface following a generic rate and state friction law. The interface is initially sliding at a steady-state velocity and nucleation occurs via a slight perturbation of the velocity field.
+Rupture nucleation on an interface following a generic rate and state friction law. The interface is initially sliding at a steady-state velocity and nucleation occurs via a slight perturbation of the velocity field. The state evolution law is selected with the ``--method`` argument of the example script (``classic``, ``exponential`` or ``hybrid``, see :doc:`interface_law`).

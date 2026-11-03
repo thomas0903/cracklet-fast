@@ -239,7 +239,32 @@ The slip law proposed by `Ruina (1983) <https://doi.org/10.5194/npg-15-1-2008>`_
 
 .. math::
    g(\phi) = - \frac{v \phi}{D} \log \left( \frac{v \phi}{D} \right)
-   
+
+Exponential parametrization
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The same aging law, but integrated in terms of :math:`\Phi = \log(v_0 \phi / D)` instead of :math:`\phi` so that the state variable stays strictly positive under an explicit update. The evolution law reads
+
+.. math::
+   \dot{\Phi} = \frac{v_0}{D} e^{-\Phi} - \frac{v}{D}
+
+and :math:`\phi = e^{\Phi} D / v_0` is recovered after each update. It is selected with :cpp:func:`initExpStateEvolution <RateAndStateLaw::initExpStateEvolution>`.
+
+Hybrid law
+^^^^^^^^^^
+
+This law keeps the aging law but switches the update of :math:`\phi` depending on the value of :math:`v \phi / D`. When :math:`v \phi / D < 1` the usual explicit increment is used:
+
+.. math::
+   g(\phi) = 1 - \frac{v \phi}{D}
+
+When :math:`v \phi / D \geq 1` the increment is applied in logarithmic form
+
+.. math::
+   \phi^{n+1} = \phi^n \exp \left( \frac{\Delta t}{\phi^n} \left( 1 - \frac{v \phi^n}{D} \right) \right)
+
+which cannot drive :math:`\phi` negative and matches the aging law to first order. It is selected with :cpp:func:`initHybridStateEvolution <RateAndStateLaw::initHybridStateEvolution>`.
+
 Custom interface law
 --------------------
 
