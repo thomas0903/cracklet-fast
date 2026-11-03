@@ -80,8 +80,8 @@ def parse_plot_args():
     parser.add_argument(
         "--output-folder",
         type=str,
-        default="output_mode_III_RAS_3D/",
-        help="Folder to save output data and plots (default: output_mode_III_RAS_3D).",
+        default="output_hybrid_RAS_3D/",
+        help="Folder to save output data and plots (default: output_hybrid_RAS_3D).",
     )
     return parser.parse_args()
 

@@ -34,5 +34,4 @@
 copy_kernel_files(33 FALSE)
 
 configure_file(mode_III_RAS_3D.py mode_III_RAS_3D.py COPYONLY)
-configure_file(utils.py utils.py COPYONLY)
 configure_file(input_rate_and_state.cra input_rate_and_state.cra COPYONLY)
