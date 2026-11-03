@@ -33,6 +33,7 @@
 /* -------------------------------------------------------------------------- */
 #include "rate_and_state_law.hh"
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <math.h>
@@ -280,15 +281,16 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
       }
 
       if (nb_t_stp > pow(2, 5)) {
-        std::cerr << "ERROR ! Too many sub time steps required to converge ! "
-                  << "Aborting simulation. " << std::endl;
-        abort();
+        cRacklet::error("Too many sub time steps required to converge ! "
+                        "Aborting simulation. ");
       }
     }
 
     if (phi[i] < 0) {
-      std::cout << "Phi: " << phi[i] << " V: " << rate << std::endl;
-      abort();
+      std::stringstream msg;
+      msg << "Negative state variable after update: phi=" << phi[i]
+          << " V=" << rate;
+      cRacklet::error(msg);
     }
 
     for (UInt s = 0; s < 2; ++s) {
@@ -389,6 +391,16 @@ void RateAndStateLaw::updateInterfaceConditions() {
           friction_residual =
               normalized_stress - cf[element_idx] - impedance_damping;
 
+          if (!std::isfinite(friction_residual) ||
+              !std::isfinite(slip_rate)) {
+            std::stringstream msg;
+            msg << "Non-finite value in the rate and state solver! Element: "
+                << element_idx << " slip_rate=" << slip_rate
+                << " cf=" << cf[element_idx]
+                << " residual=" << friction_residual;
+            cRacklet::error(msg);
+          }
+
           // Compute friction law Jacobian (slope) for Newton linearization
           friction_jacobian =
               accoust / (2 * sigma_0) +
@@ -412,23 +424,30 @@ void RateAndStateLaw::updateInterfaceConditions() {
           friction_convergence = friction_residual;
           newton_iteration_count += 1;
           if (newton_iteration_count > MAX_NEWTON_ITERATIONS) {
-            std::cerr
-                << "ERROR ! No convergence in the rate and state solver ! "
-                << "Aborting simulation. " << std::endl;
-            std::cerr << "Element: " << element_idx
-                      << " Velocity convergence: " << velocity_convergence
-                      << " Friction convergence: " << friction_convergence
-                      << " Velocity step: " << velocity_step
-                      << " Slip rate: " << slip_rate << " Stress: " << stress
-                      << " Cf: " << cf[element_idx]
-                      << " phi: " << updated_state_variable << std::endl;
-            abort();
+            std::stringstream msg;
+            msg << "No convergence in the rate and state solver ! Element: "
+                << element_idx
+                << " Velocity convergence: " << velocity_convergence
+                << " Friction convergence: " << friction_convergence
+                << " Velocity step: " << velocity_step
+                << " Slip rate: " << slip_rate << " Stress: " << stress
+                << " Cf: " << cf[element_idx]
+                << " phi: " << updated_state_variable;
+            cRacklet::error(msg);
           }
         }
         // Explicit time integration of state evolution law
         updated_state_variable +=
             (*state_evol)(slip_rate, updated_state_variable, D[element_idx],
                           delta_t / (Real)(nb_t_stp));
+
+        if (!std::isfinite(updated_state_variable)) {
+          std::stringstream msg;
+          msg << "Non-finite state variable after evolution! Element: "
+              << element_idx << " phi=" << updated_state_variable
+              << " slip_rate=" << slip_rate;
+          cRacklet::error(msg);
+        }
 
         // Check for negative state variable: triggers global time-step
         // refinement
@@ -447,10 +466,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
       // Check refinement depth limit
       if (nb_t_stp > (1U << MAX_REFINEMENT_DEPTH)) { // 1U << 8 = 256
-        std::cerr << "ERROR ! Refinement depth limit exceeded (>2^8)! "
-                  << "Time-stepping cannot converge. Aborting simulation."
-                  << std::endl;
-        abort();
+        cRacklet::error("Refinement depth limit exceeded (>2^8)! "
+                        "Time-stepping cannot converge. Aborting simulation.");
       }
 
       // Exit element loop if refinement was triggered: restart entire interface
