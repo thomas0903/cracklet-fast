@@ -252,14 +252,28 @@ public:
       auto it_lower = std::lower_bound(op_list.begin(), op_list.end(), op);
       auto it_upper = std::upper_bound(op_list.begin(), op_list.end(), op);
       
-      Real lower_op = *(--it_lower);
-      auto idx_lower = std::distance(op_list.begin(), it_lower);
-      Real upper_op = *it_upper;
-      auto idx_upper = std::distance(op_list.begin(), it_upper);
-      
       ind_crack = 1;
-      nor_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
-      shr_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
+      
+      if (it_lower == op_list.begin()) {
+        // The opening is below the first critical opening: use the peak strength
+        nor_str = str_list.front();
+        shr_str = str_list.front();
+      }
+      else if (it_upper == op_list.end()) {
+        // The opening is beyond the last critical opening: use the residual strength
+        nor_str = str_list.back();
+        shr_str = str_list.back();
+      }
+      else {
+        // Interpolate the strength on the segment surrounding the opening
+        Real lower_op = *(--it_lower);
+        auto idx_lower = std::distance(op_list.begin(), it_lower);
+        Real upper_op = *it_upper;
+        auto idx_upper = std::distance(op_list.begin(), it_upper);
+        
+        nor_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
+        shr_str = (str_list[idx_lower] - str_list[idx_upper]) / (lower_op - upper_op) * (op - upper_op) + str_list[idx_upper];
+      }
     }    
   }
   
