@@ -1,5 +1,5 @@
 /**
- * @file   rate_and_state_hybrid.cc
+ * @file   rate_and_state_hybrid_symplectic.cc
  * @author Gaëtan Cortes <gaetan.cortes@epfl.ch>
  * @date   Wed Dec 17 12:00:00 2025
  *
@@ -50,8 +50,8 @@ int main(int argc, char *argv[]) {
   // Note : Construct the pre-integrated material kernels before running this
   // simulation Use "invert_serial.f" to construct kernel files
 
-  std::cout << "./rate_and_state_hybrid [ <state_law> <beta> <nb_elements> "
-               "<output_folder_name>='./' ]"
+  std::cout << "./rate_and_state_hybrid_symplectic [ <state_law> <beta> "
+               "<nb_elements> <output_folder_name>='./' ]"
             << std::endl;
 
   std::string sim_name = "RSF-Hybrid";
@@ -117,7 +117,7 @@ int main(int argc, char *argv[]) {
   if (state_law == "classic")
     r_and_s.initStateEvolution();
   else if (state_law == "exponential")
-    r_and_s.initRegularizedStateEvolution(v0);
+    r_and_s.initExpStateEvolution(v0);
   else if (state_law == "hybrid")
     r_and_s.initHybridStateEvolution();
   else
@@ -146,7 +146,12 @@ int main(int argc, char *argv[]) {
                                          std::to_string(nb_elements) + ".dat");
         std::cout << "Perturbation inserted at time step 5" << std::endl;
     }
-    model.computeDisplacementFFT();
+    // Symplectic ordering: the stress is computed from the displacement
+    // history and spectral displacements (U_top/U_bot) of the previous step,
+    // the interface velocity is then updated, and only afterwards are the
+    // displacements advanced (u^{n+1} = u^n + dt v^{n+1}).
+    // At t = 0 the history is empty and U_top/U_bot are zero, which is the
+    // stress-free initial state.
     model.computeStress();
 
     if (t == 0) {
