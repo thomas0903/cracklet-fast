@@ -157,8 +157,8 @@ void SpectralModel::initModel(Real reset_beta, bool blank) {
     h12u1 = new Real[2*(total_nele_fft-1)];
     h12u2 = new Real[2*(total_nele_fft-1)];
 
-    U_top = new Real[2*(total_nele_fft-1)*dim];
-    U_bot = new Real[2*(total_nele_fft-1)*dim];
+    U_top = new Real[2*(total_nele_fft-1)*dim]();
+    U_bot = new Real[2*(total_nele_fft-1)*dim]();
     F_k = new Real[2*total_nele_fft*dim];
   }
   else

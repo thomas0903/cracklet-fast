@@ -96,6 +96,8 @@ inline Real ConvolutionManager::convolute(RingBuffer<Real> & buffer,
 					    UInt cut, UInt k_start) {
 
   UInt n = buffer.getStep();
+  if (n == 0) // empty history: nothing to sum
+    return 0.;
   UInt max_n = std::min(n,cut);
   Real convo = 0.;
 
