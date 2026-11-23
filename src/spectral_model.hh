@@ -269,10 +269,6 @@ public:
   /// Compute FFT on displacement fields
   void fftOnDisplacements();
 
-  void computeDisplacementFFT();
-
-  void storeSpectralDisplacements();
-
   /// Compute stresses convolution terms by Backward FFT
   void computeStress();
   /** dump the load parameters to simulation summary file

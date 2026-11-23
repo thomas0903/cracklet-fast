@@ -47,7 +47,7 @@ add_cracklet_simulation(mode_III_slip_weakening mode_III_slip_weakening.cc)
 
 add_cracklet_simulation(rate_and_state_hybrid rate_and_state_hybrid.cc)
 
-add_cracklet_simulation(RST_hybrid_symplectic rate_and_state_hybrid_symplectic.cc)
+add_cracklet_simulation(rate_and_state_hybrid_symplectic rate_and_state_hybrid_symplectic.cc)
 
 copy_input_file(input_rate_and_state.cra)
 copy_input_file(noise_field_1000.dat)

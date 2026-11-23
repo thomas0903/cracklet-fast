@@ -3,7 +3,12 @@
  * @author Gaëtan Cortes <gaetan.cortes@epfl.ch>
  * @date   Wed Dec 17 12:00:00 2025
  *
- * @brief
+ * @brief  3D rate-and-state friction with a selectable state evolution law.
+ *
+ * The interface starts in steady-state sliding and is perturbed by a noise
+ * field at step 5 to nucleate slip. Usage:
+ *   ./rate_and_state_hybrid [classic|exponential|hybrid] [beta] [nb_elements]
+ *                           [output_folder]
  *
  * @section LICENSE
  *

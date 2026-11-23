@@ -3,7 +3,11 @@
  * @author Gaëtan Cortes <gaetan.cortes@epfl.ch>
  * @date   Wed Dec 17 12:00:00 2025
  *
- * @brief
+ * @brief  Same as rate_and_state_hybrid.cc with a symplectic staggering.
+ *
+ * The interface velocity is solved before the displacements are advanced
+ * (u^{n+1} = u^n + dt v^{n+1}), instead of updating the displacements with
+ * the previous velocity. All other settings are identical.
  *
  * @section LICENSE
  *
@@ -146,12 +150,10 @@ int main(int argc, char *argv[]) {
                                          std::to_string(nb_elements) + ".dat");
         std::cout << "Perturbation inserted at time step 5" << std::endl;
     }
-    // Symplectic ordering: the stress is computed from the displacement
-    // history and spectral displacements (U_top/U_bot) of the previous step,
-    // the interface velocity is then updated, and only afterwards are the
-    // displacements advanced (u^{n+1} = u^n + dt v^{n+1}).
-    // At t = 0 the history is empty and U_top/U_bot are zero, which is the
-    // stress-free initial state.
+    // Symplectic ordering: the stress (hence the interface velocity) is
+    // evaluated at the current displacement, then the displacements are
+    // advanced with that new velocity (u^{n+1} = u^n + dt v^{n+1}).
+    model.fftOnDisplacements();
     model.computeStress();
 
     if (t == 0) {
@@ -160,8 +162,6 @@ int main(int argc, char *argv[]) {
       model.computeInterfaceFields();
 
     model.updateDisplacements();
-    model.computeDisplacementFFT();
-    model.storeSpectralDisplacements();
     model.increaseTimeStep();
 
     if (t % freq == 0) {
