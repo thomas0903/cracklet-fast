@@ -252,6 +252,15 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
                                  v_star[i], phi_star[i]);
           delta_cf =
               stress / sigma_0 - cf[i] - accoust * (rate - V0) / (2 * sigma_0);
+
+          if (!std::isfinite(delta_cf) || !std::isfinite(rate)) {
+            std::stringstream msg;
+            msg << "Non-finite value in the rate and state solver! Element: "
+                << i << " slip_rate=" << rate << " cf=" << cf[i]
+                << " residual=" << delta_cf;
+            cRacklet::error(msg);
+          }
+
           K = accoust / (2 * sigma_0) +
               formulation->getTangent(rate, new_phi, a[i], b[i], D[i], f_0[i],
                                       v_star[i], phi_star[i]);
@@ -265,6 +274,16 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
           converg_v = delta_v / rate;
           converg_cf = delta_cf;
           n += 1;
+          if (n > MAX_NEWTON_ITERATIONS) {
+            std::stringstream msg;
+            msg << "No convergence in the rate and state solver ! Element: "
+                << i << " Velocity convergence: " << converg_v
+                << " Friction convergence: " << converg_cf
+                << " Velocity step: " << delta_v << " Slip rate: " << rate
+                << " Stress: " << stress << " Cf: " << cf[i]
+                << " phi: " << new_phi;
+            cRacklet::error(msg);
+          }
         }
         new_phi +=
             (*state_evol)(rate, new_phi, D[i], delta_t / (Real)(nb_t_stp));
