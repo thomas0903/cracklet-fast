@@ -44,7 +44,9 @@ namespace {
 // TODO : implement accessors/make cleaner implementation?
 constexpr Real NEWTON_STEP_FRACTION = 0.1;     // Damping factor for NR step
 constexpr UInt MAX_NEWTON_ITERATIONS = 100000; // Convergence iteration limit
-constexpr UInt MAX_REFINEMENT_DEPTH = 8;       // Max time-step doublings (2^8)
+// Max doublings of the internal time step: per element and for the interface
+constexpr UInt MAX_LOCAL_REFINEMENT_DEPTH = 5;
+constexpr UInt MAX_INTERFACE_REFINEMENT_DEPTH = 8;
 } // namespace
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::initStateEvolution() {
@@ -221,10 +223,10 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
         sqrt(V_0[i * 2 + 0] * V_0[i * 2 + 0] + V_0[i * 2 + 1] * V_0[i * 2 + 1]);
 
     Real delta_cf, K;
-    Real gamma = 0.1;
     UInt nb_t_stp = 1;
     bool is_good = false;
     Real stress, rate;
+    Real new_phi = phi[i];
     std::vector<Real> shear_ratio = {tau_x[i] / shear_stress[i],
                                      tau_z[i] / shear_stress[i]};
 
@@ -232,7 +234,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 
       stress = shear_stress[i];
       rate = (*shear_velo_jump)[i] + V0;
-      Real new_phi = phi[i];
+      new_phi = phi[i];
 
       for (UInt t = 0; t < nb_t_stp; ++t) {
 
@@ -255,42 +257,40 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
                                       v_star[i], phi_star[i]);
           delta_v = delta_cf / K;
           if ((delta_v > 0))
-            delta_v = std::min(std::abs(delta_v), gamma * std::abs(rate));
+            delta_v = std::min(std::abs(delta_v),
+                               NEWTON_STEP_FRACTION * std::abs(rate));
           else
-            delta_v = -std::min(std::abs(delta_v), gamma * std::abs(rate));
+            delta_v = -std::min(std::abs(delta_v),
+                                NEWTON_STEP_FRACTION * std::abs(rate));
           converg_v = delta_v / rate;
           converg_cf = delta_cf;
           n += 1;
         }
         new_phi +=
             (*state_evol)(rate, new_phi, D[i], delta_t / (Real)(nb_t_stp));
+
+        if (!std::isfinite(new_phi)) {
+          std::stringstream msg;
+          msg << "Non-finite state variable after evolution! Element: " << i
+              << " phi=" << new_phi << " slip_rate=" << rate;
+          cRacklet::error(msg);
+        }
       }
 
-      if (new_phi < 0) {
-        nb_t_stp *= 2;
-        is_good = false;
-      } else {
+      if (new_phi > 0) {
         is_good = true;
+      } else {
+        nb_t_stp *= 2;
+        if (nb_t_stp > (1U << MAX_LOCAL_REFINEMENT_DEPTH)) {
+          cRacklet::error("Too many internal sub time steps required to "
+                          "converge ! Aborting simulation. ");
+        }
+        std::cerr << "WARNING ! Negative state variable (phi) detected! "
+                  << "Element " << i << ": phi=" << new_phi
+                  << " slip_rate=" << rate << std::endl;
+        std::cerr << "Internal time step is locally refined. New nb_t_stp="
+                  << nb_t_stp << " (may cause instabilities)" << std::endl;
       }
-
-      if (nb_t_stp > 1) {
-        std::cerr << "WARNING ! Negative Phi values have been observed ! "
-                  << "Internal time step is locally refined, leading to "
-                     "potential instabilities. Rafined to nb_t_stp="
-                  << nb_t_stp << std::endl;
-      }
-
-      if (nb_t_stp > pow(2, 5)) {
-        cRacklet::error("Too many sub time steps required to converge ! "
-                        "Aborting simulation. ");
-      }
-    }
-
-    if (phi[i] < 0) {
-      std::stringstream msg;
-      msg << "Negative state variable after update: phi=" << phi[i]
-          << " V=" << rate;
-      cRacklet::error(msg);
     }
 
     for (UInt s = 0; s < 2; ++s) {
@@ -306,12 +306,14 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 }
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::updateInterfaceConditions() {
-  // Update interface conditions using adaptive global time-stepping.
+  // Update interface conditions using internal time-stepping.
   //
   // Algorithm: Rate-and-state friction with operator-splitting integration.
-  // If any element produces negative state variable (phi <= 0), the entire
-  // interface time-step is globally refined (doubled) and recomputed. This
-  // ensures all nodes remain physically valid (phi > 0) throughout integration.
+  // If any element produces a non-positive state variable (phi <= 0), the
+  // internal time step is refined (doubled) for the whole interface and the
+  // update is recomputed. This ensures all nodes remain physically valid
+  // (phi > 0) throughout integration. The simulation time step is never
+  // modified.
   //
   // Time integration scheme:
   //   1. Newton-Raphson solve: implicit coupling of slip rate and state (phi)
@@ -335,8 +337,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
   std::vector<Real> initial_fric_strength = fric_strength;
   UInt nb_t_stp = 1;
 
-  // Outer loop: Detect negative state variables (phi) at any node and globally
-  // refine time-stepping across the entire interface until physically valid
+  // Outer loop: Detect negative state variables (phi) at any node and refine
+  // the internal time step over the entire interface until physically valid
   // (phi > 0) at all nodes.
   while (!is_good) {
     reset_flag = false;
@@ -449,7 +451,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
           cRacklet::error(msg);
         }
 
-        // Check for negative state variable: triggers global time-step
+        // Check for negative state variable: triggers internal time-step
         // refinement
         if (updated_state_variable <= 0) {
           nb_t_stp *= 2;
@@ -458,15 +460,16 @@ void RateAndStateLaw::updateInterfaceConditions() {
                     << "Element " << element_idx
                     << ": phi=" << updated_state_variable
                     << " slip_rate=" << slip_rate << std::endl;
-          std::cerr << "Global time-step refinement triggered. New nb_t_stp="
+          std::cerr << "Internal time-step refinement triggered for the whole "
+                       "interface. New nb_t_stp="
                     << nb_t_stp << " (may cause instabilities)" << std::endl;
           break;
         }
       }
 
-      // Check refinement depth limit
-      if (nb_t_stp > (1U << MAX_REFINEMENT_DEPTH)) { // 1U << 8 = 256
-        cRacklet::error("Refinement depth limit exceeded (>2^8)! "
+      // Check internal time-step refinement depth limit
+      if (nb_t_stp > (1U << MAX_INTERFACE_REFINEMENT_DEPTH)) { // 1U << 8 = 256
+        cRacklet::error("Internal time-step refinement limit exceeded (>2^8)! "
                         "Time-stepping cannot converge. Aborting simulation.");
       }
 

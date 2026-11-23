@@ -107,7 +107,8 @@ public:
   /** Initialize interface fields
    */
   void initInterfaceConditions();
-  /** Compute the interface conditions but do not update them! (Used in pseudo-velocity driven systems)
+  /** Compute the interface conditions but do not update them! (Used in pseudo-velocity driven systems).
+      Uses the same per-element internal time-step refinement as updateInterfaceConditions().
    */
   std::vector<Real> computeNextAverageVelocity();
   /** Update the strength of the material in function of the opening profile
