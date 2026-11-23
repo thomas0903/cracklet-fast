@@ -265,6 +265,22 @@ When :math:`v \phi / D \geq 1` the increment is applied in logarithmic form
 
 which cannot drive :math:`\phi` negative and matches the aging law to first order. It is selected with :cpp:func:`initHybridStateEvolution <RateAndStateLaw::initHybridStateEvolution>`.
 
+Choosing a state evolution law
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The three selectors above integrate the same aging law; they only differ in how :math:`\dot\phi` is discretized, hence in the property they preserve:
+
+* :cpp:func:`initStateEvolution <RateAndStateLaw::initStateEvolution>` (classic): reference explicit Euler update, identical to the historical cRacklet results. This update can produce :math:`\phi \leq 0` when :math:`v \Delta t / D` is large, in which case the state equation is sub-stepped internally (see below). Use it to reproduce or compare with existing results.
+* :cpp:func:`initHybridStateEvolution <RateAndStateLaw::initHybridStateEvolution>`: aging law below :math:`v\phi/D = 1` and logarithmic update above, so :math:`\phi` stays strictly positive for any :math:`\Delta t` without internal sub-stepping. It is the recommended default for fast slip (rupture, high-velocity pulses) and for long simulations in which sub-stepping would be frequent.
+* :cpp:func:`initExpStateEvolution <RateAndStateLaw::initExpStateEvolution>`: explicit Euler on :math:`\Phi = \log(v_0 \phi / D)`, also strictly positive for any :math:`\Delta t` (:math:`v_0` is the reference velocity given to the constructor). Prefer it when :math:`\phi` becomes very small compared to :math:`D/v_0`, where an update directly on :math:`\phi` loses relative accuracy.
+
+The three discretizations converge to the same solution when :math:`\Delta t \to 0`; the choice only affects robustness at a finite time step.
+
+Internal time-step refinement
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+When the explicit state update would make :math:`\phi` non-positive, the state equation is integrated with an internal number of sub-steps that is doubled until every point stays positive. Only this internal step is refined: the simulation time step :math:`\Delta t` and the output times are unchanged. Refinement is done per element in the imposed-velocity path (:cpp:func:`computeNextAverageVelocity <RateAndStateLaw::computeNextAverageVelocity>`) and over the whole interface in :cpp:func:`updateInterfaceConditions <RateAndStateLaw::updateInterfaceConditions>`; the simulation aborts if more than :math:`2^5` (resp. :math:`2^8`) doublings are required.
+
 Custom interface law
 --------------------
 
