@@ -235,6 +235,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
       stress = shear_stress[i];
       rate = (*shear_velo_jump)[i] + V0;
       new_phi = phi[i];
+      bool substep_failed = false;
 
       for (UInt t = 0; t < nb_t_stp; ++t) {
 
@@ -294,9 +295,14 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
               << " phi=" << new_phi << " slip_rate=" << rate;
           cRacklet::error(msg);
         }
+
+        if (new_phi <= 0) {
+          substep_failed = true;
+          break;
+        }
       }
 
-      if (new_phi > 0) {
+      if (!substep_failed) {
         is_good = true;
       } else {
         nb_t_stp *= 2;
