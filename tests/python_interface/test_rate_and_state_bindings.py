@@ -141,6 +141,17 @@ def test_init_state_evolutions(rs_model, read_state, init_state_evolution):
     assert np.all(phi > 0)
 
 
+def test_compute_next_average_velocity(rs_model):
+    """The imposed-velocity predictor returns two finite components."""
+    model, law, _ = rs_model
+    run_time_steps(model, 3)
+
+    v_next = law.computeNextAverageVelocity()
+
+    assert len(v_next) == 2
+    assert np.all(np.isfinite(v_next))
+
+
 def test_insert_circular_gaussian_perturbation_state(rs_model, read_state):
     """Amplitude 0.5 halves phi at the perturbation center, edges untouched."""
     _, law, _ = rs_model
