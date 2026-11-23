@@ -8,10 +8,12 @@
  * phi > 0, and complete without error.
  */
 /* -------------------------------------------------------------------------- */
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <vector>
 
 #include "data_dumper.hh"
 #include "interfacer.hh"
@@ -69,8 +71,21 @@ int main() {
   model.updateLoads();
   model.computeStress();
 
+  // Imposed-velocity predictor: the same step must be refined per element.
+  std::stringstream predictor_warnings;
+  std::streambuf *old_cerr = std::cerr.rdbuf(predictor_warnings.rdbuf());
+  const std::vector<Real> v_next = law.computeNextAverageVelocity();
+  std::cerr.rdbuf(old_cerr);
+
+  check(predictor_warnings.str().find("locally refined") != std::string::npos,
+        "the imposed-velocity predictor did not refine its local step");
+  check(v_next.size() == 2, "unexpected predictor output size");
+  check(std::isfinite(v_next[0]) && std::isfinite(v_next[1]),
+        "non-finite predictor output");
+
+  // Committed interface update: the internal step is refined interface-wide.
   std::stringstream warnings;
-  std::streambuf *old_cerr = std::cerr.rdbuf(warnings.rdbuf());
+  old_cerr = std::cerr.rdbuf(warnings.rdbuf());
   model.computeInterfaceFields();
   std::cerr.rdbuf(old_cerr);
 
