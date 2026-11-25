@@ -617,7 +617,7 @@ void RateAndStateLaw::setStableState() {
     phi[i] =
         formulation->getStableState(tractions, sigma_0, slip_rate, a[i], b[i],
                                     D[i], f_0[i], v_star[i], phi_star[i]);
-    if (phi[0] < 0)
+    if (phi[i] < 0)
       cRacklet::error("The current amplitude of the sliding velocity implies "
                       "negative value of phi !");
   }
@@ -644,7 +644,7 @@ void RateAndStateLaw::insertPerturbationPatch(std::vector<UInt> patch_limits,
     phi[i] =
         formulation->getStableState(tractions, sigma_0, new_rate, a[i], b[i],
                                     D[i], f_0[i], v_star[i], phi_star[i]);
-    if (phi[0] < 0)
+    if (phi[i] < 0)
       cRacklet::error("The amplitude of the perturbation patch implies "
                       "negative value of phi !");
   }
@@ -672,7 +672,7 @@ void RateAndStateLaw::insertGaussianPerturbation(Real std_dev, Real amplitude) {
     phi[i] =
         formulation->getStableState(tractions, sigma_0, new_rate, a[i], b[i],
                                     D[i], f_0[i], v_star[i], phi_star[i]);
-    if (phi[0] < 0)
+    if (phi[i] < 0)
       cRacklet::error("The amplitude of the gaussian perturbation implies "
                       "negative value of phi !");
   }
@@ -779,7 +779,7 @@ void RateAndStateLaw::insertSkewedPerturbation(Real std_dev, Real amplitude,
     phi[i] =
         formulation->getStableState(tractions, sigma_0, new_rate, a[i], b[i],
                                     D[i], f_0[i], v_star[i], phi_star[i]);
-    if (phi[0] < 0)
+    if (phi[i] < 0)
       cRacklet::error("The amplitude of the gaussian perturbation implies "
                       "negative value of phi !");
   }
@@ -840,7 +840,7 @@ void RateAndStateLaw::insertSkewedPerturbation(std::vector<Real> std_dev,
     phi[i] =
         formulation->getStableState(tractions, sigma_0, new_rate, a[i], b[i],
                                     D[i], f_0[i], v_star[i], phi_star[i]);
-    if (phi[0] < 0)
+    if (phi[i] < 0)
       cRacklet::error("The amplitude of the gaussian perturbation implies "
                       "negative value of phi !");
   }
