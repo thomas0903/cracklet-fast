@@ -113,6 +113,7 @@ test:ubuntu:
   extends:
     - .tests
     - .build_release
+  timeout: 2h
   dependencies:
     - build:ubuntu
 
@@ -120,6 +121,7 @@ test:ubuntu_coverage:
   extends:
     - .tests
     - .build_coverage
+  timeout: 2h
   dependencies:
     - build:ubuntu_coverage
 
