@@ -25,7 +25,18 @@ if(FORCE_COLORED_OUTPUT)
   endif()
 endif()
 
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -DAKANTU_NDEBUG"
+set(_cracklet_release_flags "-O3 -DNDEBUG -DAKANTU_NDEBUG")
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  # std::sqrt and the other <cmath> functions set errno on a domain error
+  # unless told otherwise. Keeping that possible makes GCC and Clang on Linux
+  # follow every inline sqrt with a check and a fallback library call, and
+  # treat exp, pow and the like as functions with a side effect: loops that
+  # contain them cannot be vectorized and repeated calls cannot be merged.
+  # cRacklet never reads errno, and the flag changes no computed value
+  # (Apple Clang already defaults to it).
+  string(APPEND _cracklet_release_flags " -fno-math-errno")
+endif()
+set(CMAKE_CXX_FLAGS_RELEASE "${_cracklet_release_flags}"
   CACHE STRING "Flags used by the compiler during release builds" FORCE)
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
   set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG_INIT} -ggdb3"

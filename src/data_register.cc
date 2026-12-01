@@ -89,12 +89,8 @@ void DataRegister::data_initialize(const std::string output_folder,
   
   out_parameters.open(output_folder+"Parameters.cra");
 
-#if defined (_OPENMP)
-  int nthreads = omp_get_max_threads();
-  fftw_init_threads();
-  fftw_plan_with_nthreads(nthreads);
-#endif
-
+  // The FFTW set-up (threads, clean-up) is done by CrackProfile::initFFT and
+  // CrackProfile::finalizeFFT, next to the plans it applies to.
 }
 
 /* -------------------------------------------------------------------------- */
@@ -111,11 +107,6 @@ void DataRegister::data_finalize() {
   datas.clear();
   computers.clear();
   variables.clear();
-
-#if defined (_OPENMP)
-  fftw_cleanup_threads();
-#endif
-  fftw_cleanup();
 }
 
 /* -------------------------------------------------------------------------- */
