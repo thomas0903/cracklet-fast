@@ -68,6 +68,15 @@ protected:
   void updateCohesiveLaw() override;
   /** Compute velocities */
   void computeVelocities() override;
+  /** Update the strength of the points [begin, end) */
+  void updateStrengthOfPoints(UInt begin, UInt end,
+                              const CrackProfile & nor_opening,
+                              const CrackProfile & shr_opening) override;
+  /** Compute the velocities of the points [begin, end) */
+  void computeVelocitiesOfPoints(UInt begin, UInt end) override;
+  /** True when the object is exactly a CohesiveLawViscoelastic and its contact
+      law, if any, is a built-in one (see CohesiveLaw) */
+  bool canUpdatePointsConcurrently() const override;
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */

@@ -31,8 +31,11 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "cohesive_law.hh"
+#include "coulomb_law.hh"
+#include "regularized_coulomb_law.hh"
 #include <fstream>
 #include <algorithm>
+#include <typeinfo>
 /* -------------------------------------------------------------------------- */
 CohesiveLaw::CohesiveLaw() : InterfaceLaw(),
 			     contact_law(nullptr),
@@ -145,8 +148,54 @@ void CohesiveLaw::restart(bool pausing, UInt nele_2d) {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::updateInterfaceConditions() {
-  updateCohesiveLaw();
-  computeVelocities();
+
+  if (!canUpdatePointsConcurrently()) {
+    updateCohesiveLaw();
+    computeVelocities();
+    return;
+  }
+
+  CrackProfile * nor_opening = datas[_normal_displacement_jumps];
+  CrackProfile * shr_opening = datas[_shear_displacement_jumps];
+  UInt n_points = n_ele[0]*n_ele[1];
+
+  // The strength and the velocities of a point depend only on the fields of
+  // that point (and on the per-point history of the contact law), so the
+  // points can be updated in any order. Each thread takes one block of points
+  // and runs both steps on it, so no thread waits for another in between.
+#if defined (_OPENMP)
+#pragma omp parallel if (n_points >= min_points_for_threads)
+#endif
+  {
+    UInt begin, end;
+    getPointBlockOfThisThread(n_points, begin, end);
+    updateStrengthOfPoints(begin, end, *nor_opening, *shr_opening);
+    computeVelocitiesOfPoints(begin, end);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+bool CohesiveLaw::hasBuiltInContactLaw() const {
+
+  if (contact_law == nullptr)
+    return true;
+  const ContactLaw & law = *contact_law;
+  return (typeid(law) == typeid(CoulombLaw) ||
+	  typeid(law) == typeid(RegularizedCoulombLaw));
+}
+
+/* -------------------------------------------------------------------------- */
+bool CohesiveLaw::canUpdatePointsConcurrently() const {
+
+  if (typeid(*this) != typeid(CohesiveLaw) || formulation == nullptr)
+    return false;
+  const CohesiveFormulation & form = *formulation;
+  bool built_in_formulation = (typeid(form) == typeid(RegularCohesiveFormulation) ||
+			       typeid(form) == typeid(RestrengtheningCohesiveFormulation) ||
+			       typeid(form) == typeid(DualCohesiveFormulation) ||
+			       typeid(form) == typeid(MultiCohesiveFormulation) ||
+			       typeid(form) == typeid(ExponentialCohesiveFormulation));
+  return built_in_formulation && hasBuiltInContactLaw();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -175,20 +224,29 @@ void CohesiveLaw::updateCohesiveLaw() {
   
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
-  
+
+  updateStrengthOfPoints(0, max_nor_strength.size(), *nor_opening, *shr_opening);
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
+					 const CrackProfile & nor_opening,
+					 const CrackProfile & shr_opening) {
+
+  // The fields of the points [begin, end) seen as arrays of their own
   CohesiveFields fields;
-  fields.n_points = max_nor_strength.size();
-  fields.nor_op = &(*nor_opening)[0];
-  fields.shr_op = &(*shr_opening)[0];
-  fields.nor_str = nor_strength.data();
-  fields.shr_str = shr_strength.data();
-  fields.ind_crack = ind_crack.data();
-  fields.crit_nor_op = crit_nor_opening.data();
-  fields.crit_shr_op = crit_shr_opening.data();
-  fields.max_nor_str = max_nor_strength.data();
-  fields.max_shr_str = max_shr_strength.data();
-  fields.res_nor_str = res_nor_strength.data();
-  fields.res_shr_str = res_shr_strength.data();
+  fields.n_points = end - begin;
+  fields.nor_op = &nor_opening[0] + begin;
+  fields.shr_op = &shr_opening[0] + begin;
+  fields.nor_str = nor_strength.data() + begin;
+  fields.shr_str = shr_strength.data() + begin;
+  fields.ind_crack = ind_crack.data() + begin;
+  fields.crit_nor_op = crit_nor_opening.data() + begin;
+  fields.crit_shr_op = crit_shr_opening.data() + begin;
+  fields.max_nor_str = max_nor_strength.data() + begin;
+  fields.max_shr_str = max_shr_strength.data() + begin;
+  fields.res_nor_str = res_nor_strength.data() + begin;
+  fields.res_shr_str = res_shr_strength.data() + begin;
   
   formulation->updateInterfaceStrength(fields);
   
@@ -240,6 +298,11 @@ void CohesiveLaw::updateCohesiveLaw() {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocities(){
+  computeVelocitiesOfPoints(0, n_ele[0]*n_ele[1]);
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::computeVelocitiesOfPoints(UInt begin, UInt end){
 
   CrackProfile & top_stress = *stresses[0];
   CrackProfile & bot_stress = *stresses[1];
@@ -253,29 +316,34 @@ void CohesiveLaw::computeVelocities(){
   Real top_cs = cs[0];
 
   // Each point only reads and writes its own entries (and the per-point
-  // history of the contact law), so the points are visited in memory order.
-  for (UInt iz = 0; iz < n_ele[1]; ++iz) {
-    for (UInt ix = 0; ix < n_ele[0]; ++ix) {
+  // history of the contact law), so other threads can compute other blocks
+  // of points at the same time.
+  UInt ix = begin % n_ele[0];
+  UInt iz = begin / n_ele[0];
+  for (UInt i = begin; i < end; ++i) {
 
-      UInt i = ix + iz*n_ele[0];
+    // Velocities when the interface is fully stuck, same on both sides
+    for (UInt d = 0; d < dim; ++d) {
+      Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
+      if (d == 1)
+	velo *= normal_correction;
+      top_velo[i*dim+d] = velo;
+      bot_velo[i*dim+d] = velo;
+    }
 
-      // Velocities when the interface is fully stuck, same on both sides
-      for (UInt d = 0; d < dim; ++d) {
-	Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
-	if (d == 1)
-	  velo *= normal_correction;
-	top_velo[i*dim+d] = velo;
-	bot_velo[i*dim+d] = velo;
-      }
-
-      Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1] / top_cs;
+    Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1] / top_cs;
       
-      if ((nor_strength[i] < trac)||(nor_strength[i]==0))
-	computeIndepNormalVelocities(ix,iz);
-      else {
-	(*intfc_trac)[i*dim+1] = trac;
-	computeShearVelocities(shr_strength[i], i);
-      }
+    if ((nor_strength[i] < trac)||(nor_strength[i]==0))
+      computeIndepNormalVelocities(ix, iz);
+    else {
+      (*intfc_trac)[i*dim+1] = trac;
+      computeShearVelocities(shr_strength[i], i);
+    }
+
+    // Position (ix, iz) of the next point
+    if (++ix == n_ele[0]) {
+      ix = 0;
+      ++iz;
     }
   }
 }

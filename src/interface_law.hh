@@ -34,6 +34,9 @@
 #include "crack_profile.hh"
 #include "data_register.hh"
 #include <iostream>
+#if defined (_OPENMP)
+#include <omp.h>
+#endif
 /* -------------------------------------------------------------------------- */
 
 /**
@@ -76,8 +79,32 @@ public:
   /* Class Members                                                            */
   /* ------------------------------------------------------------------------ */
 protected:
- 
+
+  /// The point loops of the built-in cohesive laws run on several threads
+  /// only from this many interface points on. Below it, waking the threads
+  /// can cost more than the loop itself. Measured on the 3D asperity case on
+  /// a 16-core x86-64 machine: from 4096 points on, the update inside a time
+  /// step is faster on 2, 4 and 16 threads than on one.
+  static constexpr UInt min_points_for_threads = 4096;
+
+  /** Contiguous block [begin, end) of the n_points interface points handled
+      by the calling thread: blocks of equal size in thread order inside a
+      parallel region, all points outside of one. */
+  static inline void getPointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end);
 };
+
+/* -------------------------------------------------------------------------- */
+inline void InterfaceLaw::getPointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
+#if defined (_OPENMP)
+  std::size_t nb_threads = omp_get_num_threads();
+  std::size_t thread = omp_get_thread_num();
+#else
+  std::size_t nb_threads = 1;
+  std::size_t thread = 0;
+#endif
+  begin = n_points * thread / nb_threads;
+  end = n_points * (thread + 1) / nb_threads;
+}
 
 /* -------------------------------------------------------------------------- */
 /* inline functions                                                           */
