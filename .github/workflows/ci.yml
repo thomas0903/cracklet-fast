@@ -106,6 +106,7 @@ jobs:
             -DCRACKLET_TESTS=ON \
             -DCRACKLET_MULTI_THREADED=ON \
             -DCRACKLET_PYTHON_INTERFACE=ON \
+            -DCRACKLET_BENCHMARKS=ON \
             $EXAMPLE_FLAGS
 
       - name: Build
@@ -140,12 +141,38 @@ jobs:
         if: matrix.omp_threads == 1
         run: tools/compat/check_installed_package.sh build "$RUNNER_TEMP/package-check"
 
+      # The upstream build for the smoke benchmark is cached by upstream
+      # commit, compiler and runner image, so CI clones from gitlab.com only
+      # when one of them changes.
+      - name: Runner image and compiler for the upstream build cache
+        id: upstream_key
+        run: echo "key=upstream-64520a3-$ImageOS-$ImageVersion-gcc$(g++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: .baseline
+          key: ${{ steps.upstream_key.outputs.key }}
+
+      # Builds upstream 64520a3 with the same benchmark cases (reusing the
+      # cached build), runs the smoke tier of benchmarks/ on both builds at
+      # this job's thread count and compares the final fields and observable
+      # time series with the default tolerances. Shared runners give no
+      # meaningful timing, so only correctness is checked here. Then checks
+      # that compare.py catches a 1e-8 perturbation, NaN and missing cases.
       - name: Smoke benchmark and correctness comparison
-        if: false
-        working-directory: build
         run: |
-          echo "TODO: run the smoke benchmark tier and compare against references"
-          exit 1
+          CMAKE_ARGS="-DCMAKE_CXX_COMPILER_LAUNCHER=ccache" benchmarks/build_baseline.sh .baseline
+          smoke="--tier smoke --threads $OMP_NUM_THREADS --reps 1 --reps-top 1 --dump-threads all"
+          python3 benchmarks/run.py --build .baseline/bench-build \
+            --out "$RUNNER_TEMP/smoke-upstream" --label upstream $smoke
+          python3 benchmarks/run.py --build build \
+            --out "$RUNNER_TEMP/smoke-candidate" --label candidate $smoke
+          status=0
+          python3 benchmarks/compare.py "$RUNNER_TEMP/smoke-upstream" "$RUNNER_TEMP/smoke-candidate" \
+            --correctness-only --markdown "$RUNNER_TEMP/smoke.md" > /dev/null || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/smoke.md"
+          python3 benchmarks/selftest_compare.py "$RUNNER_TEMP/smoke-upstream" || status=1
+          exit $status
 
       - name: ccache statistics
         if: always()
