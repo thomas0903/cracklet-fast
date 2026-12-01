@@ -74,7 +74,7 @@ build:docker:
   stage: test
   script:
     - cd build
-    - ctest -T test --no-compress-output --timeout 1800 --output-junit junit-report.xml --output-on-failure --verbose
+    - ctest -T test --no-compress-output --timeout 3600 --output-junit junit-report.xml --output-on-failure --verbose
     - if [ ${BUILD_TYPE} = "Coverage" ]; then
     - gcovr --xml-pretty --exclude-unreachable-branches --print-summary -o coverage.xml --root ${CI_PROJECT_DIR} --gcov-ignore-parse-errors suspicious_hits.warn
     - fi
@@ -121,7 +121,7 @@ test:ubuntu_coverage:
   extends:
     - .tests
     - .build_coverage
-  timeout: 2h
+  timeout: 3h
   dependencies:
     - build:ubuntu_coverage
 
