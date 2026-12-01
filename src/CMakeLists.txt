@@ -114,6 +114,15 @@ if(CRACKLET_HAVE_TARGET_CLONES)
   target_compile_definitions(cRacklet PRIVATE CRACKLET_USE_TARGET_CLONES)
 endif()
 
+# The lane loop of the convolution sweep carries an "omp simd" pragma, which
+# -fopenmp-simd honours without OpenMP threads (it changes no floating-point
+# semantics). Builds with OpenMP honour it anyway.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fopenmp-simd CRACKLET_HAVE_OPENMP_SIMD)
+if(CRACKLET_HAVE_OPENMP_SIMD)
+  set_source_files_properties(modal_convolution_engine.cc PROPERTIES COMPILE_OPTIONS -fopenmp-simd)
+endif()
+
 if(CRACKLET_MULTI_THREADED)
   add_definitions(${OpenMP_CXX_FLAGS})
   target_link_libraries(cRacklet PUBLIC ${FFTW_OPENMP_LIBRARY} ${OpenMP_CXX_FLAGS})

@@ -164,47 +164,24 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_la
         re[l] = sum_re[l];
         im[l] = sum_im[l];
       }
-      // Two lags per iteration. Each lane receives the same additions in the
-      // same order as with one lag per iteration; GCC only vectorises the lane
-      // loop (B independent sums) when it has this much work.
-      UInt e = 0;
-      for (; e + 1 < nb; e += 2) {
-        const Real * entry_a = first - (Idx)entry_size * e;
-        const Real * entry_b = entry_a - entry_size;
-        Real a_re, a_im, b_re, b_im;
+      for (UInt e = 0; e < nb; ++e) {
+        const Real * entry = first - (Idx)entry_size * e;
+        Real value_re, value_im;
         if (pass.normal) {
-          a_re = entry_a[2];
-          a_im = entry_a[3];
-          b_re = entry_b[2];
-          b_im = entry_b[3];
+          value_re = entry[2];
+          value_im = entry[3];
         } else {
-          a_re = pass.w1 * entry_a[0] + pass.w3 * entry_a[4];
-          a_im = pass.w1 * entry_a[1] + pass.w3 * entry_a[5];
-          b_re = pass.w1 * entry_b[0] + pass.w3 * entry_b[4];
-          b_im = pass.w1 * entry_b[1] + pass.w3 * entry_b[5];
+          value_re = pass.w1 * entry[0] + pass.w3 * entry[4];
+          value_im = pass.w1 * entry[1] + pass.w3 * entry[5];
         }
+        // B independent sums, one kernel entry each. The pragma asks the
+        // compiler to vectorise this loop over the lanes; the lanes do not
+        // depend on each other, so the result is the same as without it.
         const Real * k = kernel + e;
+#pragma omp simd
         for (UInt l = 0; l < B; ++l) {
-          re[l] += k[l] * a_re;
-          im[l] += k[l] * a_im;
-          re[l] += k[l + 1] * b_re;
-          im[l] += k[l + 1] * b_im;
-        }
-      }
-      if (e < nb) { // last lag of an odd-sized tile
-        const Real * entry_a = first - (Idx)entry_size * e;
-        Real a_re, a_im;
-        if (pass.normal) {
-          a_re = entry_a[2];
-          a_im = entry_a[3];
-        } else {
-          a_re = pass.w1 * entry_a[0] + pass.w3 * entry_a[4];
-          a_im = pass.w1 * entry_a[1] + pass.w3 * entry_a[5];
-        }
-        const Real * k = kernel + e;
-        for (UInt l = 0; l < B; ++l) {
-          re[l] += k[l] * a_re;
-          im[l] += k[l] * a_im;
+          re[l] += k[l] * value_re;
+          im[l] += k[l] * value_im;
         }
       }
       for (UInt l = 0; l < B; ++l) {
