@@ -34,6 +34,7 @@
 #include <math.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -41,8 +42,8 @@
 
 #include "cRacklet_common.hh"
 void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
-  std::vector<Real> temp_veloc(2);
-  std::vector<Real> cmpted_stress(2);
+  std::array<Real, 2> temp_veloc;
+  std::array<Real, 2> cmpted_stress;
   Real delta_overlap;
 
   UInt i = ix + iz * n_ele[0];
@@ -76,20 +77,20 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   // partial derivatives of objective functions
   Real df0_dv0, df1_dv1;
   Real det_J;
-  Real alpha_0, alpha_1;
+  // Quantities that do not change during the Newton iterations
+  const Real strength_v0 = max_nor_strength[i] * (1 - this->op_eq[i]);
+  const Real vel_lim = lim_velocity[i];
+  const Real alpha_0 = mu[0] * eta[0] / cs[0];
+  const Real alpha_1 = mu[1] * eta[1] / cs[1];
 
   // multivariate Newton method to compute velocities
   while ((!cRacklet::has_converged(converg_v))) {
     // Compute the strength
 
-    local_strength = visco_formulation->getStrength(
-        max_nor_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
+    local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
 
-    tangent = visco_formulation->getTangent(
-        max_nor_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
+    tangent = visco_formulation->getTangent(strength_v0, rate, vel_lim);
 
-    alpha_0 = mu[0] * eta[0] / cs[0];
-    alpha_1 = mu[1] * eta[1] / cs[1];
     df0_dv0 = -tangent - mu[0] * eta[0] / cs[0];
     df1_dv1 = -tangent - mu[1] * eta[1] / cs[1];
     // det_J = df0_dv0 * df1_dv1 - tangent * tangent;
@@ -114,15 +115,12 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     delta_v_1 /= det_J;
 
     new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
-    new_strength = visco_formulation->getStrength(
-        max_nor_strength[i] * (1 - this->op_eq[i]), new_rate, lim_velocity[i]);
+    new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
     while (new_strength > 2. * local_strength || new_rate >= max_rate) {
       delta_v_0 /= 2.;
       delta_v_1 /= 2.;
       new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
-      new_strength =
-          visco_formulation->getStrength(max_nor_strength[i] * (1 - this->op_eq[i]),
-                                   new_rate, lim_velocity[i]);
+      new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
     }
 
     temp_veloc[0] -= delta_v_0;
@@ -151,8 +149,7 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     }
   }
 
-  local_strength = visco_formulation->getStrength(
-      max_nor_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
+  local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
 
   Real dt = dxmin * beta / (std::max(cs[0], cs[1]));
 
@@ -176,8 +173,10 @@ void CohesiveLawViscoelastic::computeContactVelocities(UInt ix, UInt iz) {
   Real aux;
   Real temp_velot;
   Real temp_trac;
-  Real strength;
-  std::vector<Real> cmpted_stress(2);
+  // Without a contact law a closed crack carries no shear strength
+  // (frictionless contact), as in CohesiveLaw::computeContactVelocities.
+  Real strength = 0.;
+  std::array<Real, 2> cmpted_stress;
 
   UInt i = ix + iz * n_ele[0];
 
@@ -196,7 +195,9 @@ void CohesiveLawViscoelastic::computeContactVelocities(UInt ix, UInt iz) {
   temp_trac = cmpted_stress[0] - eta[0] * mu[0] * temp_velot / cs[0];
   (*intfc_trac)[i * dim + 1] = temp_trac;
 
-  contact_law->computeFricStrength(temp_trac, strength, i, it);
+  if (contact_law != nullptr) {
+    contact_law->computeFricStrength(temp_trac, strength, i, it);
+  }
 
   computeShearVelocities(strength, i);
 
@@ -206,7 +207,7 @@ void CohesiveLawViscoelastic::computeContactVelocities(UInt ix, UInt iz) {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeShearVelocities(Real strength, UInt i) {
-  std::vector<Real> trac(2);
+  std::array<Real, 2> trac;
   Real shr_trac;
 
   for (UInt j = 0; j < 2; ++j) {
@@ -228,9 +229,9 @@ void CohesiveLawViscoelastic::computeShearVelocities(Real strength, UInt i) {
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
                                                           UInt i) {
-  std::vector<Real> cmpted_stress(4);
-  std::vector<Real> dyn_stress(2);
-  std::vector<Real> shr_veloc(2);
+  std::array<Real, 4> cmpted_stress;
+  std::array<Real, 2> dyn_stress;
+  std::array<Real, 2> shr_veloc;
   Real shr_trac;
 
   for (UInt side = 0; side < 2; ++side) {
@@ -244,8 +245,11 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
 
   Real rate = this->prev_shr_vel[i];
 
-  Real local_strength = visco_formulation->getStrength(
-      max_shr_strength[i] * (1 - this->op_eq[i]), rate, lim_velocity[i]);
+  // Quantities that do not change during the Newton iterations
+  const Real strength_v0 = max_shr_strength[i] * (1 - this->op_eq[i]);
+  const Real vel_lim = lim_velocity[i];
+
+  Real local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
 
   if (dyn_stress[0] == 0) {
     for (UInt j = 0; j < 2; ++j) {
@@ -277,18 +281,17 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     // partial derivatives of objective functions
     Real df0_dv0, df1_dv1;
     Real det_J;
-    Real alpha_0, alpha_1;
+    const Real alpha_0 = mu[0] / cs[0];
+    const Real alpha_1 = mu[1] / cs[1];
 
     // multivariate Newton method to compute velocities
     while ((!cRacklet::has_converged(converg_v))) {  //&&(is_good)) {
 
       // Compute the strength
 
-      local_strength = visco_formulation->getStrength(
-          max_shr_strength[i] * (1 - op_eq[i]), rate, lim_velocity[i]);
+      local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
 
-      tangent = visco_formulation->getTangent(max_shr_strength[i] * (1 - op_eq[i]),
-                                        rate, lim_velocity[i]);
+      tangent = visco_formulation->getTangent(strength_v0, rate, vel_lim);
 
 //       df0_dv0 = -tangent - mu[0] / cs[0];
 //       df1_dv1 = -tangent - mu[1] / cs[1];
@@ -310,8 +313,6 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
        //
        // Try to avoid floating point error and overshoot
        //
-       alpha_0 = mu[0] / cs[0];
-       alpha_1 = mu[1] / cs[1];
        df0_dv0 = -tangent - mu[0] / cs[0];
        df1_dv1 = -tangent - mu[1] / cs[1];
        // det_J = df0_dv0 * df1_dv1 - tangent * tangent;
@@ -336,16 +337,12 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
        delta_v_1 /= det_J;
  
        new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
-       new_strength =
-           visco_formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
-                                    new_rate, lim_velocity[i]);
+       new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
        while (new_strength > 2. * local_strength || new_rate >= max_rate) {
          delta_v_0 /= 2.;
          delta_v_1 /= 2.;
          new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
-         new_strength =
-             visco_formulation->getStrength(max_shr_strength[i] * (1 - this->op_eq[i]),
-                                      new_rate, lim_velocity[i]);
+         new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
        }
  
        shr_veloc[0] -= delta_v_0;

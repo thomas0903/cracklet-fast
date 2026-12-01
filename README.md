@@ -1,6 +1,10 @@
 cRacklet: a spectral boundary integral method library for interfacial rupture simulation
 ===========================================================================================
 
+## About this fork
+
+This repository is cracklet-fast, a performance-focused fork of [cRacklet](https://gitlab.com/cracklet/cracklet). Its documentation, including how the work was organised, starts at [docs/README.md](docs/README.md).
+
 cRacklet is a C++ boundary integral library based on a spectral formulation of the dynamic wave
 equations in two semi-infinite linearly elastic solids. Its implementation is specially tailored
 for the modeling of dynamic crack/rupture propagation along a planar interface bonding the two
