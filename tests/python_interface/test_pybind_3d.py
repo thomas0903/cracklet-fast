@@ -56,4 +56,4 @@ def test_creation_model_3D(model_3D):
     assert(3 == model_3D.getDim())
 
 if __name__ == "__main__":
-    pytest.main(sys.argv)
+    sys.exit(pytest.main(sys.argv))
