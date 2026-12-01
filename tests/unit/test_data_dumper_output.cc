@@ -16,7 +16,8 @@
 // SpectralModel registers its parameters in the static DataRegister and stops
 // with an error if a second model registers them again. Each test therefore
 // runs in a child process (runInChild) that builds its own model, as
-// test_linear_slip_weakening_nucleation.cc does.
+// test_linear_slip_weakening_nucleation.cc does. See ThreadsafeDeathTests
+// below for how those children are started safely.
 #include "data_dumper.hh"
 #include "spectral_model.hh"
 
@@ -25,6 +26,7 @@
 
 #include <cfloat>
 #include <clocale>
+#include <csignal>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -40,6 +42,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -98,6 +102,49 @@ CrackProfile &modelProfile(DataFields field) {
   return const_cast<CrackProfile &>(*profile);
 }
 
+// Child processes and OpenMP
+//
+// By default GoogleTest starts the child of a death test with fork(). fork()
+// copies only the calling thread: once any earlier test in the same process
+// has run an OpenMP parallel region (the kernel tests do), the child inherits
+// a thread pool whose threads do not exist, and its first parallel region
+// waits for them forever. libgomp does not support fork() after a parallel
+// region. The "threadsafe" style starts the child by re-executing the test
+// binary instead, so the child begins with no threads, no OpenMP or FFTW
+// state and no locks held, whatever ran before in the parent.
+//
+// This environment selects that style for the whole unit_tests binary, after
+// GoogleTest has parsed the command line. It protects every test that builds
+// a SpectralModel in a child process (EXPECT_EXIT, EXPECT_DEATH), including
+// those of other files. Such tests should also arm childWatchdog first.
+class ThreadsafeDeathTests : public ::testing::Environment {
+public:
+  void SetUp() override { GTEST_FLAG_SET(death_test_style, "threadsafe"); }
+};
+const ::testing::Environment *const threadsafe_death_tests =
+    ::testing::AddGlobalTestEnvironment(new ThreadsafeDeathTests);
+
+// Seconds after which a child process is considered stuck. A test child
+// takes well under a second, a few seconds under the sanitizers.
+const unsigned child_time_limit = 120;
+
+extern "C" void stopStuckChild(int) {
+  const char message[] = "\nchild process stopped by its watchdog: it ran "
+                         "longer than the time limit and is probably stuck\n";
+  // write and _exit are safe in a signal handler
+  ssize_t ignored = write(STDERR_FILENO, message, sizeof(message) - 1);
+  (void)ignored;
+  _exit(3);
+}
+
+// Ends the calling child process with a message on stderr if it runs longer
+// than child_time_limit, so that a stuck child fails its test instead of
+// hanging the whole run
+void childWatchdog() {
+  std::signal(SIGALRM, stopStuckChild);
+  alarm(child_time_limit);
+}
+
 // Runs body in a child process, and fails if body recorded a failure there.
 // GoogleTest reports nothing from the child itself, so the child collects its
 // failures and prints them to stderr, which the parent shows when the child
@@ -105,6 +152,7 @@ CrackProfile &modelProfile(DataFields field) {
 template <class Body> void runInChild(Body body) {
   EXPECT_EXIT(
       {
+        childWatchdog();
         ::testing::TestPartResultArray results;
         {
           ::testing::ScopedFakeTestPartResultReporter reporter(
@@ -1104,6 +1152,7 @@ TEST(DataDumperOutput, FilesAreCompleteAfterEachDump) {
 TEST(DataDumperOutputDeathTest, DumpOfUnknownFileIsAnError) {
   EXPECT_DEATH(
       {
+        childWatchdog();
         const std::string dir = makeOutputDir();
         auto model = makeModel(dir);
         DataDumper dumper(*model);
