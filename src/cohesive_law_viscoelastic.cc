@@ -180,32 +180,34 @@ void CohesiveLawViscoelastic::computeVelocitiesOfPoints(UInt begin, UInt end){
 
   // Each point only reads and writes its own entries (and the per-point
   // history of the contact law), so other threads can compute other blocks
-  // of points at the same time.
-  UInt ix = begin % n_ele[0];
-  UInt iz = begin / n_ele[0];
-  for (UInt i = begin; i < end; ++i) {
+  // of points at the same time. The block [begin, end) is visited row by
+  // row (iz is the index along z), each row from its first to its last
+  // point inside the block.
+  const UInt nx = n_ele[0];
+  for (UInt iz = begin / nx; iz * nx < end; ++iz) {
+    const UInt row_start = iz * nx;
+    const UInt ix_begin = (begin > row_start) ? begin - row_start : 0;
+    const UInt ix_end = std::min(end - row_start, nx);
+    for (UInt ix = ix_begin; ix < ix_end; ++ix) {
 
-    // Velocities when the interface is fully stuck, same on both sides
-    for (UInt d = 0; d < dim; ++d) {
-      Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
-      if (d == 1)
-	velo *= normal_correction;
-      top_velo[i*dim+d] = velo;
-      bot_velo[i*dim+d] = velo;
-    }
+      UInt i = ix + row_start;
 
-    Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1]/top_cs;
-    if ((nor_strength[i] < trac)||(nor_strength[i]==0))
-      computeIndepNormalVelocities(ix, iz);
-    else {
-      (*intfc_trac)[i*dim+1] = trac;
-      computeShearVelocities(shr_strength[i], i);
-    }
+      // Velocities when the interface is fully stuck, same on both sides
+      for (UInt d = 0; d < dim; ++d) {
+        Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
+        if (d == 1)
+	  velo *= normal_correction;
+        top_velo[i*dim+d] = velo;
+        bot_velo[i*dim+d] = velo;
+      }
 
-    // Position (ix, iz) of the next point
-    if (++ix == n_ele[0]) {
-      ix = 0;
-      ++iz;
+      Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1]/top_cs;
+      if ((nor_strength[i] < trac)||(nor_strength[i]==0))
+        computeIndepNormalVelocities(ix, iz);
+      else {
+        (*intfc_trac)[i*dim+1] = trac;
+        computeShearVelocities(shr_strength[i], i);
+      }
     }
   }
 }
