@@ -173,7 +173,9 @@ void CohesiveLawViscoelastic::computeContactVelocities(UInt ix, UInt iz) {
   Real aux;
   Real temp_velot;
   Real temp_trac;
-  Real strength;
+  // Without a contact law a closed crack carries no shear strength
+  // (frictionless contact), as in CohesiveLaw::computeContactVelocities.
+  Real strength = 0.;
   std::array<Real, 2> cmpted_stress;
 
   UInt i = ix + iz * n_ele[0];
@@ -193,7 +195,9 @@ void CohesiveLawViscoelastic::computeContactVelocities(UInt ix, UInt iz) {
   temp_trac = cmpted_stress[0] - eta[0] * mu[0] * temp_velot / cs[0];
   (*intfc_trac)[i * dim + 1] = temp_trac;
 
-  contact_law->computeFricStrength(temp_trac, strength, i, it);
+  if (contact_law != nullptr) {
+    contact_law->computeFricStrength(temp_trac, strength, i, it);
+  }
 
   computeShearVelocities(strength, i);
 

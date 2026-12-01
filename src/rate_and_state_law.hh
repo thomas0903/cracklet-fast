@@ -279,9 +279,10 @@ inline RateAndStateLaw::~RateAndStateLaw(){
 inline Real RateAndStateLaw::shearStressMagnitude(UInt i) const {
   Real tau_x = (*stresses)[i * 3 + 0];
   Real tau_z = (*stresses)[i * 3 + 2];
-  // Separate statements, as in the former field-wise computation, so that a
-  // compiler contracting only within one expression (clang's default) cannot
-  // fuse a product and the sum into one rounding step on FMA targets
+  // Separate statements, as in the former field-wise computation. Clang only
+  // contracts within one expression, so it keeps the two roundings. GCC may
+  // still fuse a product and the sum on targets with FMA (not baseline
+  // x86-64); the result then differs from upstream at roundoff level.
   Real tau_x_squared = tau_x * tau_x;
   Real tau_z_squared = tau_z * tau_z;
   return sqrt(tau_x_squared + tau_z_squared);
