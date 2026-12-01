@@ -12,6 +12,10 @@ cracklet-fast is a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) (ups
 | [process/ledger.md](process/ledger.md) | Cloud machines with hourly prices and running cost, model usage as far as it was recorded |
 | [diagrams/](diagrams/) | Agent architecture, life of one change, timeline of the phases. Each diagram is an HTML page and a standalone SVG |
 
+## Compatibility with upstream
+
+[compatibility.md](compatibility.md) lists what is compatible with upstream cRacklet and what differs, with the pull request behind each difference, and how the guards in `tests/compat/` check it.
+
 ## Technical documentation (not yet written)
 
 | Planned document | Contents |
