@@ -16,7 +16,9 @@
  *     upstream signature (overloads added later do not matter), and default
  *     arguments by calling them with the defaulted arguments left out;
  *   - virtual functions by overriding them in a derived class with the
- *     `override` keyword;
+ *     `override` keyword; that class overrides every virtual function of the
+ *     class and its bases and must not be abstract, so a pure virtual function
+ *     added to a class users subclass is caught;
  *   - constructors by calling them from a derived class;
  *   - data members, typedefs and enumerators by their types and values.
  *
@@ -97,11 +99,12 @@ struct Probe_CohesiveFormulation : CohesiveFormulation {
     (void)static_cast<void (CohesiveFormulation::*)(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)>(&Probe_CohesiveFormulation::updateStrengthAndIdCrack); // upstream: public virtual void CohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) = 0
   }
 };
-// virtual functions of CohesiveFormulation that a subclass can override
+// every virtual function of CohesiveFormulation (and its bases) that a subclass can override
 struct Probe_CohesiveFormulation_overrides : CohesiveFormulation {
-  bool checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real) override;
-  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override;
+  bool checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual bool CohesiveFormulation::checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real)
+  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual void CohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) = 0
 };
+static_assert(!std::is_abstract<Probe_CohesiveFormulation_overrides>::value, "a subclass of CohesiveFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 
 // class CohesiveLaw : public InterfaceLaw
 struct Probe_CohesiveLaw : CohesiveLaw {
@@ -149,14 +152,15 @@ struct Probe_CohesiveLaw : CohesiveLaw {
     (void)static_cast<void (CohesiveLaw::*)()>(&Probe_CohesiveLaw::updateInterfaceConditions); // upstream: public virtual void CohesiveLaw::updateInterfaceConditions()
   }
 };
-// virtual functions of CohesiveLaw that a subclass can override
+// every virtual function of CohesiveLaw (and its bases) that a subclass can override
 struct Probe_CohesiveLaw_overrides : CohesiveLaw {
-  void computeVelocities() override;
-  void initInterfaceConditions() override;
-  void restart(bool, UInt) override;
-  void updateCohesiveLaw() override;
-  void updateInterfaceConditions() override;
+  void computeVelocities() override { throw 0; } // upstream: protected virtual void CohesiveLaw::computeVelocities()
+  void initInterfaceConditions() override { throw 0; } // upstream: public virtual void CohesiveLaw::initInterfaceConditions()
+  void restart(bool, UInt) override { throw 0; } // upstream: public virtual void CohesiveLaw::restart(bool = false, UInt = 0)
+  void updateCohesiveLaw() override { throw 0; } // upstream: protected virtual void CohesiveLaw::updateCohesiveLaw()
+  void updateInterfaceConditions() override { throw 0; } // upstream: public virtual void CohesiveLaw::updateInterfaceConditions()
 };
+static_assert(!std::is_abstract<Probe_CohesiveLaw_overrides>::value, "a subclass of CohesiveLaw that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public CohesiveLaw::CohesiveLaw() with 0 argument(s)
 struct Probe_CohesiveLaw_ctor1 : CohesiveLaw { Probe_CohesiveLaw_ctor1() : CohesiveLaw() {} };
 
@@ -176,12 +180,15 @@ struct Probe_CohesiveLawViscoelastic : CohesiveLawViscoelastic {
     (void)static_cast<void (CohesiveLawViscoelastic::*)()>(&Probe_CohesiveLawViscoelastic::updateCohesiveLaw); // upstream: protected virtual void CohesiveLawViscoelastic::updateCohesiveLaw()
   }
 };
-// virtual functions of CohesiveLawViscoelastic that a subclass can override
+// every virtual function of CohesiveLawViscoelastic (and its bases) that a subclass can override
 struct Probe_CohesiveLawViscoelastic_overrides : CohesiveLawViscoelastic {
-  void computeVelocities() override;
-  void initInterfaceConditions() override;
-  void updateCohesiveLaw() override;
+  void computeVelocities() override { throw 0; } // upstream: protected virtual void CohesiveLawViscoelastic::computeVelocities()
+  void initInterfaceConditions() override { throw 0; } // upstream: public virtual void CohesiveLawViscoelastic::initInterfaceConditions()
+  void updateCohesiveLaw() override { throw 0; } // upstream: protected virtual void CohesiveLawViscoelastic::updateCohesiveLaw()
+  void restart(bool, UInt) override { throw 0; } // upstream: public virtual void CohesiveLaw::restart(bool = false, UInt = 0)
+  void updateInterfaceConditions() override { throw 0; } // upstream: public virtual void CohesiveLaw::updateInterfaceConditions()
 };
+static_assert(!std::is_abstract<Probe_CohesiveLawViscoelastic_overrides>::value, "a subclass of CohesiveLawViscoelastic that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public CohesiveLawViscoelastic::CohesiveLawViscoelastic() with 0 argument(s)
 struct Probe_CohesiveLawViscoelastic_ctor2 : CohesiveLawViscoelastic { Probe_CohesiveLawViscoelastic_ctor2() : CohesiveLawViscoelastic() {} };
 
@@ -194,11 +201,12 @@ struct Probe_Computer : Computer {
     (void)static_cast<void (Computer::*)(std::fstream &, bool)>(&Probe_Computer::restart); // upstream: public virtual void Computer::restart(std::fstream &, bool) = 0
   }
 };
-// virtual functions of Computer that a subclass can override
+// every virtual function of Computer (and its bases) that a subclass can override
 struct Probe_Computer_overrides : Computer {
-  void compute(Real) override;
-  void restart(std::fstream &, bool) override;
+  void compute(Real) override { throw 0; } // upstream: public virtual void Computer::compute(Real) = 0
+  void restart(std::fstream &, bool) override { throw 0; } // upstream: public virtual void Computer::restart(std::fstream &, bool) = 0
 };
+static_assert(!std::is_abstract<Probe_Computer_overrides>::value, "a subclass of Computer that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Computer::Computer() with 0 argument(s)
 struct Probe_Computer_ctor3 : Computer { Probe_Computer_ctor3() : Computer() {} };
 
@@ -212,11 +220,12 @@ struct Probe_ContactLaw : ContactLaw {
     (void)sizeof((std::declval<Probe_ContactLaw &>().restart(std::declval<bool>()), 0)); // defaults after argument 1 // upstream: public virtual void ContactLaw::restart(bool = false, UInt = 0) = 0
   }
 };
-// virtual functions of ContactLaw that a subclass can override
+// every virtual function of ContactLaw (and its bases) that a subclass can override
 struct Probe_ContactLaw_overrides : ContactLaw {
-  void computeFricStrength(Real &, Real &, UInt, UInt) override;
-  void restart(bool, UInt) override;
+  void computeFricStrength(Real &, Real &, UInt, UInt) override { throw 0; } // upstream: public virtual void ContactLaw::computeFricStrength(Real &, Real &, UInt, UInt) = 0
+  void restart(bool, UInt) override { throw 0; } // upstream: public virtual void ContactLaw::restart(bool = false, UInt = 0) = 0
 };
+static_assert(!std::is_abstract<Probe_ContactLaw_overrides>::value, "a subclass of ContactLaw that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ContactLaw::ContactLaw() with 0 argument(s)
 struct Probe_ContactLaw_ctor4 : ContactLaw { Probe_ContactLaw_ctor4() : ContactLaw() {} };
 
@@ -247,10 +256,11 @@ struct Probe_ConvolutionManager : ConvolutionManager {
     (void)static_cast<void (ConvolutionManager::*)(Real)>(&Probe_ConvolutionManager::storeFields); // upstream: public void ConvolutionManager::storeFields(Real)
   }
 };
-// virtual functions of ConvolutionManager that a subclass can override
+// every virtual function of ConvolutionManager (and its bases) that a subclass can override
 struct Probe_ConvolutionManager_overrides : ConvolutionManager {
-  void initK() override;
+  void initK() override { throw 0; } // upstream: protected virtual void ConvolutionManager::initK()
 };
+static_assert(!std::is_abstract<Probe_ConvolutionManager_overrides>::value, "a subclass of ConvolutionManager that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ConvolutionManager::ConvolutionManager() with 0 argument(s)
 struct Probe_ConvolutionManager_ctor5 : ConvolutionManager { Probe_ConvolutionManager_ctor5() : ConvolutionManager() {} };
 // public ConvolutionManager::ConvolutionManager(Real) with 1 argument(s)
@@ -263,10 +273,11 @@ struct Probe_ConvolutionManager__H_33 : ConvolutionManager::H_33 {
     (void)static_cast<Real (ConvolutionManager::H_33::*)(Real)>(&Probe_ConvolutionManager__H_33::operator()); // upstream: public virtual Real ConvolutionManager::H_33::operator()(Real)
   }
 };
-// virtual functions of ConvolutionManager::H_33 that a subclass can override
+// every virtual function of ConvolutionManager::H_33 (and its bases) that a subclass can override
 struct Probe_ConvolutionManager__H_33_overrides : ConvolutionManager::H_33 {
-  Real operator()(Real) override;
+  Real operator()(Real) override { throw 0; } // upstream: public virtual Real ConvolutionManager::H_33::operator()(Real)
 };
+static_assert(!std::is_abstract<Probe_ConvolutionManager__H_33_overrides>::value, "a subclass of ConvolutionManager::H_33 that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ConvolutionManager::H_33::H_33() with 0 argument(s)
 struct Probe_ConvolutionManager__H_33_ctor7 : ConvolutionManager::H_33 { Probe_ConvolutionManager__H_33_ctor7() : ConvolutionManager::H_33() {} };
 
@@ -278,10 +289,11 @@ struct Probe_ConvolutionManager__KernelFunctor : ConvolutionManager::KernelFunct
     (void)static_cast<Real (ConvolutionManager::KernelFunctor::*)(Real)>(&Probe_ConvolutionManager__KernelFunctor::operator()); // upstream: public virtual Real ConvolutionManager::KernelFunctor::operator()(Real)
   }
 };
-// virtual functions of ConvolutionManager::KernelFunctor that a subclass can override
+// every virtual function of ConvolutionManager::KernelFunctor (and its bases) that a subclass can override
 struct Probe_ConvolutionManager__KernelFunctor_overrides : ConvolutionManager::KernelFunctor {
-  Real operator()(Real) override;
+  Real operator()(Real) override { throw 0; } // upstream: public virtual Real ConvolutionManager::KernelFunctor::operator()(Real)
 };
+static_assert(!std::is_abstract<Probe_ConvolutionManager__KernelFunctor_overrides>::value, "a subclass of ConvolutionManager::KernelFunctor that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ConvolutionManager::KernelFunctor::KernelFunctor() with 0 argument(s)
 struct Probe_ConvolutionManager__KernelFunctor_ctor8 : ConvolutionManager::KernelFunctor { Probe_ConvolutionManager__KernelFunctor_ctor8() : ConvolutionManager::KernelFunctor() {} };
 
@@ -295,11 +307,12 @@ struct Probe_CoulombLaw : CoulombLaw {
     (void)sizeof((std::declval<Probe_CoulombLaw &>().restart(std::declval<bool>()), 0)); // defaults after argument 1 // upstream: public virtual void CoulombLaw::restart(bool = false, UInt = 0)
   }
 };
-// virtual functions of CoulombLaw that a subclass can override
+// every virtual function of CoulombLaw (and its bases) that a subclass can override
 struct Probe_CoulombLaw_overrides : CoulombLaw {
-  void computeFricStrength(Real &, Real &, UInt, UInt) override;
-  void restart(bool, UInt) override;
+  void computeFricStrength(Real &, Real &, UInt, UInt) override { throw 0; } // upstream: public virtual void CoulombLaw::computeFricStrength(Real &, Real &, UInt, UInt)
+  void restart(bool, UInt) override { throw 0; } // upstream: public virtual void CoulombLaw::restart(bool = false, UInt = 0)
 };
+static_assert(!std::is_abstract<Probe_CoulombLaw_overrides>::value, "a subclass of CoulombLaw that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public CoulombLaw::CoulombLaw(Real) with 1 argument(s)
 struct Probe_CoulombLaw_ctor9 : CoulombLaw { Probe_CoulombLaw_ctor9(Real a0) : CoulombLaw(std::forward<Real>(a0)) {} };
 
@@ -330,6 +343,10 @@ struct Probe_CrackProfile : CrackProfile {
     (void)static_cast<void (CrackProfile::*)(Real *, UInt)>(&Probe_CrackProfile::stridedFFT); // upstream: public void CrackProfile::stridedFFT(Real *, UInt)
   }
 };
+// every virtual function of CrackProfile (and its bases) that a subclass can override
+struct Probe_CrackProfile_overrides : CrackProfile {
+};
+static_assert(!std::is_abstract<Probe_CrackProfile_overrides>::value, "a subclass of CrackProfile that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public CrackProfile::CrackProfile() with 0 argument(s)
 struct Probe_CrackProfile_ctor10 : CrackProfile { Probe_CrackProfile_ctor10() : CrackProfile() {} };
 // public CrackProfile::CrackProfile(std::vector<UInt>, UInt) with 2 argument(s)
@@ -369,6 +386,10 @@ struct Probe_DataDumper : DataDumper {
     (void)sizeof((std::declval<Probe_DataDumper &>().initVectorDumper(std::declval<const std::string>(), std::declval<DataFields>(), std::declval<UInt>(), std::declval<Real>(), std::declval<UInt>(), std::declval<UInt>()), 0)); // defaults after argument 6 // upstream: public void DataDumper::initVectorDumper(const std::string, DataFields, UInt, Real = 1.0, UInt = 1, UInt = 0, OutputFormat = _text)
   }
 };
+// every virtual function of DataDumper (and its bases) that a subclass can override
+struct Probe_DataDumper_overrides : DataDumper {
+};
+static_assert(!std::is_abstract<Probe_DataDumper_overrides>::value, "a subclass of DataDumper that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public DataDumper::DataDumper(SpectralModel &) with 1 argument(s)
 struct Probe_DataDumper_ctor12 : DataDumper { Probe_DataDumper_ctor12(SpectralModel & a0) : DataDumper(std::forward<SpectralModel &>(a0)) {} };
 
@@ -420,6 +441,10 @@ struct Probe_DataRegister : DataRegister {
     static_assert(std::is_same<decltype(Probe_DataRegister::variables), std::map<std::string, std::string>>::value, "protected static std::map<std::string, std::string> DataRegister::variables"); // upstream: protected static std::map<std::string, std::string> DataRegister::variables
   }
 };
+// every virtual function of DataRegister (and its bases) that a subclass can override
+struct Probe_DataRegister_overrides : DataRegister {
+};
+static_assert(!std::is_abstract<Probe_DataRegister_overrides>::value, "a subclass of DataRegister that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public DataRegister::DataRegister() with 0 argument(s)
 struct Probe_DataRegister_ctor13 : DataRegister { Probe_DataRegister_ctor13() : DataRegister() {} };
 
@@ -440,6 +465,10 @@ struct Probe_DataTypes : DataTypes {
     static_assert(std::is_convertible<DataTypes &, std::vector<UInt> *>::value, "public DataTypes::operator std::vector<UInt> *()"); // upstream: public void DataTypes::writeData(std::vector<UInt> *)
   }
 };
+// every virtual function of DataTypes (and its bases) that a subclass can override
+struct Probe_DataTypes_overrides : DataTypes {
+};
+static_assert(!std::is_abstract<Probe_DataTypes_overrides>::value, "a subclass of DataTypes that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public DataTypes::DataTypes() with 0 argument(s)
 struct Probe_DataTypes_ctor14 : DataTypes { Probe_DataTypes_ctor14() : DataTypes() {} };
 
@@ -449,10 +478,12 @@ struct Probe_DualCohesiveFormulation : DualCohesiveFormulation {
     (void)static_cast<void (DualCohesiveFormulation::*)(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)>(&Probe_DualCohesiveFormulation::updateStrengthAndIdCrack); // upstream: public virtual void DualCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
   }
 };
-// virtual functions of DualCohesiveFormulation that a subclass can override
+// every virtual function of DualCohesiveFormulation (and its bases) that a subclass can override
 struct Probe_DualCohesiveFormulation_overrides : DualCohesiveFormulation {
-  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override;
+  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual void DualCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
+  bool checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual bool CohesiveFormulation::checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real)
 };
+static_assert(!std::is_abstract<Probe_DualCohesiveFormulation_overrides>::value, "a subclass of DualCohesiveFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public DualCohesiveFormulation::DualCohesiveFormulation(Real, Real, Real, Real) with 4 argument(s)
 struct Probe_DualCohesiveFormulation_ctor15 : DualCohesiveFormulation { Probe_DualCohesiveFormulation_ctor15(Real a0, Real a1, Real a2, Real a3) : DualCohesiveFormulation(std::forward<Real>(a0), std::forward<Real>(a1), std::forward<Real>(a2), std::forward<Real>(a3)) {} };
 
@@ -476,10 +507,11 @@ struct Probe_Dumper : Dumper {
     (void)static_cast<void (Dumper::*)()>(&Probe_Dumper::template dump<std::vector<UInt>>); // upstream: protected template<class Bed> void Dumper::dump() with std::vector<UInt>
   }
 };
-// virtual functions of Dumper that a subclass can override
+// every virtual function of Dumper (and its bases) that a subclass can override
 struct Probe_Dumper_overrides : Dumper {
-  void dump() override;
+  void dump() override { throw 0; } // upstream: public virtual void Dumper::dump()
 };
+static_assert(!std::is_abstract<Probe_Dumper_overrides>::value, "a subclass of Dumper that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Dumper::Dumper() with 0 argument(s)
 struct Probe_Dumper_ctor16 : Dumper { Probe_Dumper_ctor16() : Dumper() {} };
 // public Dumper::Dumper(DataFields, Real, UInt, UInt) with 4 argument(s)
@@ -491,10 +523,12 @@ struct Probe_ExponentialCohesiveFormulation : ExponentialCohesiveFormulation {
     (void)static_cast<void (ExponentialCohesiveFormulation::*)(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)>(&Probe_ExponentialCohesiveFormulation::updateStrengthAndIdCrack); // upstream: public virtual void ExponentialCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
   }
 };
-// virtual functions of ExponentialCohesiveFormulation that a subclass can override
+// every virtual function of ExponentialCohesiveFormulation (and its bases) that a subclass can override
 struct Probe_ExponentialCohesiveFormulation_overrides : ExponentialCohesiveFormulation {
-  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override;
+  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual void ExponentialCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
+  bool checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual bool CohesiveFormulation::checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real)
 };
+static_assert(!std::is_abstract<Probe_ExponentialCohesiveFormulation_overrides>::value, "a subclass of ExponentialCohesiveFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ExponentialCohesiveFormulation::ExponentialCohesiveFormulation() with 0 argument(s)
 struct Probe_ExponentialCohesiveFormulation_ctor18 : ExponentialCohesiveFormulation { Probe_ExponentialCohesiveFormulation_ctor18() : ExponentialCohesiveFormulation() {} };
 
@@ -520,11 +554,12 @@ struct Probe_Integrator : Integrator {
     (void)static_cast<void (Integrator::*)()>(&Probe_Integrator::template compute<_shear_fracture_energy>); // upstream: protected void Integrator::compute<_shear_fracture_energy>()
   }
 };
-// virtual functions of Integrator that a subclass can override
+// every virtual function of Integrator (and its bases) that a subclass can override
 struct Probe_Integrator_overrides : Integrator {
-  void compute(Real) override;
-  void restart(std::fstream &, bool) override;
+  void compute(Real) override { throw 0; } // upstream: public virtual void Integrator::compute(Real)
+  void restart(std::fstream &, bool) override { throw 0; } // upstream: public virtual void Integrator::restart(std::fstream &, bool)
 };
+static_assert(!std::is_abstract<Probe_Integrator_overrides>::value, "a subclass of Integrator that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Integrator::Integrator() with 0 argument(s)
 struct Probe_Integrator_ctor19 : Integrator { Probe_Integrator_ctor19() : Integrator() {} };
 // public Integrator::Integrator(std::vector<UInt>, IntegratorTypes, Real, Real) with 4 argument(s)
@@ -537,10 +572,11 @@ struct Probe_IntegratorsDumper : IntegratorsDumper {
     (void)static_cast<void (IntegratorsDumper::*)()>(&Probe_IntegratorsDumper::dump); // upstream: public virtual void IntegratorsDumper::dump()
   }
 };
-// virtual functions of IntegratorsDumper that a subclass can override
+// every virtual function of IntegratorsDumper (and its bases) that a subclass can override
 struct Probe_IntegratorsDumper_overrides : IntegratorsDumper {
-  void dump() override;
+  void dump() override { throw 0; } // upstream: public virtual void IntegratorsDumper::dump()
 };
+static_assert(!std::is_abstract<Probe_IntegratorsDumper_overrides>::value, "a subclass of IntegratorsDumper that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public IntegratorsDumper::IntegratorsDumper(std::vector<IntegratorTypes>, std::vector<std::string>, std::vector<UInt>, Real, Real) with 5 argument(s)
 struct Probe_IntegratorsDumper_ctor21 : IntegratorsDumper { Probe_IntegratorsDumper_ctor21(std::vector<IntegratorTypes> a0, std::vector<std::string> a1, std::vector<UInt> a2, Real a3, Real a4) : IntegratorsDumper(std::forward<std::vector<IntegratorTypes>>(a0), std::forward<std::vector<std::string>>(a1), std::forward<std::vector<UInt>>(a2), std::forward<Real>(a3), std::forward<Real>(a4)) {} };
 // public IntegratorsDumper::IntegratorsDumper(std::vector<IntegratorTypes>, std::vector<std::string>, UInt, Real, Real, UInt, UInt) with 7 argument(s)
@@ -557,6 +593,10 @@ struct Probe_InterfaceFields : InterfaceFields {
     (void)static_cast<void (InterfaceFields::*)(const CrackProfile *, const CrackProfile *, UInt)>(&Probe_InterfaceFields::init); // upstream: public void InterfaceFields::init(const CrackProfile *, const CrackProfile *, UInt)
   }
 };
+// every virtual function of InterfaceFields (and its bases) that a subclass can override
+struct Probe_InterfaceFields_overrides : InterfaceFields {
+};
+static_assert(!std::is_abstract<Probe_InterfaceFields_overrides>::value, "a subclass of InterfaceFields that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public InterfaceFields::InterfaceFields(const CrackProfile *, const CrackProfile *, UInt) with 3 argument(s)
 struct Probe_InterfaceFields_ctor23 : InterfaceFields { Probe_InterfaceFields_ctor23(const CrackProfile * a0, const CrackProfile * a1, UInt a2) : InterfaceFields(std::forward<const CrackProfile *>(a0), std::forward<const CrackProfile *>(a1), std::forward<UInt>(a2)) {} };
 // public InterfaceFields::InterfaceFields(const std::vector<CrackProfile> *, UInt) with 2 argument(s)
@@ -573,12 +613,13 @@ struct Probe_InterfaceLaw : InterfaceLaw {
     (void)static_cast<void (InterfaceLaw::*)()>(&Probe_InterfaceLaw::updateInterfaceConditions); // upstream: public virtual void InterfaceLaw::updateInterfaceConditions() = 0
   }
 };
-// virtual functions of InterfaceLaw that a subclass can override
+// every virtual function of InterfaceLaw (and its bases) that a subclass can override
 struct Probe_InterfaceLaw_overrides : InterfaceLaw {
-  void initInterfaceConditions() override;
-  void restart(bool, UInt) override;
-  void updateInterfaceConditions() override;
+  void initInterfaceConditions() override { throw 0; } // upstream: public virtual void InterfaceLaw::initInterfaceConditions() = 0
+  void restart(bool, UInt) override { throw 0; } // upstream: public virtual void InterfaceLaw::restart(bool = true, UInt = 0) = 0
+  void updateInterfaceConditions() override { throw 0; } // upstream: public virtual void InterfaceLaw::updateInterfaceConditions() = 0
 };
+static_assert(!std::is_abstract<Probe_InterfaceLaw_overrides>::value, "a subclass of InterfaceLaw that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public InterfaceLaw::InterfaceLaw() with 0 argument(s)
 struct Probe_InterfaceLaw_ctor25 : InterfaceLaw { Probe_InterfaceLaw_ctor25() : InterfaceLaw() {} };
 
@@ -588,10 +629,12 @@ struct Probe_MultiCohesiveFormulation : MultiCohesiveFormulation {
     (void)static_cast<void (MultiCohesiveFormulation::*)(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)>(&Probe_MultiCohesiveFormulation::updateStrengthAndIdCrack); // upstream: public virtual void MultiCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
   }
 };
-// virtual functions of MultiCohesiveFormulation that a subclass can override
+// every virtual function of MultiCohesiveFormulation (and its bases) that a subclass can override
 struct Probe_MultiCohesiveFormulation_overrides : MultiCohesiveFormulation {
-  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override;
+  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual void MultiCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
+  bool checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual bool CohesiveFormulation::checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real)
 };
+static_assert(!std::is_abstract<Probe_MultiCohesiveFormulation_overrides>::value, "a subclass of MultiCohesiveFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public MultiCohesiveFormulation::MultiCohesiveFormulation(std::vector<Real>, std::vector<Real>, Real, Real) with 4 argument(s)
 struct Probe_MultiCohesiveFormulation_ctor26 : MultiCohesiveFormulation { Probe_MultiCohesiveFormulation_ctor26(std::vector<Real> a0, std::vector<Real> a1, Real a2, Real a3) : MultiCohesiveFormulation(std::forward<std::vector<Real>>(a0), std::forward<std::vector<Real>>(a1), std::forward<Real>(a2), std::forward<Real>(a3)) {} };
 
@@ -608,10 +651,11 @@ struct Probe_PointsDumper : PointsDumper {
     (void)static_cast<void (PointsDumper::*)(std::vector<UInt> &, UInt)>(&Probe_PointsDumper::template dump_text<std::vector<UInt>>); // upstream: public template<class Bed> void PointsDumper::dump_text(Bed &, UInt) with std::vector<UInt>
   }
 };
-// virtual functions of PointsDumper that a subclass can override
+// every virtual function of PointsDumper (and its bases) that a subclass can override
 struct Probe_PointsDumper_overrides : PointsDumper {
-  void dump() override;
+  void dump() override { throw 0; } // upstream: public virtual void PointsDumper::dump()
 };
+static_assert(!std::is_abstract<Probe_PointsDumper_overrides>::value, "a subclass of PointsDumper that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public PointsDumper::PointsDumper(std::vector<DataFields>, std::vector<UInt>, UInt) with 3 argument(s)
 struct Probe_PointsDumper_ctor27 : PointsDumper { Probe_PointsDumper_ctor27(std::vector<DataFields> a0, std::vector<UInt> a1, UInt a2) : PointsDumper(std::forward<std::vector<DataFields>>(a0), std::forward<std::vector<UInt>>(a1), std::forward<UInt>(a2)) {} };
 
@@ -654,12 +698,13 @@ struct Probe_RateAndStateLaw : RateAndStateLaw {
     (void)static_cast<void (RateAndStateLaw::*)()>(&Probe_RateAndStateLaw::updateInterfaceConditions); // upstream: public virtual void RateAndStateLaw::updateInterfaceConditions()
   }
 };
-// virtual functions of RateAndStateLaw that a subclass can override
+// every virtual function of RateAndStateLaw (and its bases) that a subclass can override
 struct Probe_RateAndStateLaw_overrides : RateAndStateLaw {
-  void initInterfaceConditions() override;
-  void restart(bool, UInt) override;
-  void updateInterfaceConditions() override;
+  void initInterfaceConditions() override { throw 0; } // upstream: public virtual void RateAndStateLaw::initInterfaceConditions()
+  void restart(bool, UInt) override { throw 0; } // upstream: public virtual void RateAndStateLaw::restart(bool = false, UInt = 0)
+  void updateInterfaceConditions() override { throw 0; } // upstream: public virtual void RateAndStateLaw::updateInterfaceConditions()
 };
+static_assert(!std::is_abstract<Probe_RateAndStateLaw_overrides>::value, "a subclass of RateAndStateLaw that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public RateAndStateLaw::RateAndStateLaw() with 0 argument(s)
 struct Probe_RateAndStateLaw_ctor28 : RateAndStateLaw { Probe_RateAndStateLaw_ctor28() : RateAndStateLaw() {} };
 
@@ -669,10 +714,12 @@ struct Probe_RegularCohesiveFormulation : RegularCohesiveFormulation {
     (void)static_cast<void (RegularCohesiveFormulation::*)(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)>(&Probe_RegularCohesiveFormulation::updateStrengthAndIdCrack); // upstream: public virtual void RegularCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
   }
 };
-// virtual functions of RegularCohesiveFormulation that a subclass can override
+// every virtual function of RegularCohesiveFormulation (and its bases) that a subclass can override
 struct Probe_RegularCohesiveFormulation_overrides : RegularCohesiveFormulation {
-  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override;
+  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual void RegularCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
+  bool checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual bool CohesiveFormulation::checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real)
 };
+static_assert(!std::is_abstract<Probe_RegularCohesiveFormulation_overrides>::value, "a subclass of RegularCohesiveFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public RegularCohesiveFormulation::RegularCohesiveFormulation() with 0 argument(s)
 struct Probe_RegularCohesiveFormulation_ctor29 : RegularCohesiveFormulation { Probe_RegularCohesiveFormulation_ctor29() : RegularCohesiveFormulation() {} };
 
@@ -686,11 +733,12 @@ struct Probe_RegularizedCoulombLaw : RegularizedCoulombLaw {
     (void)sizeof((std::declval<Probe_RegularizedCoulombLaw &>().restart(std::declval<bool>()), 0)); // defaults after argument 1 // upstream: public virtual void RegularizedCoulombLaw::restart(bool = false, UInt = 0)
   }
 };
-// virtual functions of RegularizedCoulombLaw that a subclass can override
+// every virtual function of RegularizedCoulombLaw (and its bases) that a subclass can override
 struct Probe_RegularizedCoulombLaw_overrides : RegularizedCoulombLaw {
-  void computeFricStrength(Real &, Real &, UInt, UInt) override;
-  void restart(bool, UInt) override;
+  void computeFricStrength(Real &, Real &, UInt, UInt) override { throw 0; } // upstream: public virtual void RegularizedCoulombLaw::computeFricStrength(Real &, Real &, UInt, UInt)
+  void restart(bool, UInt) override { throw 0; } // upstream: public virtual void RegularizedCoulombLaw::restart(bool = false, UInt = 0)
 };
+static_assert(!std::is_abstract<Probe_RegularizedCoulombLaw_overrides>::value, "a subclass of RegularizedCoulombLaw that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public RegularizedCoulombLaw::RegularizedCoulombLaw(Real, Real, UInt) with 3 argument(s)
 struct Probe_RegularizedCoulombLaw_ctor30 : RegularizedCoulombLaw { Probe_RegularizedCoulombLaw_ctor30(Real a0, Real a1, UInt a2) : RegularizedCoulombLaw(std::forward<Real>(a0), std::forward<Real>(a1), std::forward<UInt>(a2)) {} };
 
@@ -700,10 +748,12 @@ struct Probe_RestrengtheningCohesiveFormulation : RestrengtheningCohesiveFormula
     (void)static_cast<void (RestrengtheningCohesiveFormulation::*)(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)>(&Probe_RestrengtheningCohesiveFormulation::updateStrengthAndIdCrack); // upstream: public virtual void RestrengtheningCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
   }
 };
-// virtual functions of RestrengtheningCohesiveFormulation that a subclass can override
+// every virtual function of RestrengtheningCohesiveFormulation (and its bases) that a subclass can override
 struct Probe_RestrengtheningCohesiveFormulation_overrides : RestrengtheningCohesiveFormulation {
-  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override;
+  void updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual void RestrengtheningCohesiveFormulation::updateStrengthAndIdCrack(Real &, Real &, Real, Real, UInt &, Real, Real, Real, Real, Real, Real)
+  bool checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real) override { throw 0; } // upstream: public virtual bool CohesiveFormulation::checkIfBroken(Real &, Real &, UInt &, Real, Real, Real, Real, Real)
 };
+static_assert(!std::is_abstract<Probe_RestrengtheningCohesiveFormulation_overrides>::value, "a subclass of RestrengtheningCohesiveFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public RestrengtheningCohesiveFormulation::RestrengtheningCohesiveFormulation(Real, Real) with 2 argument(s)
 struct Probe_RestrengtheningCohesiveFormulation_ctor31 : RestrengtheningCohesiveFormulation { Probe_RestrengtheningCohesiveFormulation_ctor31(Real a0, Real a1) : RestrengtheningCohesiveFormulation(std::forward<Real>(a0), std::forward<Real>(a1)) {} };
 
@@ -728,6 +778,10 @@ struct Probe_SimulationDriver : SimulationDriver {
     (void)static_cast<void (SimulationDriver::*)(std::string)>(&Probe_SimulationDriver::writeLoading); // upstream: public void SimulationDriver::writeLoading(std::string)
   }
 };
+// every virtual function of SimulationDriver (and its bases) that a subclass can override
+struct Probe_SimulationDriver_overrides : SimulationDriver {
+};
+static_assert(!std::is_abstract<Probe_SimulationDriver_overrides>::value, "a subclass of SimulationDriver that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public SimulationDriver::SimulationDriver(SpectralModel &, Real = 0.0) with 1 argument(s)
 struct Probe_SimulationDriver_ctor32 : SimulationDriver { Probe_SimulationDriver_ctor32(SpectralModel & a0) : SimulationDriver(std::forward<SpectralModel &>(a0)) {} };
 // public SimulationDriver::SimulationDriver(SpectralModel &, Real = 0.0) with 2 argument(s)
@@ -749,10 +803,11 @@ struct Probe_SpectralConvolutionManager : SpectralConvolutionManager {
     (void)static_cast<void (SpectralConvolutionManager::*)(Real *)>(&Probe_SpectralConvolutionManager::storeFields); // upstream: public void SpectralConvolutionManager::storeFields(Real *)
   }
 };
-// virtual functions of SpectralConvolutionManager that a subclass can override
+// every virtual function of SpectralConvolutionManager (and its bases) that a subclass can override
 struct Probe_SpectralConvolutionManager_overrides : SpectralConvolutionManager {
-  void initK() override;
+  void initK() override { throw 0; } // upstream: protected virtual void ConvolutionManager::initK()
 };
+static_assert(!std::is_abstract<Probe_SpectralConvolutionManager_overrides>::value, "a subclass of SpectralConvolutionManager that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public SpectralConvolutionManager::SpectralConvolutionManager() with 0 argument(s)
 struct Probe_SpectralConvolutionManager_ctor35 : SpectralConvolutionManager { Probe_SpectralConvolutionManager_ctor35() : SpectralConvolutionManager() {} };
 // public SpectralConvolutionManager::SpectralConvolutionManager(Real, std::vector<Real> &, UInt, UInt) with 4 argument(s)
@@ -803,6 +858,10 @@ struct Probe_SpectralModel : SpectralModel {
     (void)static_cast<void (SpectralModel::*)(Real *)>(&Probe_SpectralModel::updateLoads); // upstream: public void SpectralModel::updateLoads(Real *)
   }
 };
+// every virtual function of SpectralModel (and its bases) that a subclass can override
+struct Probe_SpectralModel_overrides : SpectralModel {
+};
+static_assert(!std::is_abstract<Probe_SpectralModel_overrides>::value, "a subclass of SpectralModel that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public SpectralModel::SpectralModel() with 0 argument(s)
 struct Probe_SpectralModel_ctor37 : SpectralModel { Probe_SpectralModel_ctor37() : SpectralModel() {} };
 // public SpectralModel::SpectralModel(std::vector<UInt>, UInt, std::vector<Real>, Real, Real, Real, Real, Real, Real, UInt, UInt, const std::string &, const std::string = "./") with 12 argument(s)
@@ -829,10 +888,12 @@ struct Probe_SurfingIntegrator : SurfingIntegrator {
     (void)static_cast<void (SurfingIntegrator::*)(Real)>(&Probe_SurfingIntegrator::compute); // upstream: public virtual void SurfingIntegrator::compute(Real)
   }
 };
-// virtual functions of SurfingIntegrator that a subclass can override
+// every virtual function of SurfingIntegrator (and its bases) that a subclass can override
 struct Probe_SurfingIntegrator_overrides : SurfingIntegrator {
-  void compute(Real) override;
+  void compute(Real) override { throw 0; } // upstream: public virtual void SurfingIntegrator::compute(Real)
+  void restart(std::fstream &, bool) override { throw 0; } // upstream: public virtual void Integrator::restart(std::fstream &, bool)
 };
+static_assert(!std::is_abstract<Probe_SurfingIntegrator_overrides>::value, "a subclass of SurfingIntegrator that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public SurfingIntegrator::SurfingIntegrator(UInt, IntegratorTypes, Real, Real, UInt, UInt) with 6 argument(s)
 struct Probe_SurfingIntegrator_ctor46 : SurfingIntegrator { Probe_SurfingIntegrator_ctor46(UInt a0, IntegratorTypes a1, Real a2, Real a3, UInt a4, UInt a5) : SurfingIntegrator(std::forward<UInt>(a0), std::forward<IntegratorTypes>(a1), std::forward<Real>(a2), std::forward<Real>(a3), std::forward<UInt>(a4), std::forward<UInt>(a5)) {} };
 
@@ -845,12 +906,13 @@ struct Probe_ViscoelasticFormulation : ViscoelasticFormulation {
     (void)static_cast<const bool (ViscoelasticFormulation::*)()>(&Probe_ViscoelasticFormulation::isLimiting); // upstream: public virtual const bool ViscoelasticFormulation::isLimiting()
   }
 };
-// virtual functions of ViscoelasticFormulation that a subclass can override
+// every virtual function of ViscoelasticFormulation (and its bases) that a subclass can override
 struct Probe_ViscoelasticFormulation_overrides : ViscoelasticFormulation {
-  Real getStrength(Real, Real, Real) override;
-  Real getTangent(Real, Real, Real) override;
-  const bool isLimiting() override;
+  Real getStrength(Real, Real, Real) override { throw 0; } // upstream: public virtual Real ViscoelasticFormulation::getStrength(Real, Real, Real)
+  Real getTangent(Real, Real, Real) override { throw 0; } // upstream: public virtual Real ViscoelasticFormulation::getTangent(Real, Real, Real)
+  const bool isLimiting() override { throw 0; } // upstream: public virtual const bool ViscoelasticFormulation::isLimiting()
 };
+static_assert(!std::is_abstract<Probe_ViscoelasticFormulation_overrides>::value, "a subclass of ViscoelasticFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ViscoelasticFormulation::ViscoelasticFormulation() with 0 argument(s)
 struct Probe_ViscoelasticFormulation_ctor47 : ViscoelasticFormulation { Probe_ViscoelasticFormulation_ctor47() : ViscoelasticFormulation() {} };
 
@@ -863,12 +925,13 @@ struct Probe_ViscoelasticPowerLawFormulation : ViscoelasticPowerLawFormulation {
     (void)static_cast<const bool (ViscoelasticPowerLawFormulation::*)()>(&Probe_ViscoelasticPowerLawFormulation::isLimiting); // upstream: public virtual const bool ViscoelasticPowerLawFormulation::isLimiting()
   }
 };
-// virtual functions of ViscoelasticPowerLawFormulation that a subclass can override
+// every virtual function of ViscoelasticPowerLawFormulation (and its bases) that a subclass can override
 struct Probe_ViscoelasticPowerLawFormulation_overrides : ViscoelasticPowerLawFormulation {
-  Real getStrength(Real, Real, Real) override;
-  Real getTangent(Real, Real, Real) override;
-  const bool isLimiting() override;
+  Real getStrength(Real, Real, Real) override { throw 0; } // upstream: public virtual Real ViscoelasticPowerLawFormulation::getStrength(Real, Real, Real)
+  Real getTangent(Real, Real, Real) override { throw 0; } // upstream: public virtual Real ViscoelasticPowerLawFormulation::getTangent(Real, Real, Real)
+  const bool isLimiting() override { throw 0; } // upstream: public virtual const bool ViscoelasticPowerLawFormulation::isLimiting()
 };
+static_assert(!std::is_abstract<Probe_ViscoelasticPowerLawFormulation_overrides>::value, "a subclass of ViscoelasticPowerLawFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ViscoelasticPowerLawFormulation::ViscoelasticPowerLawFormulation() with 0 argument(s)
 struct Probe_ViscoelasticPowerLawFormulation_ctor48 : ViscoelasticPowerLawFormulation { Probe_ViscoelasticPowerLawFormulation_ctor48() : ViscoelasticPowerLawFormulation() {} };
 
@@ -881,12 +944,13 @@ struct Probe_ViscoelasticQuadraticFormulation : ViscoelasticQuadraticFormulation
     (void)static_cast<const bool (ViscoelasticQuadraticFormulation::*)()>(&Probe_ViscoelasticQuadraticFormulation::isLimiting); // upstream: public virtual const bool ViscoelasticQuadraticFormulation::isLimiting()
   }
 };
-// virtual functions of ViscoelasticQuadraticFormulation that a subclass can override
+// every virtual function of ViscoelasticQuadraticFormulation (and its bases) that a subclass can override
 struct Probe_ViscoelasticQuadraticFormulation_overrides : ViscoelasticQuadraticFormulation {
-  Real getStrength(Real, Real, Real) override;
-  Real getTangent(Real, Real, Real) override;
-  const bool isLimiting() override;
+  Real getStrength(Real, Real, Real) override { throw 0; } // upstream: public virtual Real ViscoelasticQuadraticFormulation::getStrength(Real, Real, Real)
+  Real getTangent(Real, Real, Real) override { throw 0; } // upstream: public virtual Real ViscoelasticQuadraticFormulation::getTangent(Real, Real, Real)
+  const bool isLimiting() override { throw 0; } // upstream: public virtual const bool ViscoelasticQuadraticFormulation::isLimiting()
 };
+static_assert(!std::is_abstract<Probe_ViscoelasticQuadraticFormulation_overrides>::value, "a subclass of ViscoelasticQuadraticFormulation that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public ViscoelasticQuadraticFormulation::ViscoelasticQuadraticFormulation() with 0 argument(s)
 struct Probe_ViscoelasticQuadraticFormulation_ctor49 : ViscoelasticQuadraticFormulation { Probe_ViscoelasticQuadraticFormulation_ctor49() : ViscoelasticQuadraticFormulation() {} };
 
@@ -923,6 +987,10 @@ struct Probe_Interfacer__linear_coupled_cohesive : Interfacer<_linear_coupled_co
     (void)sizeof((std::declval<Probe_Interfacer__linear_coupled_cohesive &>().insertPatternfromFile(std::declval<std::string>()), 0)); // defaults after argument 1 // upstream: public void Interfacer::insertPatternfromFile(std::string, UInt = 0)
   }
 };
+// every virtual function of Interfacer<_linear_coupled_cohesive> (and its bases) that a subclass can override
+struct Probe_Interfacer__linear_coupled_cohesive_overrides : Interfacer<_linear_coupled_cohesive> {
+};
+static_assert(!std::is_abstract<Probe_Interfacer__linear_coupled_cohesive_overrides>::value, "a subclass of Interfacer<_linear_coupled_cohesive> that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Interfacer::Interfacer(SpectralModel &) with 1 argument(s)
 struct Probe_Interfacer__linear_coupled_cohesive_ctor50 : Interfacer<_linear_coupled_cohesive> { Probe_Interfacer__linear_coupled_cohesive_ctor50(SpectralModel & a0) : Interfacer<_linear_coupled_cohesive>(std::forward<SpectralModel &>(a0)) {} };
 
@@ -959,6 +1027,10 @@ struct Probe_Interfacer__viscoelastic_coupled_cohesive : Interfacer<_viscoelasti
     (void)sizeof((std::declval<Probe_Interfacer__viscoelastic_coupled_cohesive &>().insertPatternfromFile(std::declval<std::string>()), 0)); // defaults after argument 1 // upstream: public void Interfacer::insertPatternfromFile(std::string, UInt = 0)
   }
 };
+// every virtual function of Interfacer<_viscoelastic_coupled_cohesive> (and its bases) that a subclass can override
+struct Probe_Interfacer__viscoelastic_coupled_cohesive_overrides : Interfacer<_viscoelastic_coupled_cohesive> {
+};
+static_assert(!std::is_abstract<Probe_Interfacer__viscoelastic_coupled_cohesive_overrides>::value, "a subclass of Interfacer<_viscoelastic_coupled_cohesive> that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Interfacer::Interfacer(SpectralModel &) with 1 argument(s)
 struct Probe_Interfacer__viscoelastic_coupled_cohesive_ctor51 : Interfacer<_viscoelastic_coupled_cohesive> { Probe_Interfacer__viscoelastic_coupled_cohesive_ctor51(SpectralModel & a0) : Interfacer<_viscoelastic_coupled_cohesive>(std::forward<SpectralModel &>(a0)) {} };
 
@@ -995,6 +1067,10 @@ struct Probe_Interfacer__rate_and_state : Interfacer<_rate_and_state> {
     (void)sizeof((std::declval<Probe_Interfacer__rate_and_state &>().insertPatternfromFile(std::declval<std::string>()), 0)); // defaults after argument 1 // upstream: public void Interfacer::insertPatternfromFile(std::string, UInt = 0)
   }
 };
+// every virtual function of Interfacer<_rate_and_state> (and its bases) that a subclass can override
+struct Probe_Interfacer__rate_and_state_overrides : Interfacer<_rate_and_state> {
+};
+static_assert(!std::is_abstract<Probe_Interfacer__rate_and_state_overrides>::value, "a subclass of Interfacer<_rate_and_state> that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Interfacer::Interfacer(SpectralModel &) with 1 argument(s)
 struct Probe_Interfacer__rate_and_state_ctor52 : Interfacer<_rate_and_state> { Probe_Interfacer__rate_and_state_ctor52(SpectralModel & a0) : Interfacer<_rate_and_state>(std::forward<SpectralModel &>(a0)) {} };
 
@@ -1031,6 +1107,10 @@ struct Probe_Interfacer__weakening_rate_and_state : Interfacer<_weakening_rate_a
     (void)sizeof((std::declval<Probe_Interfacer__weakening_rate_and_state &>().insertPatternfromFile(std::declval<std::string>()), 0)); // defaults after argument 1 // upstream: public void Interfacer::insertPatternfromFile(std::string, UInt = 0)
   }
 };
+// every virtual function of Interfacer<_weakening_rate_and_state> (and its bases) that a subclass can override
+struct Probe_Interfacer__weakening_rate_and_state_overrides : Interfacer<_weakening_rate_and_state> {
+};
+static_assert(!std::is_abstract<Probe_Interfacer__weakening_rate_and_state_overrides>::value, "a subclass of Interfacer<_weakening_rate_and_state> that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Interfacer::Interfacer(SpectralModel &) with 1 argument(s)
 struct Probe_Interfacer__weakening_rate_and_state_ctor53 : Interfacer<_weakening_rate_and_state> { Probe_Interfacer__weakening_rate_and_state_ctor53(SpectralModel & a0) : Interfacer<_weakening_rate_and_state>(std::forward<SpectralModel &>(a0)) {} };
 
@@ -1067,6 +1147,10 @@ struct Probe_Interfacer__regularized_rate_and_state : Interfacer<_regularized_ra
     (void)sizeof((std::declval<Probe_Interfacer__regularized_rate_and_state &>().insertPatternfromFile(std::declval<std::string>()), 0)); // defaults after argument 1 // upstream: public void Interfacer::insertPatternfromFile(std::string, UInt = 0)
   }
 };
+// every virtual function of Interfacer<_regularized_rate_and_state> (and its bases) that a subclass can override
+struct Probe_Interfacer__regularized_rate_and_state_overrides : Interfacer<_regularized_rate_and_state> {
+};
+static_assert(!std::is_abstract<Probe_Interfacer__regularized_rate_and_state_overrides>::value, "a subclass of Interfacer<_regularized_rate_and_state> that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Interfacer::Interfacer(SpectralModel &) with 1 argument(s)
 struct Probe_Interfacer__regularized_rate_and_state_ctor54 : Interfacer<_regularized_rate_and_state> { Probe_Interfacer__regularized_rate_and_state_ctor54(SpectralModel & a0) : Interfacer<_regularized_rate_and_state>(std::forward<SpectralModel &>(a0)) {} };
 
@@ -1103,6 +1187,10 @@ struct Probe_Interfacer__regularized_weakening_rate_and_state : Interfacer<_regu
     (void)sizeof((std::declval<Probe_Interfacer__regularized_weakening_rate_and_state &>().insertPatternfromFile(std::declval<std::string>()), 0)); // defaults after argument 1 // upstream: public void Interfacer::insertPatternfromFile(std::string, UInt = 0)
   }
 };
+// every virtual function of Interfacer<_regularized_weakening_rate_and_state> (and its bases) that a subclass can override
+struct Probe_Interfacer__regularized_weakening_rate_and_state_overrides : Interfacer<_regularized_weakening_rate_and_state> {
+};
+static_assert(!std::is_abstract<Probe_Interfacer__regularized_weakening_rate_and_state_overrides>::value, "a subclass of Interfacer<_regularized_weakening_rate_and_state> that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public Interfacer::Interfacer(SpectralModel &) with 1 argument(s)
 struct Probe_Interfacer__regularized_weakening_rate_and_state_ctor55 : Interfacer<_regularized_weakening_rate_and_state> { Probe_Interfacer__regularized_weakening_rate_and_state_ctor55(SpectralModel & a0) : Interfacer<_regularized_weakening_rate_and_state>(std::forward<SpectralModel &>(a0)) {} };
 
@@ -1120,6 +1208,10 @@ struct Probe_RingBuffer_Real : RingBuffer<Real> {
     (void)static_cast<void (RingBuffer<Real>::*)(UInt)>(&Probe_RingBuffer_Real::resetStep); // upstream: public void RingBuffer::resetStep(UInt)
   }
 };
+// every virtual function of RingBuffer<Real> (and its bases) that a subclass can override
+struct Probe_RingBuffer_Real_overrides : RingBuffer<Real> {
+};
+static_assert(!std::is_abstract<Probe_RingBuffer_Real_overrides>::value, "a subclass of RingBuffer<Real> that overrides every upstream virtual function is abstract: a pure virtual function was added");
 // public RingBuffer::RingBuffer() with 0 argument(s)
 struct Probe_RingBuffer_Real_ctor56 : RingBuffer<Real> { Probe_RingBuffer_Real_ctor56() : RingBuffer<Real>() {} };
 

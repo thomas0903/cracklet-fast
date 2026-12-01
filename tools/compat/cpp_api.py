@@ -271,6 +271,26 @@ def dump(src_dir):
                 e["explicit"] = "explicit" in [t.spelling for t in c.get_tokens()][:3]
             return e
 
+        def signature_key(m):
+            return (m.spelling, tuple(norm_type(a.type.get_canonical().spelling)
+                                      for a in m.get_children() if a.kind == K.PARM_DECL),
+                    m.is_const_method())
+
+        def overrides_base_method(method, cls):
+            """True if a (direct or indirect) base class of cls declares a
+            virtual method with the same name and parameters."""
+            key = signature_key(method)
+            todo = [ch.type.get_canonical().get_declaration()
+                    for ch in cls.get_children() if ch.kind == K.CXX_BASE_SPECIFIER]
+            while todo:
+                base = todo.pop()
+                for ch in base.get_children():
+                    if ch.kind == K.CXX_METHOD and ch.is_virtual_method() and signature_key(ch) == key:
+                        return True
+                    if ch.kind == K.CXX_BASE_SPECIFIER:
+                        todo.append(ch.type.get_canonical().get_declaration())
+            return False
+
         def visit_class(c, scope_prefix, template=None):
             name = c.spelling
             qual = scope_prefix + name
@@ -294,6 +314,10 @@ def dump(src_dir):
                 acc = access(ch)
                 if ch.kind == K.CXX_METHOD:
                     if acc == "private" and not ch.is_virtual_method():
+                        continue
+                    if acc == "private" and overrides_base_method(ch, c):
+                        # A private override cannot be called by users, and a
+                        # subclass overrides the base class's virtual instead.
                         continue
                     entries.append(function_entry(ch, qual, "method"))
                 elif ch.kind == K.FUNCTION_TEMPLATE:
@@ -434,6 +458,9 @@ def dump(src_dir):
     missing = sorted(set(headers) - seen_files)
     # Headers that only hold inline definitions declare nothing new.
     missing = [h for h in missing if not h.endswith("_inline_impl.hh")]
+    # rate_and_state_formulations.hh is included inside RateAndStateLaw and
+    # holds private structs only
+    missing = [h for h in missing if h != "rate_and_state_formulations.hh"]
     if missing:
         print("cpp_api.py: note: no public declaration found in " + ", ".join(missing), file=sys.stderr)
 
@@ -535,8 +562,12 @@ def compare(old, new):
             continue
         diffs = []
         for field in ("access", "virtual", "pure", "static", "return_canonical", "type_canonical",
-                      "value", "explicit", "deleted", "final", "bases", "scoped"):
+                      "value", "explicit", "deleted", "final", "bases", "scoped", "abstract"):
             if field in e and e.get(field) != n.get(field):
+                # a class that stopped being abstract is compatible, one that
+                # became abstract cannot be instantiated or subclassed as before
+                if field == "abstract" and not n.get(field):
+                    continue
                 # a protected member made public is compatible
                 if field == "access" and e[field] == "protected" and n.get(field) == "public":
                     continue
@@ -553,8 +584,16 @@ def compare(old, new):
             diffs.append("macro value %r -> %r" % (e["value"], n["value"]))
         if diffs:
             changed.append("changed: %s\n    %s" % (describe(e), "; ".join(diffs)))
+    old_classes = {qualified(e) for e in old if e["kind"] in ("class", "class_template")}
     for e in new:
-        if entry_key(e) not in old_keys:
+        if entry_key(e) in old_keys:
+            continue
+        if e["kind"] == "method" and e.get("pure") and e.get("scope") in old_classes:
+            # every user subclass of an upstream class would have to implement it
+            changed.append("new pure virtual function in upstream class %s: %s\n"
+                           "    user subclasses that do not implement it no longer compile"
+                           % (e["scope"], describe(e)))
+        else:
             added.append("added: " + describe(e))
     return removed, changed, added
 
@@ -592,7 +631,9 @@ PROBE_HEADER = """\
  *     upstream signature (overloads added later do not matter), and default
  *     arguments by calling them with the defaulted arguments left out;
  *   - virtual functions by overriding them in a derived class with the
- *     `override` keyword;
+ *     `override` keyword; that class overrides every virtual function of the
+ *     class and its bases and must not be abstract, so a pure virtual function
+ *     added to a class users subclass is caught;
  *   - constructors by calling them from a derived class;
  *   - data members, typedefs and enumerators by their types and values.
  *
@@ -643,6 +684,40 @@ def generate_probe(entries, snapshot_name):
                 s = re.sub(r"(?<![\w:])%s\b" % re.escape(n), outer + "::" + n, s)
         return s
 
+    class_by_qual = {qualified(c): c for c in classes}
+
+    def enclosing_of(q):
+        parts = q.split("::")
+        return ["::".join(parts[:i]) for i in range(1, len(parts))]
+
+    def resolve_base(spelling, from_qual):
+        """Snapshot class named by a base specifier written in from_qual."""
+        name = re.sub(r"<.*>$", "", spelling.split()[-1])
+        parts = from_qual.split("::")[:-1]
+        for i in range(len(parts), -1, -1):
+            candidate = "::".join(parts[:i] + [name])
+            if candidate in class_by_qual:
+                return candidate
+        return None
+
+    def chain_virtuals(q):
+        """(declaring class, method) for every virtual method of class q and
+        of its bases, the most derived declaration first."""
+        seen, out, todo = set(), [], [q]
+        while todo:
+            scope = todo.pop(0)
+            for m in by_scope.get(scope, []):
+                if m["kind"] == "method" and m["virtual"]:
+                    key = (m["name"], tuple(m["params_canonical"]), m["const"])
+                    if key not in seen:
+                        seen.add(key)
+                        out.append((scope, m))
+            for b in class_by_qual[scope].get("bases", []):
+                base = resolve_base(b, scope)
+                if base is not None:
+                    todo.append(base)
+        return out
+
     counter = [0]
 
     def uid():
@@ -690,9 +765,6 @@ def generate_probe(entries, snapshot_name):
                     else:
                         body.append("    (void)static_cast<%s>(&%s::%s);" % (sig, P, m["name"]))
                         body += default_calls(m, P, params, static=m["static"])
-                    if m["virtual"]:
-                        overrides.append("  %s %s(%s)%s override;" % (ret, m["name"], ", ".join(params),
-                                                                       " const" if m["const"] else ""))
                 elif k == "method_template":
                     key = qualified(m)
                     for args in TEMPLATE_ARGS.get(key, []):
@@ -756,11 +828,26 @@ def generate_probe(entries, snapshot_name):
             out += body
             out.append("  }")
             out.append("};")
-            if overrides:
-                out.append("// virtual functions of %s that a subclass can override" % T)
-                out.append("struct %s_overrides : %s {" % (P, T))
-                out += overrides
-                out.append("};")
+            # A subclass that overrides every virtual function upstream
+            # declared, in the class and its bases, must not be abstract: a
+            # pure virtual function added later makes it abstract.
+            for scope, m in chain_virtuals(qual):
+                if scope == qual:
+                    params = [qualify(p, enclosing) for p in m["params"]]
+                    ret = qualify(m["return"], enclosing)
+                else:
+                    params = [qualify_nested(p, enclosing_of(scope)) for p in m["params"]]
+                    ret = qualify_nested(m["return"], enclosing_of(scope))
+                overrides.append("  %s %s(%s)%s override { throw 0; } // upstream: %s"
+                                 % (ret, m["name"], ", ".join(params), " const" if m["const"] else "",
+                                    describe(m)))
+            out.append("// every virtual function of %s (and its bases) that a subclass can override" % T)
+            out.append("struct %s_overrides : %s {" % (P, T))
+            out += overrides
+            out.append("};")
+            out.append("static_assert(!std::is_abstract<%s_overrides>::value, \"a subclass of %s that "
+                       "overrides every upstream virtual function is abstract: a pure virtual function "
+                       "was added\");" % (P, T))
             for m, params in ctors:
                 cname = "%s_ctor%d" % (P, uid())
                 args = ", ".join("std::forward<%s>(a%d)" % (p, i) for i, p in enumerate(params))
@@ -942,7 +1029,21 @@ def main():
         print("%d removed, %d changed, %d added" % (len(removed), len(changed), len(added)))
         sys.exit(1 if removed or changed else 0)
     elif args.cmd == "check":
-        removed, changed, added = compare(read_snapshot(args.snapshot), dump(args.src_dir))
+        # Exit code 77 tells ctest that the check could not run
+        # (SKIP_RETURN_CODE in tests/compat/CMakeLists.txt)
+        try:
+            import clang.cindex  # noqa: F401
+        except ImportError:
+            print("libclang Python bindings not found (pip install libclang): not run")
+            sys.exit(77)
+        try:
+            current = dump(args.src_dir)
+        except Exception as error:
+            if type(error).__name__ == "LibclangError":
+                print("libclang could not be loaded (%s): not run" % error)
+                sys.exit(77)
+            raise
+        removed, changed, added = compare(read_snapshot(args.snapshot), current)
         for line in removed + changed:
             print(line)
         print("%d removed, %d changed, %d added (additions are allowed)"

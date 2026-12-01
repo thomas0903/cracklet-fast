@@ -125,15 +125,24 @@ def numbers_of(path, binary):
     if binary:
         data = path.read_bytes()
         n = len(data) // 8
-        return np.frombuffer(data[:8 * n], dtype="<f8"), data[8 * n:]
+        return np.frombuffer(data[:8 * n], dtype="<f8"), data[8 * n:], None
     tokens = normalized_text(path).split()
-    values, rest = [], []
+    values, units, rest = [], [], []
     for t in tokens:
         try:
             values.append(float(t))
+            units.append(last_digit_unit(t))
         except ValueError:
             rest.append(t)
-    return np.array(values), " ".join(rest)
+    return np.array(values), " ".join(rest), np.array(units)
+
+
+def last_digit_unit(token):
+    """Value of one unit in the last digit printed in a number token:
+    1e-9 for 1.234567890e+00, 1e-6 for 2.345678901e+03, 1 for 42."""
+    mantissa, _, exponent = token.lower().partition("e")
+    decimals = len(mantissa.split(".")[1]) if "." in mantissa else 0
+    return 10.0 ** ((int(exponent) if exponent else 0) - decimals)
 
 
 def is_text(path):
@@ -155,13 +164,24 @@ def compare_file(a, b, tolerance):
             return True, "identical"
     elif normalized_text(a) == normalized_text(b):
         return True, "identical"
-    va, ra = numbers_of(a, binary)
-    vb, rb = numbers_of(b, binary)
+    va, ra, ua = numbers_of(a, binary)
+    vb, rb, ub = numbers_of(b, binary)
     if va.shape != vb.shape or ra != rb:
         return False, "different layout (%d vs %d numbers)" % (va.size, vb.size)
     max_abs, max_rel, _ = difference(va, vb)
-    ok = tolerance > 0 and max_rel <= tolerance
-    return ok, "max_abs %.3g max_rel %.3g" % (max_abs, max_rel)
+    if tolerance <= 0:
+        return False, "max_abs %.3g max_rel %.3g" % (max_abs, max_rel)
+    if binary:
+        return max_rel <= tolerance, "max_abs %.3g max_rel %.3g" % (max_abs, max_rel)
+    # Text files print 10 significant digits: a roundoff difference that
+    # changes the last printed digit is allowed, on top of the tolerance.
+    with np.errstate(invalid="ignore"):
+        scale = float(np.abs(va[np.isfinite(va)]).max()) if np.isfinite(va).any() else 0.0
+        # (1 + 1e-6): the unit itself is not exact in binary
+        allowed = tolerance * scale + np.maximum(ua, ub) * (1 + 1e-6)
+        same = (va == vb) | (np.isnan(va) & np.isnan(vb))
+        ok = bool(np.all(same | (np.abs(va - vb) <= allowed)))
+    return ok, "max_abs %.3g max_rel %.3g (text: plus one unit in the last digit)" % (max_abs, max_rel)
 
 
 def compare_dirs(da, db, tolerance, history_tolerance, skip=("fields",)):
@@ -205,6 +225,10 @@ def compare_fields(da, db, tolerance):
         max_abs, max_rel, _ = difference(a, b)
         rows.append(("fields/" + fa.name, tolerance > 0 and max_rel <= tolerance,
                      "max_abs %.3g max_rel %.3g" % (max_abs, max_rel)))
+    names_a = {f.name for f in (da / "fields").glob("*.f64")}
+    for fb in sorted((db / "fields").glob("*.f64")):
+        if fb.name not in names_a:
+            rows.append(("fields/" + fb.name, False, "only in second run"))
     return rows
 
 
@@ -235,6 +259,8 @@ def main():
 
     def report(title, rows):
         nonlocal failures
+        if not rows:
+            rows = [("(no files)", False, "nothing to compare: the run wrote no files")]
         bad = [r for r in rows if not r[1]]
         failures += len(bad)
         summary.append((title, len(rows), len(bad)))
@@ -249,16 +275,21 @@ def main():
             shutil.rmtree(cdir)
         copy_kernels(builds["A"], cdir)
         print("\n== %s" % case)
-        for x in "AB":
-            run([str(drivers[x]), case, "pause", "pause-" + x, str(args.steps)], cwd=cdir, env=env,
-                log=cdir / ("pause-%s.log" % x))
-        for x in "AB":
-            for y in "AB":
-                out = "restart-%s-%s" % (x, y)
-                rel = os.path.relpath(cdir / ("pause-" + x) / "restart_files", cdir / out)
-                (cdir / out).mkdir()
-                run([str(drivers[y]), case, "restart", out, rel, str(args.steps)], cwd=cdir, env=env,
-                    log=cdir / (out + ".log"))
+        try:
+            for x in "AB":
+                run([str(drivers[x]), case, "pause", "pause-" + x, str(args.steps)], cwd=cdir, env=env,
+                    log=cdir / ("pause-%s.log" % x))
+            for x in "AB":
+                for y in "AB":
+                    out = "restart-%s-%s" % (x, y)
+                    rel = os.path.relpath(cdir / ("pause-" + x) / "restart_files", cdir / out)
+                    (cdir / out).mkdir()
+                    run([str(drivers[y]), case, "restart", out, rel, str(args.steps)], cwd=cdir,
+                        env=env, log=cdir / (out + ".log"))
+        except RuntimeError as error:
+            # A crashed run fails this case; the other cases still run.
+            report("%s: runs" % case, [("(run)", False, str(error))])
+            continue
 
         pa, pb = cdir / "pause-A", cdir / "pause-B"
         report("%s: restart files written by A and B" % case,

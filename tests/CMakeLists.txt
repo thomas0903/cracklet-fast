@@ -90,8 +90,8 @@ if(ENABLE_UNIT_TESTS)
   add_subdirectory(unit)
 endif()
 
-option(COMPATIBILITY_GUARDS "Checks of compatibility with upstream cRacklet 64520a3" ON)
+option(CRACKLET_COMPATIBILITY_GUARDS "Checks of compatibility with upstream cRacklet 64520a3" ON)
 
-if(COMPATIBILITY_GUARDS)
+if(CRACKLET_COMPATIBILITY_GUARDS)
   add_subdirectory(compat)
 endif()

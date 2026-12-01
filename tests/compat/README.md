@@ -2,17 +2,18 @@
 
 These tests fail when a change breaks compatibility with upstream cRacklet at
 commit 64520a3cec59c8c3db0bd5d5636395d969005c71. They run with the rest of the
-test suite (`ctest -R compat`) and take a few seconds. `docs/compatibility.md`
+test suite (`ctest -R compat`), take a few seconds, and can be turned off with
+`-DCRACKLET_COMPATIBILITY_GUARDS=OFF`. `docs/compatibility.md`
 describes what is compatible today and what differs.
 
 | test | checks |
 |---|---|
-| `compat_api_surface` | Compiles `api_surface_probe.cc`. It names every public and protected member, free function, enumerator, typedef and macro of the upstream headers with its exact upstream signature, overrides every virtual function with `override`, calls every constructor and calls every function with its defaulted arguments left out. |
-| `compat_api_defaults` | Dumps the current headers with libclang and compares the dump with `upstream_cpp_api.txt`. This also catches what the probe cannot see: changed default values, a virtual function made non-virtual, a changed access level, a changed macro value. Registered only when Python can `import clang.cindex` (`pip install libclang`, or the `python3-clang` package). |
+| `compat_api_surface` | Compiles `api_surface_probe.cc`. It names every public and protected member, free function, enumerator, typedef and macro of the upstream headers with its exact upstream signature, calls every constructor and calls every function with its defaulted arguments left out. For every class it derives a class that overrides, with `override`, every virtual function upstream declared in the class and its bases, and checks that this class is not abstract: a pure virtual function added to a class that users subclass fails here. |
+| `compat_api_defaults` | Dumps the current headers with libclang and compares the dump with `upstream_cpp_api.txt`. This also catches what the probe cannot see: changed default values, a virtual function made non-virtual, a changed access level, a changed macro value, a new pure virtual function in an upstream class, a class that became abstract. It needs the libclang Python bindings (`pip install libclang`, or the `python3-clang` package); without them ctest reports it as skipped. The GCC jobs in CI install them and fail if the test did not run. |
 | `compat_downstream_user_compiles` | Builds `downstream_user.cc`, a program written against the upstream API: a user `ContactLaw`, formulations that override the per-point method `updateStrengthAndIdCrack`, a user `KernelFunctor`, a user `Computer`, a `Dumper` and an `InterfaceLaw` subclass. |
 | `compat_downstream_user_runs` | Runs it and checks that cRacklet calls each overridden method. |
 | `compat_python_surface` | Imports the built Python module and compares every class, method signature (argument names, types and defaults as pybind11 prints them), property and enum value with `upstream_python_api.txt`. Registered with `CRACKLET_PYTHON_INTERFACE=ON`. |
-| `compat_known_break_single_asp_3d` | Upstream's `examples/003_3d_asperity/single_asp_3d.cc`, unchanged, no longer compiles in an OpenMP build (see `docs/compatibility.md`). The test passes while the compiler reports that error and fails once the file compiles again, so the entry in the documentation gets updated. Registered with `CRACKLET_MULTI_THREADED=ON`. |
+| `compat_openmp_flags_reach_user_code` | Records the one known incompatibility (see `docs/compatibility.md`): code that links cRacklet is compiled with OpenMP, which upstream's code was not, and upstream's unchanged `examples/003_3d_asperity/single_asp_3d.cc` no longer compiles because of it. The test compiles `openmp_flags_reach_user_code.cc`, which stops with `#error` when `_OPENMP` is not defined, so it fails once the difference is gone and the documentation needs updating. Registered with `CRACKLET_MULTI_THREADED=ON`. |
 
 Additions to the API never fail these tests. Spelling differences do not
 either: the probe compares types as the compiler sees them, the dump compares
@@ -48,8 +49,9 @@ PYTHONPATH=<upstream build>/python/cracklet \
 ```
 
 `upstream_cpp_api.txt` was made on Linux (libclang 18, libstdc++); a dump made
-on macOS (Apple libclang, libc++) is identical. `upstream_single_asp_3d.cc` is
-a byte-for-byte copy of the upstream file.
+on macOS (Apple libclang, libc++) is identical. Private members are not part
+of the snapshot, except a private virtual function that overrides nothing:
+removing a private override of a base class function breaks no user code.
 
 ## Tools that need an upstream build
 

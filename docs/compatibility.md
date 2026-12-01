@@ -15,7 +15,7 @@ second platform for the API checks.
 
 | Area | Result on `main` |
 |---|---|
-| C++ API, source level | Compatible. All 524 public entities of the upstream headers are present with the same signatures, default arguments, virtual specifiers and access. 33 additions. |
+| C++ API, source level | Compatible. All 523 public entities of the upstream headers are present with the same signatures, default arguments, virtual specifiers and access. 33 additions. |
 | C++ ABI | Not compatible. Four classes changed size and `CohesiveFormulation` has a new virtual function. Code compiled against upstream must be recompiled. |
 | Installed package | Same installed files. The CMake package now carries OpenMP as a dependency and as compile flags for downstream targets. |
 | Python module | Identical: every class, method signature, default argument, property and enum value. NumPy views of registered fields behave the same. |
@@ -35,8 +35,10 @@ ctest guards built on them.
   writes one line per class, base, method, constructor, destructor, data
   member, enumerator, typedef, free function, global constant and macro, with
   access, `virtual`, `static`, `const`, default arguments and canonical types.
-  Private members are left out, except private virtual functions, which a
-  subclass can still override. Dumps of upstream and of `main` were compared
+  Private members are left out, except a private virtual function that
+  overrides nothing, which a subclass can still override. A private override
+  of a base class function is left out: users cannot call it, and a subclass
+  overrides the base class's function. Dumps of upstream and of `main` were compared
   entry by entry. The upstream dump made on Linux (libclang 18, libstdc++) and
   the one made on macOS (Apple libclang, libc++) are identical.
 - C++ ABI: `nm -C -D --defined-only` on both `libcRacklet.so`, and the size and
@@ -63,7 +65,7 @@ ctest guards built on them.
 
 Nothing was removed and no signature changed. The upstream snapshot has 33
 classes, 2 class templates (`RingBuffer<T>`, `Interfacer<FractureLawType>`),
-243 methods, 46 constructors, 28 destructors, 59 data members, 11 member
+242 methods, 46 constructors, 28 destructors, 59 data members, 11 member
 templates with 7 explicit specializations and 6 conversion operators, 6 enums
 with 53 enumerators, 3 typedefs, 6 free functions and templates, 5 global
 constants and 16 macros (all include guards). The libclang comparison finds the
@@ -81,7 +83,7 @@ Additions:
 | `namespace cRacklet::text_output`: `formatValue` (two overloads), `streamMatchesFormatValue`, `max_value_chars` | #9 |
 | Protected in `Dumper`: `forFieldData`, `dumpValues`, nested class `ChunkWriter`, `output_chunk_size` | #9 |
 
-Additions are source compatible, with three caveats worth knowing:
+Additions are source compatible, except in three unlikely cases:
 
 - `CohesiveFields` and `updateCohesivePoints` are new names in the global
   namespace. User code that defines the same names would no longer compile.
@@ -95,8 +97,8 @@ User formulations keep working as before. `CohesiveFormulation::updateInterfaceS
 calls the per-point method `updateStrengthAndIdCrack` through a virtual call
 unless the object is exactly one of the built-in types, so a subclass of a
 built-in formulation, or of the abstract base, still has its own per-point
-method called for every point that has opened or broken. The guard `compat_downstream_user_runs` checks
-this.
+method called for every point that has opened or broken. The guard
+`compat_downstream_user_runs` checks this.
 
 `preintegrated_kernels.hh` (#4) is not in the installed list and no installed
 header includes it.
@@ -157,9 +159,9 @@ OpenMP: `_OPENMP` was not defined and `#pragma omp` lines were ignored. Since
 #5 the fork links `OpenMP::OpenMP_CXX` publicly, so these targets are compiled
 with OpenMP.
 
-`examples/003_3d_asperity/single_asp_3d.cc` uses a variable `max_num_threads`
-inside `#if defined (_OPENMP)` blocks without declaring it. Upstream never
-compiled those blocks. With the fork the unchanged upstream file fails with
+Upstream's `examples/003_3d_asperity/single_asp_3d.cc` (at commit 64520a3)
+uses a variable `max_num_threads` inside `#if defined (_OPENMP)` blocks
+without declaring it. Upstream never compiled those blocks. With the fork the unchanged upstream file fails with
 `'max_num_threads' was not declared in this scope`. The fork's copy of the
 example declares the variable (#5), and as a consequence its 2D phase now runs
 on one thread and its 3D phase on all, as the example intends; upstream ran
@@ -167,13 +169,16 @@ both phases on `OMP_NUM_THREADS` threads.
 
 Any user program with code under `#ifdef _OPENMP`, or with OpenMP pragmas,
 behaves the same way: that code is now compiled, and pragmas take effect. The
-test `compat_known_break_single_asp_3d` keeps this visible: it compiles the
-upstream file and passes only while the compiler reports this error.
+test `compat_openmp_flags_reach_user_code` records it: it compiles a file
+that includes `spectral_model.hh` and fails with `#error` when `_OPENMP` is
+not defined, so it starts failing when the flags stop reaching user code.
 
-Restoring the upstream behaviour would mean linking OpenMP privately again,
-which brings back the problem #5 fixed (downstream links failing without the
-OpenMP runtime). We think the fork's behaviour is the better default, but it is
-the maintainers' call.
+Restoring the upstream behaviour would mean linking OpenMP privately again.
+That brings back what #5 fixed: an OpenMP pragma in an inline function of a
+header would be compiled out in user code without a warning, and Apple clang
+with Homebrew libomp could not build the OpenMP configuration, because the
+raw flags did not carry the libomp include directory. We think the fork's
+behaviour is the better default, but it is the maintainers' call.
 
 ## Python module
 
@@ -195,18 +200,17 @@ elements) and 3D (64 x 16), 20 steps after taking the views:
 | strengths, critical openings | (nx·nz,) | float64 | yes | yes |
 | `_id_crack` | (nx·nz,) | uint32 | yes | yes |
 
-The results are identical for upstream and for the fork, field by field. Two
-remarks:
+The results are identical for upstream and for the fork, field by field.
 
-- Pull request #6 states that upstream moved the jump-field arrays to new memory
-  on every step and that the fork keeps them in place. The second half is true
-  but the first is not: `CrackProfile` declares a destructor, so it has no
-  implicit move assignment, and `delta_fields[0] = ...` copy-assigns into the
-  existing `std::vector` storage. Upstream's arrays also stayed at the same
-  address from the first step on. What #6 changed is internal: the
-  temporaries are gone.
-- In both versions a jump field has no shape before the first time step, and
-  taking a NumPy view of it then crashes the interpreter.
+Pull request #6 states that upstream moved the jump-field arrays to new memory
+on every step and that the fork keeps them in place. Upstream did not move
+them: `CrackProfile` declares a destructor, so it has no implicit move
+assignment, and `delta_fields[0] = ...` copy-assigns into the existing
+`std::vector` storage, so the arrays kept their address from the first step
+on. What #6 changed is internal: the temporaries are gone.
+
+In both versions a jump field has no shape before the first time step, and
+taking a NumPy view of it then crashes the interpreter.
 
 ## Restart and output files
 
@@ -223,8 +227,8 @@ interface breaks, and the rate and state cases evolve the state variable.
 | `viscoelastic_2d`, `viscoelastic_3d` | viscoelastic cohesive law with contact |
 | `rate_state_2d`, `rate_state_3d` | rate and state friction, PMMA parameters of `tests/friction` |
 
-For every case, with both thread counts, all 1445 comparisons were bitwise
-equal:
+With each thread count, all 1445 comparisons over the seven cases were
+bitwise equal:
 
 - the restart files written by upstream and by the fork (`restart_U_0.cra`,
   `restart_U_1.cra`, displacements, velocities, loads, strengths, contact
@@ -253,7 +257,7 @@ of 90 seconds, and compared stdout and every file written:
 |---|---|
 | `cst_speed_fracture`, `cst_speed_fracture_2d_3d`, the six slip-weakening examples of `005_friction`, `travelling_pulse`, `onset_of_sliding` (200 steps), `printKernels`, `size_checking` | finish with both, all files identical |
 | `alu_homa`, `andrews_transition`, `rate_and_state_hybrid`, `rate_and_state_hybrid_symplectic`, `viscoelastic` | still running after 90 s with both; outputs not compared |
-| `mode_III_rate_and_state`, `mode_II_rate_and_state` | stop with the same input-file error with both (upstream does not ship the default input file `input_PMMA.dat`), identical output up to that point |
+| `mode_III_rate_and_state`, `mode_II_rate_and_state` | stop with the same input error with both, identical output up to that point: the default input file `input_PMMA.dat` is not in the repository, and the shipped `input_rate_and_state.cra` has no parameter `k` |
 | Python: the five scripts of `004-mode-III-slip-weakening`, `mode_III_RAS_3D.py` | finish with both, all files identical |
 | Python: `modeI.py`, `modeI_increasing_load.py`, `modeI_viscoelastic.py`, `hybrid.py` | still running after 90 s with both |
 | Python: `bimaterial.py` | fails the same way with both: `initPointsDumper()` rejects the NumPy integer array it is given |
@@ -263,8 +267,8 @@ in the 8 GB of the test machine.
 
 ## Observable differences, by pull request
 
-Every difference we found between upstream and `main`, however small. Each was
-checked in the code, and where possible by running it.
+Every difference we found between upstream and `main`. Each was checked in
+the code, and where possible by running it.
 
 #2 CI. Adds `.github/workflows/ci.yml`. No effect on the library.
 
@@ -359,8 +363,7 @@ needed only a compiler that accepts `-fopenmp` at link time.
 
 ## Upstream issues found on the way
 
-These behave the same in upstream and in the fork. They are listed because
-they came up during the audit and the maintainers may want to know.
+They behave the same in upstream and in the fork.
 
 - `spectral_convolution_manager.hh` has no include guard; including it twice
   is an error.
@@ -376,26 +379,3 @@ they came up during the audit and the maintainers may want to know.
   by default, which is not in the repository.
 - `examples/python/002-bimaterial/bimaterial.py` passes a NumPy integer array
   to `initPointsDumper`, which the binding does not accept.
-
-## The convolution engine branch, for information
-
-`perf-convolution-engine` (at `afdc155`, work in progress) was run through the
-same checks on 2 December 2026:
-
-- C++ API: compatible (0 removed, 0 changed; adds the macro
-  `CRACKLET_TARGET_CLONES`).
-- Python module: identical.
-- Restart files: the convolution history files `restart_U_<side>.cra` have the
-  same size and layout as upstream's, and both directions load: upstream
-  continues from the branch's files and the branch from upstream's. They are
-  not byte-identical. The stored values differ from upstream's by at most
-  5e-16 relative to the largest value in the file, because the displacements
-  they store differ at roundoff level. A layout change would show differences
-  of the order of the values themselves.
-- Fields and output files differ from upstream by at most 4e-14 relative to
-  the largest value of the field, in all seven cases and four combinations;
-  with `--tolerance 1e-12 --history-tolerance 1e-12` every comparison passes.
-
-The claim that `restart_U_<side>.cra` stays identical because storage stays
-Cartesian holds for the format. It does not hold byte for byte once the
-results differ at roundoff level.
