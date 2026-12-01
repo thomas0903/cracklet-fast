@@ -91,24 +91,6 @@ inline RotatedEntry rotate(const Real * entry, Real c, Real s) {
   return u;
 }
 
-// A block buffer entry holds a sample (entry_size values) followed by its
-// rotated components, computed once when the sample is stored
-constexpr UInt block_entry_size = 2 * ModalConvolutionEngine::entry_size;
-inline void storeRotated(Real * block_entry, Real c, Real s) {
-  const RotatedEntry u = rotate(block_entry, c, s);
-  Real * rotated = block_entry + entry_size;
-  rotated[0] = u.L_re;
-  rotated[1] = u.L_im;
-  rotated[2] = u.n_re;
-  rotated[3] = u.n_im;
-  rotated[4] = u.T_re;
-  rotated[5] = u.T_im;
-}
-inline RotatedEntry rotatedOf(const Real * block_entry) {
-  const Real * rotated = block_entry + entry_size;
-  return {rotated[0], rotated[1], rotated[2], rotated[3], rotated[4], rotated[5]};
-}
-
 // Add the terms of one entry, weighted by the kernel entries at lag, to one
 // lane of partial sums (lane[2*convolution] real part, lane[2*convolution+1] imaginary part)
 inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, UInt lag,
@@ -391,7 +373,7 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
   for (UInt mode = 0; mode < nb_modes; ++mode) {
     block_offset[mode] = block_size;
     if (hasBlockBuffer(mode))
-      block_size += (Idx)block_entry_size * B;
+      block_size += (Idx)entry_size * B;
   }
 
   kernel_rows.resize(nb_modes);
@@ -412,7 +394,7 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
                 for (UInt l = 0; l < B; ++l)
                   std::fill_n(e->laneOf(mode, l), nb_streams, 0.);
                 if (e->hasBlockBuffer(mode))
-                  std::fill_n(e->blockOf(mode), (Idx)block_entry_size * B, 0.);
+                  std::fill_n(e->blockOf(mode), (Idx)entry_size * B, 0.);
               });
 }
 
@@ -452,9 +434,8 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
     if (N > B)
       nb_block_entries += B;
   }
-  return sizeof(Real) * (entry_size * nb_entries                    // history
-                         + 2 * entry_size * nb_block_entries          // block buffer
-                         + pending_size * nb_modes)                   // partial sums
+  return sizeof(Real) * (entry_size * (nb_entries + nb_block_entries)  // history, block
+                         + pending_size * nb_modes)                      // partial sums
          + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + 2 * sizeof(Idx) // per-mode data
                        + sizeof(KernelRows));
 }
@@ -523,15 +504,13 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
   // without one, in entry nb_pushes mod N of the ring, over the sample
   // nb_pushes+1-N, which no remaining output of the block needs (its lag would
   // be at least N)
-  Real * entry = hasBlockBuffer(mode) ? blockOf(mode) + (Idx)block_entry_size * h
+  Real * entry = hasBlockBuffer(mode) ? blockOf(mode) + (Idx)entry_size * h
                                       : historyOf(mode) + (Idx)entry_size * (nb_pushes % N);
   const Idx nb_modes = getNbModes();
   for (UInt component = 0; component < 3; ++component) {
     entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
     entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
   }
-  if (hasBlockBuffer(mode))
-    storeRotated(entry, cos_angle[mode], sin_angle[mode]);
 
   completeLane(mode, block_start, h);
 }
@@ -548,7 +527,7 @@ void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
   const Real * samples = blockOf(mode);
   UInt slot = (block_start - B) % N;
   for (UInt i = 0; i < B; ++i) {
-    std::copy_n(samples + (Idx)block_entry_size * i, entry_size, ring + (Idx)entry_size * slot);
+    std::copy_n(samples + (Idx)entry_size * i, entry_size, ring + (Idx)entry_size * slot);
     slot = (slot + 1 == N) ? 0 : slot + 1;
   }
 }
@@ -617,7 +596,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
     // Samples block_start+1+i of the block, oldest first, in entry i of the block buffer
     const Real * samples = blockOf(mode);
     for (UInt i = 0; i <= h; ++i)
-      addTerms(rotatedOf(samples + (Idx)block_entry_size * i), rows.k, h - i, sums);
+      addTerms(rotate(samples + (Idx)entry_size * i, c, s), rows.k, h - i, sums);
   } else {
     // Samples block_start+1+i, oldest first, with lag h-i at most N-1, in ring
     // entry (block_start+i) mod N
@@ -659,12 +638,9 @@ void ModalConvolutionEngine::rebuildPendingSums() {
     // them there): copy them into the block buffer, where pushes put them
     if (e->hasBlockBuffer(mode)) {
       const UInt N = e->history_length[mode];
-      for (UInt i = 0; i <= h; ++i) {
+      for (UInt i = 0; i <= h; ++i)
         std::copy_n(e->historyOf(mode) + (Idx)entry_size * ((block_start + i) % N), entry_size,
-                    e->blockOf(mode) + (Idx)block_entry_size * i);
-        storeRotated(e->blockOf(mode) + (Idx)block_entry_size * i, e->cos_angle[mode],
-                     e->sin_angle[mode]);
-      }
+                    e->blockOf(mode) + (Idx)entry_size * i);
     }
     e->sweepPastSamples(mode, block_start, h);
     e->completeLane(mode, block_start, h);
@@ -695,7 +671,7 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
         if (hasBlockBuffer(mode) && (nb_pushes > 0)) {
           for (UInt i = 0; i <= h; ++i)
             ring_values[(block_start + i) % N] =
-                blockOf(mode)[(Idx)block_entry_size * i + 2 * component + part];
+                blockOf(mode)[(Idx)entry_size * i + 2 * component + part];
         }
         file.write(reinterpret_cast<const char *>(ring_values.data()), sizeof(Real) * N);
       }
