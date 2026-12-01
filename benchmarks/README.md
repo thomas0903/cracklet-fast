@@ -5,6 +5,7 @@ This directory measures how fast a cRacklet build runs and checks that its resul
 - `cases/`: one program per benchmark case, plus `bench_common.hh` with the shared command line, timing, field dump and observable code
 - `run.py`: runs a matrix of case, size, thread count and repetition and writes one `results.json`
 - `compare.py`: compares two result sets for speed, memory and numerical agreement
+- `selftest_compare.py`: checks that `compare.py` catches small perturbations, NaN, missing cases and mismatched result sets
 - `build_baseline.sh`: builds upstream at the pinned commit and the cases against it
 - `results/`: committed baseline results for upstream
 
@@ -25,28 +26,33 @@ benchmarks/build_baseline.sh ../baseline
 
 This clones upstream into `../baseline/cracklet`, builds it Release with OpenMP, and builds the same case sources against it in `../baseline/bench-build`. Set `UPSTREAM_URL` to clone from a mirror and `CMAKE_ARGS` to pass compilers or other CMake options (on macOS with Homebrew, for example, `CMAKE_ARGS="-DCMAKE_CXX_COMPILER=g++-15 -DCMAKE_C_COMPILER=gcc-15 -DCMAKE_Fortran_COMPILER=gfortran-15"`).
 
-Run both and compare:
+Run both in one session and compare:
 
 ```sh
-python3 benchmarks/run.py --build ../baseline/bench-build --out ../res-upstream --tier standard --label upstream
-python3 benchmarks/run.py --build build --out ../res-fork --tier standard --label fork
+python3 benchmarks/run.py --build ../baseline/bench-build --out ../res-upstream --tier standard --label upstream --session s1
+python3 benchmarks/run.py --build build --out ../res-fork --tier standard --label fork --session s1
 python3 benchmarks/compare.py ../res-upstream ../res-fork --min-speedup 10
 ```
 
-On a shared machine, give `run.py` a command that makes each run wait for exclusive use, for example `--exclusive-prefix "flock /path/to/lockfile"`. It is put in front of every timing run; `--shared-prefix` does the same for the untimed field dump runs. The measured time starts only when the prefix command lets the run start: `run.py` runs itself under the prefix and measures the case from inside. If a long run gets interrupted, rerun the same command with `--resume` to keep the successful runs already in the output directory and run only the rest. `--resume` with a higher `--reps` adds repetitions to an existing result directory, for example `--reps 1`, then `--reps 3 --resume`. With a per-run prefix each process holds the machine only while it runs, so other jobs can use it in between.
+A speedup verdict needs upstream and the fork timed on the same machine with the same compiler, build type and OpenMP settings, preferably in the same session, that is one after the other without other changes to the machine. `compare.py` refuses result sets that differ in machine, compiler, build type, OpenMP setting, OpenMP environment or tier, and its timing verdict says when the two sets carry different `--session` names. The committed baseline in `results/` serves for orientation and for `--timing-only` checks on the same machine type; it is no substitute for timing upstream next to the candidate.
 
-CI runs the smoke tier of upstream and of the pull request at 1 and at 4 threads and fails when `compare.py --correctness-only` fails (see `.github/workflows/ci.yml`).
+On a shared machine, give `run.py` a command that makes each run wait for exclusive use, for example `--exclusive-prefix "flock /path/to/lockfile"`. It is put in front of every timing run; `--shared-prefix` does the same for the untimed field dump runs. The measured time starts only when the prefix command lets the run start: `run.py` runs itself under the prefix and measures the case from inside. With a per-run prefix each process holds the machine only while it runs, so other jobs can use it in between.
 
-`run.py` needs Python 3.8 or newer and nothing else. `compare.py` also needs numpy.
+If a long run gets interrupted, rerun the same command with `--resume` to keep the successful runs already in the output directory and run only the rest. `--resume` with a higher `--reps` adds repetitions. Every resumed run is recorded as a new session in `results.json`, and `run.py` refuses to resume when the build (compiler, build type, flags, OpenMP setting, cRacklet commit) or the machine (CPU model, core counts) differs from the first session.
+
+CI runs the smoke tier of upstream and of the pull request at 1 and at 4 threads, fails when `compare.py --correctness-only` fails, and runs `selftest_compare.py` (see `.github/workflows/ci.yml`).
+
+`run.py` needs Python 3.8 or newer and nothing else. `compare.py` and `selftest_compare.py` also need numpy.
 
 ## Cases
 
-All 3D cases take `--nx` and `--nz`, the 2D cases only `--nx`. Each case keeps the physics of the upstream program it comes from; the differences are listed in the comment at the top of each source file.
+All 3D cases take `--nx` and `--nz`, the 2D cases only `--nx`. Each case keeps the physics of the upstream program it comes from. The differences are listed below and, in more detail, in the comment at the top of each source file.
 
 | case | from upstream | what it exercises |
 |---|---|---|
 | `asperity_3d` | `tests/asperity_3d/test_asperity.cc` | The headline case. 3D bimaterial interface (two elastic solids with different kernels), coupled linear cohesive law, a tougher circular asperity ahead of a right-propagating crack, regularized Coulomb contact, three energy integrators. |
 | `asperity_restart_3d` | `examples/003_3d_asperity/single_asp_3d.cc` and `tests/asperity_3d/test_asperity_restart.cc` | Single-material mode-I fracture towards an asperity. A 2D crack launch (`SimulationDriver::launchCrack`) is paused, a 3D model restarts from the 2D files, runs half of the steps, pauses, and a new 3D model restarts from those 3D files for the second half. Exercises writing and reading restart files in both the 2D-to-3D and the 3D-to-3D form. |
+| `asperity_restart_3d_output` | as above | The same program with `--output`: the 3D phases write the example's `DataDumper` files (normal velocity jump and crack state over the whole interface every 10 steps, an observation-point file every other step) and search the crack tip every step, as the example does. This is the case with realistic output. |
 | `bimaterial_3d` | `tests/bima_fract_3d/test_alu_homa3d.cc` | 3D aluminium/Homalite mixed-mode fracture from a centred through crack, cohesive law with contact. |
 | `rate_state_3d` | `examples/python/003-mode-III-RAS-3D` | 3D mode-III regularized rate-and-state friction with a Gaussian slip-rate perturbation at step 5. |
 | `rough_surface_3d` | `examples/007_rough_surfaces/onset_of_sliding.cc` | The production-run case. 3D onset of sliding over a microcontact map, homogeneous material, `ntim = 0` so every mode keeps its full cut-off history, default beta (0.2), non-uniform shear load ramped over time, driven through `SimulationDriver`, binary space-time dumps every 50 steps. |
@@ -54,17 +60,33 @@ All 3D cases take `--nx` and `--nz`, the 2D cases only `--nx`. Each case keeps t
 | `rate_state_2d` | `tests/friction/test_rate_and_state_PMMA.cc` | 2D mode-III rate-and-state friction along PMMA with a state perturbation at step 5. |
 | `viscoelastic_2d` | `tests/cohesive_law_viscoelastic/test_cohesive_viscoelastic.cc` | 2D fracture with the viscoelastic cohesive law under a load ramped every step. |
 
-`asperity_3d` and `rough_surface_3d` matter most. The first is the bimaterial case the project started from. The second is the closest program in the repository to the long production runs that need a cluster node (the JOSS paper ran it with 2^24 points on a 512 GiB node), where memory is what limits the problem size. Its microcontact map `microcontacts_profile.txt` is 512x512; for other grids the case resamples it by nearest neighbour (every other row and column at 256, each value repeated 2x2 at 1024). Its runs always pass `--st-dumps`, so their timing includes the binary dumps a production run writes.
+`asperity_3d` and `rough_surface_3d` matter most. The first is the bimaterial case the project started from. The second is the closest program in the repository to the long production runs that need a cluster node (the JOSS paper ran it with 2^24 points on a 512 GiB node), where memory is what limits the problem size. Its microcontact map `microcontacts_profile.txt` is 512x512; for other grids the case resamples it by nearest neighbour (every other row and column at 256, each value repeated 2x2 at 1024). `run.py` always passes it `--output`, so its timing includes the binary dumps a production run writes.
+
+### Differences from the upstream programs
+
+Every case takes its grid and step count from the command line and prints nothing during the run (the upstream programs print progress or values to stdout). Apart from that:
+
+- `asperity_3d`: none. As in the test, the number of steps is passed to `SpectralModel`, which caps every mode history at that length.
+- `asperity_restart_3d`: the toughness ratio (3), asperity position (2.25 Griffith lengths) and loading angle (0) are fixed; the 3D phase is split in two by an extra 3D pause and restart; the 3D phases run the requested number of steps instead of stopping when the crack tip reaches 55% of the domain; the 2D phase runs on as many threads as the 3D phases. Without `--output` the case leaves out the example's `DataDumper` output (whole-interface fields every 10 steps, observation points every other step) and its crack tip search every step.
+- `asperity_restart_3d_output`: as `asperity_restart_3d`, but with the example's output and tip search. Phase 3 writes its files with the suffix `_after_restart`, since `DataDumper` would overwrite the phase 2 files.
+- `bimaterial_3d`: the seed crack stays at 1/8 of the domain length (the test's 2 elements at 16x8) so that refining the grid does not shrink it. The number of steps caps the mode histories, as in the test.
+- `rate_state_3d`: C++ instead of Python, input file parameters set in code; the perturbation keeps its 128x128 width of 0.256 m at every grid (the example's width in elements is Nx/500/dx); square elements when nz != nx; the six ASCII `DataDumper` files the example writes every 10 steps are left out. The number of steps caps the mode histories, as in the example.
+- `rough_surface_3d`: the example increments `t` twice per loop iteration and so runs `nb_time_steps/2` solver steps; this case runs one solver step per iteration, so its 2000 steps are 2000 solver steps, the example run with `nb_time_steps = 4000`. For the same reason the load ramps from 1e6 to 3e6 here, where the example as written reaches 2e6, and the space-time dumps come every 50 solver steps instead of every 25. The contact map is resampled for grids other than 512x512.
+- `bimaterial_2d`: the integrator file `energetics.cra` that the test writes every 1% of the steps is left out. The number of steps caps the mode histories, as in the test.
+- `rate_state_2d`: none in the program. The standard tier runs it at 256 elements for the test's 20001 steps; the test uses 512.
+- `viscoelastic_2d`: input file parameters set in code; the test's per-step `setLoadingCase` call appends the loading to `Simulation_Summary.cra` and `Parameters.cra` with a flush each time, this case passes `write = false`; the crack-state text dump every 100 steps is left out.
+
+### Command line
 
 Running a case without arguments uses the size of the upstream program it comes from (128x128 and 400 steps for `rough_surface_3d`, whose upstream program has a fixed 512x512 grid). The full command line is
 
 ```
-bench_<case> [--nx N] [--nz N] [--steps N] [--out DIR] [--dump] [--log-every N] [--st-dumps]
+bench_<case> [--nx N] [--nz N] [--steps N] [--out DIR] [--dump] [--log-every N] [--output]
 ```
 
-`--st-dumps` is accepted by `rough_surface_3d` only. It writes the two binary space-time files of the upstream example (`ST_Diagram_shear_velocity_jump.cra` and `ST_Diagram_shear_strength.cra`, one full field every 50 steps once the load ramp has started) through `DataDumper`.
+`--output` is accepted by `rough_surface_3d` and `asperity_restart_3d` only and writes the output files of the upstream program as described above.
 
-`--out` is where cRacklet writes its summary, parameter and restart files. With `--dump` the case also writes, into the same directory, the final fields and the observable time series described below. Without `--dump` nothing beyond cRacklet's own files is written, which is how `run.py` makes its timing runs. The kernel `.dat` files and `microcontacts_profile.txt` are read from the working directory; CMake copies them next to the executables and `run.py` starts every case there.
+`--out` is where cRacklet writes its summary, parameter and restart files. With `--dump` the case also writes, into the same directory, the final fields and the observable time series described below. Without `--dump` nothing beyond cRacklet's own files and the `--output` files is written, which is how `run.py` makes its timing runs. The kernel `.dat` files and `microcontacts_profile.txt` are read from the working directory; CMake copies them next to the executables and `run.py` starts every case there.
 
 Every case prints one line at exit with the wall time of its phases, for example `[bench] setup_s=0.12 solve_s=23.3 dump_s=0`. `setup_s` covers model construction and kernel loading, `solve_s` the time loop, `dump_s` the field dump. In `asperity_restart_3d` the 2D phase is reported as `launch_2d_s` and `solve_s` includes both 3D model constructions and the restart file I/O.
 
@@ -76,6 +98,7 @@ Every case prints one line at exit with the wall time of its phases, for example
 |---|---|---|---|---|
 | `asperity_3d` | 64x16_s100 | 256x64_s600 | 512x128_s600 |  |
 | `asperity_restart_3d` | 64x16_s100 | 256x64_s400 |  |  |
+| `asperity_restart_3d_output` | 64x16_s100 | 256x64_s400 (1, 4, 16 threads) |  |  |
 | `bimaterial_3d` | 32x16_s100 | 128x128_s400 | 256x256_s400 |  |
 | `rate_state_3d` | 32x32_s50 | 128x128_s400 | 256x256_s400 |  |
 | `rough_surface_3d` | 32x32_s100 | 256x256_s2000 (1, 4, 16 threads) | 512x512_s2000 (4, 16 threads) | 1024x1024_s1000 (16 threads) |
@@ -85,21 +108,41 @@ Every case prints one line at exit with the wall time of its phases, for example
 
 `smoke` takes a few seconds per run and is meant for CI. `standard` gives the headline numbers, with upstream 1-thread runs of 20 to 50 s on a 16 vCPU AMD EPYC Milan. `large` takes a few minutes per upstream 1-thread run and includes the headline case at 512x128. `xlarge` holds the 1024x1024 production-size run, which needs 22.3 GiB with upstream; run it once with `--reps 1`.
 
-`rough_surface_3d` is sized differently. Its mode histories fill over the first thousands of steps (the mean history length per mode is about 280 steps at any grid size, the longest about 80 n), so short runs understate the steady-state cost per step. Its tier sizes run 2000 steps (1000 at 1024x1024) so that most histories have filled. Upstream peaks at 1.4 GiB at 256x256, 5.6 GiB at 512x512 and 22.3 GiB at 1024x1024, and takes 11.5 minutes at 256x256 on one thread, so these entries run only at the thread counts listed in the table.
+`rough_surface_3d` is sized differently. Upstream peaks at 1.4 GiB at 256x256, 5.6 GiB at 512x512 and 22.3 GiB at 1024x1024, and takes 11.5 minutes at 256x256 on one thread, so these entries run only at the thread counts listed in the table.
 
-Thread counts default to 1, 2, 4, 8 and 16, leaving out counts above the number of usable cores. An entry with its own thread list uses those counts, again capped at the core count and intersected with `--threads` when that is given. `run.py` sets `OMP_NUM_THREADS` for each run and leaves every other OpenMP variable as it finds it (they are recorded in `results.json`).
+Thread counts default to 1, 2, 4, 8 and 16, leaving out counts above the number of usable cores. An entry with its own thread list uses those counts, again capped at the core count and intersected with `--threads` when that is given. `run.py` sets `OMP_NUM_THREADS` for each run and leaves every other OpenMP variable as it finds it.
+
+### How full the convolution histories get
+
+Each Fourier mode keeps a history of up to `floor(tcut / (beta * dxmin * q)) - 1` steps (q the mode's wave number, scaled by the wave speed ratio on the bottom side). The history fills one entry per step, so the convolution, which dominates the run time, costs less at the start of a run than in a long production run. The table gives, from that formula, how full the histories are at the end of each run and the mean convolution cost over the run, both relative to full histories. Cases with low numbers understate the convolution's share of a long run.
+
+| case | size | filled at the end | mean cost |
+|---|---|---:|---:|
+| `asperity_3d` | 256x64 and 512x128, 600 steps | 87% | 64% |
+| `asperity_restart_3d` | 256x64, 400 steps (counted from the start of the 3D phase) | 82% | 55% |
+| `bimaterial_3d` | 128x128 and 256x256, 400 steps | 80% | 54% |
+| `rate_state_3d` | 128x128 and 256x256, 400 steps | 64% | 35% |
+| `rough_surface_3d` | 256x256 and 512x512, 2000 steps | 96% | 85% |
+| `rough_surface_3d` | 1024x1024, 1000 steps | 93% | 76% |
+| `bimaterial_2d` | 2048, 3500 steps | 55% | 42% |
+| `rate_state_2d` | 256, 20001 steps | 99.7% | 85% |
+| `viscoelastic_2d` | 512, 5000 steps | 61% | 45% |
+| smoke tier, 3D cases and `bimaterial_2d` | | 9 to 38% | 5 to 22% |
+| smoke tier, `rate_state_2d` and `viscoelastic_2d` | | 73 to 79% | 53 to 55% |
+
+In the cases that pass their step count to `SpectralModel` (`asperity_3d`, `bimaterial_3d`, `rate_state_3d`, `bimaterial_2d`, as their upstream programs do), upstream also caps each history at the step count, so these runs never hold a full history; the percentages are relative to the uncapped length.
 
 ## What run.py measures and writes
 
-For each case and size, `run.py` first makes one run with `--dump` at the lowest and the highest thread count (`--dump-threads` changes that). These runs give the fields for `compare.py` and show early whether every case works. Then come the timing runs: `--reps` repetitions (default 3) of every case, size and thread count, with the repetitions interleaved so that a slow drift of the machine spreads over all configurations instead of hitting one.
+For each case and size, `run.py` first makes one run with `--dump` at the lowest and the highest thread count (`--dump-threads` changes that). These runs give the fields for `compare.py` and show early whether every case works. Then come the timing runs: `--reps` repetitions (default 3) of every case, size and thread count, and `--reps-top` repetitions (default 5) at the highest thread count of each case and size, where the run-to-run spread is largest. The repetitions are interleaved so that a slow drift of the machine spreads over all configurations instead of hitting one.
 
-For every run it records the wall time of the whole process from start to exit, peak RSS and CPU time from `os.wait4`, the exit code, the start time (UTC), the 1-minute load average just before the run, and the phase times the case printed. The summary gives min, median and max wall time and the largest peak RSS over the repetitions.
+For every run it records the wall time of the whole process from start to exit, peak RSS and CPU time from `os.wait4`, the exit code, the start time (UTC), the 1-minute load average just before the run, the machine-wide CPU time stolen by the hypervisor during the run (from `/proc/stat`), the OpenMP environment as the case saw it (inside any prefix command), and the phase times the case printed. It also checks the CPU time against the thread count: more than 1.25 CPU seconds per wall second and thread means `OMP_NUM_THREADS` did not reach the case, and for more than one thread less than max(1.5, 0.3 x threads) means the threads did not run in parallel. A run failing the check gets `cpu_check` set in `results.json` and a warning on the console. The summary gives min, median and max wall time and the largest peak RSS over the repetitions.
 
 The output directory holds
 
-- `results.json`: machine (CPU model, core counts, memory, OS, kernel), build (compiler and version, build type and flags, whether OpenMP is on, git commit of the cRacklet sources and whether the tree was dirty), the git commit of the harness, the settings, every run, the summary and the list of dumps. It contains no host names and no absolute paths.
+- `results.json`: the sessions (each with machine, build, harness commit and settings), every run, the summary and the list of dumps. Machine: CPU model, core counts, memory, OS, kernel, transparent huge page and SMT settings. Build: compiler and version, build type and flags, whether OpenMP is on, git commit of the cRacklet sources and whether the tree was dirty, and file names and versions of the FFTW, GSL and OpenMP runtime libraries the cases load. The top-level `machine`, `build`, `harness` and `settings` are those of the first session. The file contains no host names and no absolute paths.
 - `summary.md`: the median wall time per thread count and the peak RSS of each case and size as a Markdown table.
-- `dumps/<case>/<size>/t<threads>/`: `fields/`, `observables.txt` and `case.json` of each dump run, and `st/` with the binary space-time dumps for `rough_surface_3d`.
+- `dumps/<case>/<size>/t<threads>/`: `fields/`, `observables.txt` and `case.json` of each dump run, and `outputs/` with the binary output files of the cases run with `--output`, plus `outputs/dtypes.json` giving each file's value type.
 - `logs/`: the standard output of every run.
 
 ### Field files
@@ -122,31 +165,36 @@ The cohesive cases write top and bottom displacements and velocities, interface 
 
 ```sh
 python3 benchmarks/compare.py BASELINE CANDIDATE [--min-speedup X] [--field-tol X] [--l2-tol X] [--obs-tol X]
-                              [--cross-threads] [--skip-field NAME] [--timing-only | --correctness-only]
-                              [--markdown FILE] [--json FILE] [--worst N]
+                              [--cases A,B] [--threads N,M] [--cross-threads] [--skip-field NAME]
+                              [--allow-mismatch] [--allow-nonfinite] [--allow-cpu-flags]
+                              [--timing-only | --correctness-only] [--markdown FILE] [--json FILE] [--worst N]
 ```
 
 `BASELINE` and `CANDIDATE` are result directories (or their `results.json`).
 
-Timing is compared for every case, size and thread count present in both sets. The speedup is baseline median wall time divided by candidate median wall time; a "speedup (min)" column uses the fastest repetition instead. The RSS ratio is candidate peak RSS divided by baseline peak RSS, so below 1 means the candidate uses less memory. A pair passes when its speedup is at least `--min-speedup` (default 1.0).
+The baseline defines what is compared. Every timing row (case, size, thread count) and every dump of the baseline must be present and successful in the candidate; a missing row, a missing dump or a failed repetition on either side fails the comparison. Rows that only the candidate has are listed as warnings. `--cases` and `--threads` restrict the comparison to a subset; the report and the result line then say that the comparison is partial.
 
-Correctness is compared for every dump present in both sets with the same case, size and thread count. With `--cross-threads` every candidate dump is compared with the baseline dump that used the fewest threads instead, which is how to check that results do not depend on the thread count. For each field, with `a` the baseline and `b` the candidate:
+First `compare.py` checks that the two sets are comparable. It refuses (exit 2) when CPU model, core counts, compiler version, build type, OpenMP on or off, the OpenMP environment of the timing runs or the tier differ, unless `--allow-mismatch` is given. Differences in compiler flags, libraries, kernel, memory, huge page and SMT settings are listed in the report without refusing.
 
-- `max_abs = max |a - b|`
-- `max_rel = max |a - b| / max |a|` must not exceed `--field-tol` (default 1e-6)
-- `rel_l2 = ||a - b|| / ||a||` must not exceed `--l2-tol` (default 1e-8)
+Timing: the speedup is baseline median wall time divided by candidate median wall time; a "speedup (min)" column uses the fastest repetition instead. The RSS ratio is candidate peak RSS divided by baseline peak RSS, so below 1 means the candidate uses less memory. A row passes when its speedup is at least `--min-speedup` (default 1.0), no repetition failed, and no run failed the CPU time check of `run.py` (`--allow-cpu-flags` turns that last condition off; the check is recomputed for older result files). Fewer than 3 successful repetitions on either side give a warning. When the two sets do not share a session name, the report and the result line say "different sessions".
 
-The binary space-time dumps in `st/` are compared the same way, as one float64 array per file, under the name `st/<file>`. For each observable column, `max |a - b| / max |a|` over the rows must not exceed `--obs-tol` (default 1e-6). The rows must have the same steps. A NaN or infinity fails unless the other side has the same value at the same place. `--skip-field` leaves a field out, for example `--skip-field id_crack` when a crack state flipping in one element is acceptable.
+Correctness is compared for every baseline dump against the candidate dump with the same case, size and thread count. With `--cross-threads` every candidate dump is compared with the baseline dump that used the fewest threads instead, which is how to check that results do not depend on the thread count. For each field, with `a` the baseline and `b` the candidate:
 
-The report is Markdown on standard output: a timing table, a correctness table with the worst field and the worst observable of each dump, and a list of the worst offenders over everything. The last line gives the overall result. The exit code is 0 when everything passes and 1 otherwise. `--json` writes the same information as JSON.
+- `max_abs = max |a - b|`, reported only
+- `max_rel = max |a - b| / max |a|`, relative to the largest magnitude of the baseline field, must not exceed `--field-tol` (default 1e-9)
+- `rel_l2 = ||a - b|| / ||a||`, relative to the Euclidean norm of the baseline field, must not exceed `--l2-tol` (default 1e-10)
 
-The default tolerances sit several orders of magnitude above the roundoff differences upstream shows between thread counts (below 1e-12, see the next section) and far below the differences a changed formula would give. They are a starting point: an optimisation that reorders sums in the convolution may need a looser `--l2-tol`, and the reason belongs in its pull request.
+The binary output files in `outputs/` are compared the same way, one array per file, read with the type recorded in `outputs/dtypes.json`. For each observable column, `max |a - b| / max |a|` over the rows, relative to the largest magnitude of the baseline column, must not exceed `--obs-tol` (default 1e-9), and the rows must have the same steps. Any NaN or infinity in either set fails, even when both sets have it at the same place, unless `--allow-nonfinite` is given. A dump without fields fails. `--skip-field` leaves a field out, for example `--skip-field id_crack` when a crack state flipping in one element is acceptable.
+
+The report is Markdown on standard output: comparability notes, a timing table, a correctness table with the worst field and the worst observable of each dump, a list of the worst offenders, and warnings. The last line gives the overall result. The exit code is 0 when everything passes, 1 when a check fails, and 2 for usage errors and result sets that are not comparable. `--json` writes the same information as JSON.
+
+The default tolerances are set from measured roundoff: up to 6e-13 between thread counts of upstream (next section), 7e-11 between the fork's `main` and upstream on ARM, and bitwise agreement on the CI runners. A change of 1e-8 in every value fails them, which `selftest_compare.py` checks in CI together with a 1e-13 change that must pass. An optimisation that reorders sums may need a looser tolerance; the value and the reason belong in its pull request.
 
 ## Self-check and determinism
 
-To check the harness itself, upstream was compared with upstream. On the benchmark machine (AMD EPYC Milan, 16 vCPUs, GCC 13.3), two independent smoke runs of upstream at 1, 2, 4, 8 and 16 threads with 3 repetitions each, compared with `compare.py res-a res-b --min-speedup 0.8`, gave median speedups between 0.88 and 1.33 (the smoke runs last 0.06 to 1 s, so a few milliseconds of noise show) and RSS ratios between 0.99 and 1.01. Every field, space-time dump and observable was bitwise identical at the same thread count.
+To check the harness itself, upstream was compared with upstream. On the benchmark machine (AMD EPYC Milan, 16 vCPUs, GCC 13.3), two independent smoke runs of upstream at 1, 2, 4, 8 and 16 threads with 3 repetitions each gave median speedups between 0.88 and 1.33 (the smoke runs last 0.06 to 1 s, so a few milliseconds of noise show) and RSS ratios between 0.99 and 1.01. Every field, space-time dump and observable was bitwise identical at the same thread count.
 
-Upstream is deterministic from run to run at a fixed thread count. Across thread counts, `compare.py res res --cross-threads` on the standard tier found every field, dump and observable of every case bitwise identical between 1, 2, 4, 8 and 16 threads. The large tier is bitwise identical between its lowest and highest thread count too; the 1024x1024 run has only one thread count. At the small smoke sizes some cases are not: compared with 1 thread, `asperity_3d` at 64x16 differs at 16 threads (max_rel 5e-14), `bimaterial_3d` at 32x16 at 16 threads (2e-14), `asperity_restart_3d` at 4, 8 and 16 threads (6e-15), and `rate_state_2d` at 128 elements and `viscoelastic_2d` at 32 elements at every thread count above 1 (4e-13 and 7e-14). These are roundoff differences from a different order of operations; their source in upstream has not been tracked down. A candidate that is bitwise equal to upstream at one thread count therefore need not be at another, and the default tolerances of `compare.py` leave room for this.
+Upstream is deterministic from run to run at a fixed thread count. Across thread counts, `compare.py res res --cross-threads` on the standard tier found every field, dump and observable of every case bitwise identical between 1, 2, 4, 8 and 16 threads. The large tier is bitwise identical between its lowest and highest thread count too; the 1024x1024 run has only one thread count. At the small smoke sizes some cases are not: compared with 1 thread, `asperity_3d` at 64x16 differs at 16 threads (max_rel 5e-14), `bimaterial_3d` at 32x16 at 16 threads (2e-14), `asperity_restart_3d` at 4, 8 and 16 threads (6e-15), and `rate_state_2d` at 128 elements and `viscoelastic_2d` at 32 elements at every thread count above 1 (4e-13 and 7e-14). These are roundoff differences from a different order of operations; their source in upstream has not been tracked down. A candidate that is bitwise equal to upstream at one thread count therefore need not be at another.
 
 ## Baseline results
 
@@ -161,5 +209,5 @@ These came up while porting the upstream programs. None of them is fixed here; `
 - `tests/asperity_3d/test_asperity_restart.cc` is registered as "3D fracture with a circular asperity with restart from 2D", but it pauses and restarts a 3D model. Among the tests, only `tests/bima_fract_3d/test_alu_homa3d_restart.cc` restarts 3D from 2D.
 - The model constructor resets `DataRegister::restart_dir` to `restart_files/`, and the destructor clears the global data register, parameters and computers. Two `SpectralModel` objects therefore cannot overlap in time: creating a new model before destroying the old one leaves the new model with an empty register. A program that pauses and restarts in one process has to destroy the old model first and set `restart_dir` after constructing the new one.
 - `RateAndStateLaw::insertCircularGaussianPerturbation` has its default argument `rel_locs = {0.5, 0.5}` in the `.cc` file only, so C++ callers must pass it.
-- `DataDumper` in `_binary` mode calls `write` once per value.
+- `DataDumper` in `_binary` mode calls `write` once per value, and writes each value in its own type, so the crack state comes out as 32-bit integers next to float64 fields.
 - The 2D cases gain little or nothing from 8 to 16 threads, yet at 16 threads they use 15.6 to 15.9 CPU seconds per second of wall time, so idle OpenMP threads spin.

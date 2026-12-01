@@ -4,8 +4,12 @@
  * @brief  2D mode-III rate-and-state friction along PMMA: steady sliding at
  *         3e-4 is destabilised by a state perturbation at step 5.
  *
- * Physics and parameters follow tests/friction/test_rate_and_state_PMMA.cc
- * (upstream: 512 elements, 20001 steps).
+ * Follows tests/friction/test_rate_and_state_PMMA.cc (512 elements, 20001
+ * steps). Differences:
+ *  - grid and number of steps come from the command line; the standard tier
+ *    runs 256 elements for the test's 20001 steps
+ *  - the test prints the maximum slip rate to stdout every 50 steps; this
+ *    case prints nothing during the run
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"

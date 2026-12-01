@@ -4,9 +4,19 @@
  * @brief  3D mode-III regularized rate-and-state friction: steady sliding at
  *         v0 with a circular Gaussian slip-rate perturbation at step 5.
  *
- * C++ port of examples/python/003-mode-III-RAS-3D (upstream: 128x128, 100
- * steps), with the input file parameters set in code. The perturbation keeps
- * the width it has in the example at 128x128 (0.256 m) at every resolution.
+ * C++ port of examples/python/003-mode-III-RAS-3D (128x128, 100 steps).
+ * Differences:
+ *  - C++ instead of Python, with the parameters of input_rate_and_state.cra
+ *    set in code
+ *  - grid and number of steps come from the command line; as in the example,
+ *    the number of steps caps every mode history
+ *  - the perturbation keeps the width it has in the example at 128x128
+ *    (0.256 m) at every resolution; the example's width in elements is
+ *    Nx/500/dx, which changes with the grid
+ *  - the domain keeps square elements when nz != nx
+ *  - the example writes six ASCII DataDumper files (state variable, friction
+ *    coefficient, frictional strength, three top velocity components) every
+ *    10 steps and plots the result; this case writes none of them
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"

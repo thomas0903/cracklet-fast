@@ -5,8 +5,12 @@
  *         coupled linear cohesive law, a circular asperity ahead of a
  *         right-propagating crack, regularized Coulomb contact.
  *
- * Physics and parameters follow tests/asperity_3d/test_asperity.cc; the grid
- * and the number of steps come from the command line (upstream: 64x16, 600).
+ * Follows tests/asperity_3d/test_asperity.cc (64x16, 600 steps). Differences:
+ *  - grid and number of steps come from the command line; as in the test, the
+ *    number of steps is passed to SpectralModel, which caps every mode
+ *    history at that length
+ *  - the test prints seven values to stdout every 10% of the steps; this case
+ *    prints nothing during the run and logs its observables only with --dump
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"

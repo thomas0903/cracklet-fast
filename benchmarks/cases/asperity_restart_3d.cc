@@ -15,16 +15,33 @@
  *   phase 3  new 3D model restarted from restart_3d/ (restartModel()),
  *            runs the remaining steps
  *
- * Unlike the example, the 3D phases always run the requested number of steps
- * instead of stopping when the crack reaches 55% of the domain. The 2D phase
- * runs on as many threads as the 3D phases. --steps counts the 3D steps only;
- * the 2D phase length depends on --nx (about 0.175 * nx * 100 steps) and is
- * reported as launch_2d_s; solve_s covers phases 2 and 3 including their
- * model construction and restart file I/O.
+ * --steps counts the 3D steps only. The 2D phase length depends on --nx
+ * (about 0.175 * nx * 100 steps) and is reported as launch_2d_s; solve_s
+ * covers phases 2 and 3 including their model construction and restart file
+ * I/O.
+ *
+ * Differences from single_asp_3d.cc:
+ *  - the toughness ratio (3), the asperity position (2.25 Griffith lengths)
+ *    and the loading angle (0) are fixed instead of read from the command line
+ *  - the 3D phase is split in two by the extra 3D pause and restart
+ *  - the 3D phases run the requested number of steps instead of stopping when
+ *    the crack tip reaches 55% of the domain
+ *  - the 2D phase runs on as many threads as the 3D phases (the example tries
+ *    to run it on one thread, but that code compiles away, see README.md)
+ *  - nz may differ from nx/4; the elements stay square
+ *  - without --output: no DataDumper output (the example writes the normal
+ *    velocity jump and the crack state over the whole interface every 10
+ *    steps and an observation-point file every other step), no crack tip
+ *    search every step, and no progress printout
+ * With --output the 3D phases write the example's files and search the crack
+ * tip every step as the example does; phase 3 writes its files with the
+ * suffix _after_restart, since DataDumper would overwrite the phase 2 files.
+ * The progress printout is left out in both modes.
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"
 #include "cohesive_law.hh"
+#include "data_dumper.hh"
 #include "interfacer.hh"
 #include "simulation_driver.hh"
 #include "spectral_model.hh"
@@ -32,7 +49,9 @@
 /* -------------------------------------------------------------------------- */
 
 int main(int argc, char *argv[]) {
-  bench::Options opt = bench::parseOptions(argc, argv, {"asperity_restart_3d", 64, 16, 400});
+  bench::Options defaults{"asperity_restart_3d", 64, 16, 400};
+  defaults.has_output = true;
+  bench::Options opt = bench::parseOptions(argc, argv, defaults);
   bench::Phases phases;
   const UInt nx = opt.nx, nz = opt.nz;
 
@@ -87,6 +106,7 @@ int main(int argc, char *argv[]) {
   UInt probe_x = (asperx - asper_radius) / dx;
   UInt probe_z = asperz / dz;
   UInt probe = opt.index(probe_x, probe_z);
+  UInt x_tip = 0; // crack tip searched every step with --output, as in the example
   bench::ObservableLog log(opt);
   log.column("time", [&] { return model->getTime(); });
   log.column("tip_x_asperity_row", [&] { return Real(model->getCrackTipPosition(0, nx, probe_z)); });
@@ -95,6 +115,15 @@ int main(int argc, char *argv[]) {
   log.column("probe_normal_strength", [&] { return bench::fieldValue(_normal_strength, probe); });
   log.column("probe_normal_jump", [&] { return bench::fieldValue(_normal_displacement_jumps, probe); });
   log.column("max_normal_velocity_jump", [&] { return bench::fieldMax(_normal_velocity_jumps); });
+
+  // Observation points of the example: every 5th element from the asperity
+  // edge over 2.5 Griffith lengths, on four rows between 1.25 and 2 G_length.
+  std::vector<UInt> obs_points;
+  for (Real z : {1.25, 1.5, 1.75, 2.0}) {
+    UInt iz = z * G_length / dz;
+    for (UInt ix = (asperx - asper_radius) / dx; dx * ix < asperx - asper_radius + 2.5 * G_length; ix += 5)
+      obs_points.push_back(iz * nx + ix);
+  }
 
   const UInt pause_step = opt.steps / 2;
   for (UInt phase = 2; phase <= 3; ++phase) {
@@ -115,6 +144,17 @@ int main(int argc, char *argv[]) {
     cohesive_law.initRegularFormulation();
     driver.initConstantLoading(load, psi, phi);
 
+    DataDumper dumper(*model);
+    const std::string suffix = phase == 2 ? "" : "_after_restart";
+    if (opt.output) {
+      dumper.initPointsDumper("mid-points_fields" + suffix + ".cra",
+                              {_interface_tractions, _normal_strength, _normal_displacement_jumps,
+                               _normal_velocity_jumps},
+                              obs_points, _binary);
+      dumper.initDumper("ST_Diagram_nor_velo_jump" + suffix + ".cra", _normal_velocity_jumps, 1.0, 1, 0, _binary);
+      dumper.initDumper("ST_Diagram_id" + suffix + ".cra", _id_crack, 1.0, 1, 0, _binary);
+    }
+
     // The model constructor resets restart_dir, so set it afterwards.
     if (phase == 2) {
       DataRegister::restart_dir = "2d_outputs/restart_files/";
@@ -128,6 +168,13 @@ int main(int argc, char *argv[]) {
     UInt last = phase == 2 ? pause_step : opt.steps;
     for (UInt t = first; t < last; ++t) {
       driver.solveStep();
+      if (opt.output) {
+        x_tip = model->getCrackTipPosition(0, nx);
+        if (t % 10 == 0)
+          dumper.dumpAll();
+        else
+          dumper.dump("mid-points_fields" + suffix + ".cra");
+      }
       log.record(t + 1);
     }
 

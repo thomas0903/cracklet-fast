@@ -13,8 +13,8 @@
  *                             restart files) and for the dumps below
  *   --dump                    write the final fields and the observables
  *   --log-every N             observable interval in steps (default steps/100)
- *   --st-dumps                only cases that support it: also write the binary
- *                             space-time dumps of the upstream program
+ *   --output                  only cases that support it: also write the output
+ *                             files of the upstream program, as it does
  *
  * At exit a case prints one line "[bench] setup_s=... solve_s=... dump_s=..."
  * that benchmarks/run.py records next to the wall time it measures itself.
@@ -56,8 +56,8 @@ struct Options {
   std::string out = "./";
   bool dump = false;
   UInt log_every = 0;
-  bool has_st_dumps = false; // set in the defaults of cases that support --st-dumps
-  bool st_dumps = false;
+  bool has_output = false; // set in the defaults of cases that support --output
+  bool output = false;
 
   bool is3d() const { return nz > 1; }
   UInt index(UInt ix, UInt iz = 0) const { return ix + iz * nx; }
@@ -68,7 +68,7 @@ struct Options {
   os << "usage: bench_" << defaults.name << " [--nx N]"
      << (defaults.is3d() ? " [--nz N]" : "")
      << " [--steps N] [--out DIR] [--dump] [--log-every N]"
-     << (defaults.has_st_dumps ? " [--st-dumps]" : "") << "\n"
+     << (defaults.has_output ? " [--output]" : "") << "\n"
      << "defaults: --nx " << defaults.nx;
   if (defaults.is3d())
     os << " --nz " << defaults.nz;
@@ -109,8 +109,8 @@ inline Options parseOptions(int argc, char *argv[], Options defaults) {
       opt.out = argv[++i];
     else if (arg == "--dump")
       opt.dump = true;
-    else if (arg == "--st-dumps" && defaults.has_st_dumps)
-      opt.st_dumps = true;
+    else if (arg == "--output" && defaults.has_output)
+      opt.output = true;
     else if (arg == "--help" || arg == "-h")
       usage(defaults, 0);
     else

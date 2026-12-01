@@ -13,13 +13,22 @@
  * paper ran it with 2^24 points): homogeneous material, ntim = 0 so every mode
  * keeps its full cut-off history, default beta, tcut 100.
  *
- * With --st-dumps the case also writes the example's binary space-time dumps
+ * With --output the case also writes the example's binary space-time dumps
  * (shear velocity jump and shear strength, every 50 steps once the load ramp
  * has started) through DataDumper, as a production run does.
  *
- * Differences from the example: the step loop advances one step per iteration
- * (the example increments t twice), the progress printout is left out, and the
- * domain keeps square elements when nz != nx.
+ * Differences from the example:
+ *  - the example increments t twice per loop iteration, so it runs
+ *    nb_time_steps/2 solver steps; this case runs one solver step per
+ *    iteration, so its 2000 steps are 2000 solver steps (the example run with
+ *    nb_time_steps = 4000)
+ *  - for the same reason the load here ramps from 1e6 to 3e6 as intended,
+ *    where the example as written reaches 2e6, and the space-time dumps come
+ *    every 50 solver steps instead of every 25
+ *  - grid and number of steps come from the command line; the contact map is
+ *    resampled, and the domain keeps square elements when nz != nx
+ *  - the example prints progress every 1% of the steps (a division by zero
+ *    below 100 steps); this case prints nothing during the run
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"
@@ -75,7 +84,7 @@ void createSineLoading(std::vector<Real> &loading, UInt nx, UInt nz, Real min) {
 
 int main(int argc, char *argv[]) {
   bench::Options defaults{"rough_surface_3d", 128, 128, 400};
-  defaults.has_st_dumps = true;
+  defaults.has_output = true;
   bench::Options opt = bench::parseOptions(argc, argv, defaults);
   bench::Phases phases;
   const UInt nx = opt.nx, nz = opt.nz;
@@ -112,7 +121,7 @@ int main(int argc, char *argv[]) {
   driver.initConstantLoading(tau0, psi, phi);
 
   DataDumper dumper(model);
-  if (opt.st_dumps) {
+  if (opt.output) {
     dumper.initDumper("ST_Diagram_shear_velocity_jump.cra", _shear_velocity_jumps, 1.0, 1, 0, _binary);
     dumper.initDumper("ST_Diagram_shear_strength.cra", _shear_strength, 1.0, 1, 0, _binary);
   }
@@ -139,7 +148,7 @@ int main(int argc, char *argv[]) {
   for (UInt t = 0; t < opt.steps; ++t) {
     driver.solveStep();
     if (t > 0.1 * opt.steps) {
-      if (opt.st_dumps && t % 50 == 0)
+      if (opt.output && t % 50 == 0)
         dumper.dumpAll();
       model.incrementLoad(dtau, 0);
     }

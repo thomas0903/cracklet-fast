@@ -4,11 +4,17 @@
  * @brief  2D fracture with the viscoelastic coupled cohesive law under a
  *         far-field load ramped every step, regularized Coulomb contact.
  *
- * Physics and parameters follow
- * tests/cohesive_law_viscoelastic/test_cohesive_viscoelastic.cc with
- * input_viscoelastic.cra set in code (upstream: 8 elements, 10000 steps). The
- * load ramp is per step, as upstream, so a finer grid sees a faster ramp in
- * physical time.
+ * Follows tests/cohesive_law_viscoelastic/test_cohesive_viscoelastic.cc
+ * (8 elements, 10000 steps). Differences:
+ *  - grid and number of steps come from the command line, and the
+ *    parameters of input_viscoelastic.cra are set in code
+ *  - the load ramp is per step, as in the test, so a finer grid sees a faster
+ *    ramp in physical time
+ *  - the test calls setLoadingCase with its default write=true every step,
+ *    which appends the loading to Simulation_Summary.cra and Parameters.cra
+ *    (flushed each time); this case passes write=false
+ *  - the test writes the crack state (text, DataDumper) and prints to stdout
+ *    every 100 steps; this case does neither
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"

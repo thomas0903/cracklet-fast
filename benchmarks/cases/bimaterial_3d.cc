@@ -5,10 +5,14 @@
  *         centred through crack, coupled cohesive law, regularized Coulomb
  *         contact.
  *
- * Physics and parameters follow tests/bima_fract_3d/test_alu_homa3d.cc
- * (upstream: 16x8, 200 steps). The seed crack is kept at 1/8 of the domain
- * length, which is 2 elements at the upstream resolution, so that refining the
- * grid does not shrink it.
+ * Follows tests/bima_fract_3d/test_alu_homa3d.cc (16x8, 200 steps).
+ * Differences:
+ *  - grid and number of steps come from the command line; as in the test, the
+ *    number of steps caps every mode history
+ *  - the seed crack is 1/8 of the domain length, which is the test's 2
+ *    elements at 16x8, so that refining the grid does not shrink it
+ *  - the test prints seven values to stdout every 10% of the steps; this case
+ *    prints nothing during the run
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"

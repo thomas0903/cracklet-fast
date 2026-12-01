@@ -5,8 +5,13 @@
  *         centred crack, coupled cohesive law, regularized Coulomb contact,
  *         fracture, friction and radiated energy integrators.
  *
- * Physics and parameters follow tests/bima_fract/test_bima_fract.cc
- * (upstream: 2048 elements, 3500 steps).
+ * Follows tests/bima_fract/test_bima_fract.cc (2048 elements, 3500 steps).
+ * Differences:
+ *  - grid and number of steps come from the command line; as in the test, the
+ *    number of steps caps every mode history
+ *  - the test writes the integrators to energetics.cra (text, DataDumper) and
+ *    prints eight values to stdout every 1% of the steps; this case does
+ *    neither
  */
 /* -------------------------------------------------------------------------- */
 #include "bench_common.hh"

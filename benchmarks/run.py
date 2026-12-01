@@ -11,7 +11,7 @@ Output directory layout:
     results.json                 machine, build, settings, runs, summary, dumps
     summary.md                   median wall time and peak RSS table
     dumps/<case>/<size>/t<N>/    fields/*.f64 + *.json, observables.txt,
-                                 st/ (binary space-time dumps, if the case writes them)
+                                 outputs/ (binary output files, if the case writes them)
     logs/                        stdout of every run
 
 Python 3.8+ standard library only (numpy is needed by compare.py, not here).
@@ -35,6 +35,7 @@ from pathlib import Path
 CASES = [
     "asperity_3d",
     "asperity_restart_3d",
+    "asperity_restart_3d_output",
     "bimaterial_3d",
     "rate_state_3d",
     "rough_surface_3d",
@@ -56,6 +57,7 @@ TIERS = {
     "smoke": {
         "asperity_3d": [(64, 16, 100)],
         "asperity_restart_3d": [(64, 16, 100)],
+        "asperity_restart_3d_output": [(64, 16, 100)],
         "bimaterial_3d": [(32, 16, 100)],
         "rate_state_3d": [(32, 32, 50)],
         "rough_surface_3d": [(32, 32, 100)],
@@ -66,6 +68,7 @@ TIERS = {
     "standard": {
         "asperity_3d": [(256, 64, 600)],
         "asperity_restart_3d": [(256, 64, 400)],
+        "asperity_restart_3d_output": [(256, 64, 400, (1, 4, 16))],
         "bimaterial_3d": [(128, 128, 400)],
         "rate_state_3d": [(128, 128, 400)],
         "rough_surface_3d": [(256, 256, 2000, (1, 4, 16))],
@@ -85,8 +88,22 @@ TIERS = {
 }
 
 # Extra arguments for every run of a case. rough_surface_3d writes the binary
-# space-time dumps of a production run, so they are part of its timing.
-CASE_ARGS = {"rough_surface_3d": ["--st-dumps"]}
+# space-time dumps of a production run, so they are part of its timing, and
+# asperity_restart_3d_output is asperity_restart_3d with the output of its
+# upstream example.
+CASE_ARGS = {"rough_surface_3d": ["--output"], "asperity_restart_3d_output": ["--output"]}
+CASE_EXECUTABLE = {"asperity_restart_3d_output": "asperity_restart_3d"}
+# Binary output files a case writes besides its field dump, with their numpy
+# dtype (DataDumper writes each value in its own type: Real fields as float64,
+# the crack state as 32-bit unsigned integers). Dump runs keep them in outputs/
+# with a dtypes.json for compare.py.
+CASE_OUTPUTS = {"rough_surface_3d": {"ST_*.cra": "<f8"},
+                "asperity_restart_3d_output": {"ST_Diagram_id*.cra": "<u4", "ST_Diagram_nor_velo_jump*.cra": "<f8",
+                                               "mid-points_fields*.cra": "<f8"}}
+
+# Build and machine properties a resumed run must share with the first session.
+RESUME_KEYS = {"build": ["compiler_version", "build_type", "cxx_flags", "multi_threaded", "cracklet_source"],
+               "machine": ["cpu_model", "logical_cpus", "usable_cpus"]}
 
 DEFAULT_THREADS = [1, 2, 4, 8, 16]
 BENCH_LINE = re.compile(r"^\[bench\](.*)$", re.MULTILINE)
@@ -145,8 +162,40 @@ def os_name():
     return platform.platform()
 
 
+def read_first_line(path):
+    try:
+        return Path(path).read_text().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return None
+
+
+def transparent_hugepages():
+    """Selected values of the THP settings, e.g. {'enabled': 'madvise', 'defrag': 'madvise'}."""
+    values = {}
+    for key in ("enabled", "defrag"):
+        line = read_first_line(f"/sys/kernel/mm/transparent_hugepage/{key}")
+        m = re.search(r"\[(\w+)\]", line or "")
+        if m:
+            values[key] = m.group(1)
+    return values or None
+
+
+def smt():
+    control = read_first_line("/sys/devices/system/cpu/smt/control")
+    siblings = read_first_line("/sys/devices/system/cpu/cpu0/topology/thread_siblings_list")
+    if control is None and siblings is None:
+        return None
+    threads = len(re.split(r"[,-]", siblings)) if siblings else None
+    if siblings and "-" in siblings:
+        lo, hi = siblings.split("-")
+        threads = int(hi) - int(lo) + 1
+    return {"control": control, "threads_per_core": threads}
+
+
 def machine_info():
     return {
+        "transparent_hugepages": transparent_hugepages(),
+        "smt": smt(),
         "cpu_model": cpu_model(),
         "logical_cpus": os.cpu_count(),
         "usable_cpus": usable_cpus(),
@@ -182,6 +231,41 @@ def git_info(directory):
     return {"commit": commit, "dirty": bool(status) if status is not None else None}
 
 
+def library_versions(executable):
+    """Path and version of the FFTW, GSL and OpenMP runtime libraries the cases load."""
+    if sys.platform == "darwin":
+        listing = command_output(["otool", "-L", str(executable)]) or ""
+        paths = re.findall(r"^\s+(\S+)", listing, re.MULTILINE)
+    else:
+        listing = command_output(["ldd", str(executable)]) or ""
+        paths = re.findall(r"=>\s+(\S+)", listing)
+    libraries = {}
+    for name in ("fftw3", "fftw3_omp", "gsl", "gomp", "omp"):
+        for path in paths:
+            if re.search(rf"/lib{name}[.-]", path):
+                entry = {"file": Path(os.path.realpath(path)).name}
+                version = None
+                try:
+                    import ctypes
+                    lib = ctypes.CDLL(path)
+                    if name == "fftw3":
+                        version = (ctypes.c_char * 64).in_dll(lib, "fftw_version").value.decode()
+                    elif name == "gsl":
+                        version = ctypes.c_char_p.in_dll(lib, "gsl_version").value.decode()
+                except (OSError, ValueError):
+                    pass
+                owner = command_output(["dpkg-query", "-S", os.path.realpath(path)])
+                if owner:
+                    package = owner.split(":")[0]
+                    entry["package"] = f"{package} " + (command_output(
+                        ["dpkg-query", "-W", "-f", "${Version}", package]) or "")
+                if version:
+                    entry["version"] = version
+                libraries[name] = entry
+                break
+    return libraries
+
+
 def build_info(case_dir):
     """Compiler, flags and source commit of the cRacklet library the cases link to."""
     info = {"case_dir": case_dir.name}
@@ -210,6 +294,7 @@ def build_info(case_dir):
             bench_cache.get("CMAKE_CXX_FLAGS", ""),
             bench_cache.get(f"CMAKE_CXX_FLAGS_{bench_cache.get('CMAKE_BUILD_TYPE', '').upper()}", "")])).strip(),
         "cracklet_source": git_info(lib_cache.get("cRacklet_SOURCE_DIR")),
+        "libraries": library_versions(case_dir / "bench_asperity_3d"),
     })
     return info
 
@@ -217,11 +302,39 @@ def build_info(case_dir):
 # --------------------------------------------------------------------------
 # Running one process
 # --------------------------------------------------------------------------
+def cpu_check(threads, user_s, sys_s, wall_s):
+    """None when the CPU time of a run fits its thread count, else what is wrong.
+
+    More CPU seconds per wall second than 1.25 x threads means OMP_NUM_THREADS
+    did not reach the case; for more than one thread, fewer than
+    max(1.5, 0.3 x threads) means the threads did not run (or the machine was
+    busy). The committed upstream runs stay above 0.6 x threads.
+    """
+    if wall_s <= 0:
+        return None
+    ratio = (user_s + sys_s) / wall_s
+    if ratio > 1.25 * threads + 0.5 / wall_s:
+        return "too_high"
+    if threads > 1 and ratio < max(1.5, 0.3 * threads):
+        return "too_low"
+    return None
+
+
+def steal_jiffies():
+    """Machine-wide steal time in clock ticks from /proc/stat (None where unavailable)."""
+    try:
+        fields = Path("/proc/stat").read_text().splitlines()[0].split()
+        return int(fields[8]) if fields[0] == "cpu" and len(fields) > 8 else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def measure(cmd, cwd, env, log_path, timeout):
     """Run cmd once; wall time from start to exit, peak RSS and CPU time from os.wait4."""
     with open(log_path, "wb") as log:
         load = os.getloadavg()[0]
         started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        steal_before = steal_jiffies()
         start = time.perf_counter()
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
         timer = threading.Timer(timeout, proc.kill) if timeout else None
@@ -229,6 +342,7 @@ def measure(cmd, cwd, env, log_path, timeout):
             timer.start()
         _, status, rusage = os.wait4(proc.pid, 0)
         wall = time.perf_counter() - start
+        steal_after = steal_jiffies()
         if timer:
             timer.cancel()
     proc.returncode = os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status)
@@ -242,6 +356,11 @@ def measure(cmd, cwd, env, log_path, timeout):
         "returncode": proc.returncode,
         "loadavg_1min_before": load,
         "started_utc": started,
+        # Machine-wide CPU seconds stolen by the hypervisor during the run.
+        "steal_s": (steal_after - steal_before) / os.sysconf("SC_CLK_TCK")
+        if steal_before is not None and steal_after is not None else None,
+        # The OpenMP environment as the case saw it (inside any prefix command).
+        "env": {k: v for k, v in env.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))},
     }
 
 
@@ -266,12 +385,11 @@ def run_process(cmd, cwd, threads, log_path, timeout, prefix):
                    "returncode": status or 1, "loadavg_1min_before": None}
     else:
         rec = measure(cmd, cwd, env, log_path, timeout)
-    # More CPU time than the thread count allows means OMP_NUM_THREADS did not
-    # reach the case.
-    if rec["wall_s"] > 0 and (rec["user_s"] + rec["sys_s"]) > 1.25 * threads * rec["wall_s"] + 0.5:
-        print(f"run.py: warning: {cmd[0]} used {rec['user_s'] + rec['sys_s']:.1f} s CPU in "
-              f"{rec['wall_s']:.1f} s with {threads} thread(s)", flush=True)
-        rec["cpu_exceeds_threads"] = True
+    rec["cpu_check"] = cpu_check(threads, rec["user_s"], rec["sys_s"], rec["wall_s"])
+    if rec["cpu_check"] and rec["returncode"] == 0:
+        print(f"run.py: warning: CPU time check {rec['cpu_check']}: {Path(cmd[0]).name} used "
+              f"{rec['user_s'] + rec['sys_s']:.1f} s CPU in {rec['wall_s']:.1f} s with {threads} thread(s)",
+              flush=True)
     rec["phases"] = {}
     if Path(log_path).exists():
         match = BENCH_LINE.findall(Path(log_path).read_text(errors="replace"))
@@ -385,6 +503,12 @@ def main():
     p.add_argument("--cases", default="all", help="comma separated case names (default: all in the tier)")
     p.add_argument("--threads", help="comma separated thread counts (default: 1,2,4,8,16 up to the core count)")
     p.add_argument("--reps", type=int, default=3, help="timing repetitions (default 3)")
+    p.add_argument("--reps-top", type=int, default=5,
+                   help="timing repetitions at the highest thread count of each case and size, where "
+                        "run-to-run spread is largest (default 5, never fewer than --reps)")
+    p.add_argument("--session", default="",
+                   help="name of this measuring session; give upstream and candidate runs timed together "
+                        "the same name so that compare.py knows (default: a name from the start time)")
     p.add_argument("--dump-threads", default="minmax",
                    help="thread counts that get a field dump run: minmax (default), all, none, or a list")
     p.add_argument("--label", default="", help="free text stored in results.json, e.g. 'upstream'")
@@ -413,8 +537,14 @@ def main():
             if ts:
                 configs.append((c, nx, nz, steps, ts, select_dump_threads(args.dump_threads, ts)))
 
-    n_runs = sum(len(ts) * args.reps + len(ds) for *_, ts, ds in configs)
-    print(f"tier {args.tier}: {len(configs)} case sizes, {args.reps} reps, {n_runs} runs")
+    reps_top = max(args.reps, args.reps_top)
+
+    def reps_at(t, ts):
+        return reps_top if t == max(ts) else args.reps
+
+    n_runs = sum(sum(reps_at(t, ts) for t in ts) + len(ds) for *_, ts, ds in configs)
+    print(f"tier {args.tier}: {len(configs)} case sizes, {args.reps} reps ({reps_top} at the highest "
+          f"thread count), {n_runs} runs")
     for c, nx, nz, steps, ts, ds in configs:
         print(f"  {c:22s} {size_label(nx, nz, steps):16s} threads {ts}, dumps at {ds or 'none'}")
     if args.dry_run:
@@ -431,33 +561,51 @@ def main():
     for d in (work, logs):
         d.mkdir(parents=True, exist_ok=True)
 
-    results = {
-        "schema": 1,
-        "label": args.label,
-        "tier": args.tier,
-        "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    session = {
+        "session": args.session or f"session-{now}",
+        "started_utc": now,
+        "ended_utc": now,
         "machine": machine_info(),
         "build": build_info(case_dir),
         "harness": git_info(Path(__file__).resolve().parent),
         "settings": {
-            "threads": threads, "reps": args.reps, "dump_threads": args.dump_threads,
+            "threads": threads, "reps": args.reps, "reps_top": reps_top, "dump_threads": args.dump_threads,
+            "exclusive_prefix": bool(args.exclusive_prefix), "shared_prefix": bool(args.shared_prefix),
             "omp_env": {k: v for k, v in os.environ.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))
                         and k != "OMP_NUM_THREADS"},
         },
-        "runs": [], "summary": [], "dumps": [],
     }
+    # The top-level machine, build, harness and settings are those of the first
+    # session; every session keeps its own copy in "sessions".
+    results = {"schema": 2, "label": args.label, "tier": args.tier, "created_utc": now,
+               **{k: session[k] for k in ("machine", "build", "harness", "settings")},
+               "sessions": [session], "runs": [], "summary": [], "dumps": []}
     if previous:
-        # Keep the original metadata; the resumed part must use the same build.
-        for key in ("created_utc", "machine", "build", "harness", "settings"):
-            results[key] = previous[key]
-        results["settings"]["reps"] = args.reps
-        results["resumed_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        first = previous.get("sessions", [previous])[0]
+        changed = [f"{section} {key}: was {first[section].get(key)!r}, now {session[section].get(key)!r}"
+                   for section, keys in RESUME_KEYS.items() for key in keys
+                   if key in first.get(section, {}) and key in session[section]
+                   and first[section][key] != session[section][key]]
+        if changed:
+            sys.exit("run.py: refusing to resume, the build or machine changed since the first session:\n  "
+                     + "\n  ".join(changed))
+        for key in ("label", "created_utc", "machine", "build", "harness", "settings"):
+            results[key] = previous.get(key, results[key])
+        results["settings"]["reps"] = max(args.reps, results["settings"].get("reps", 0))
+        results["settings"]["reps_top"] = max(reps_top, results["settings"].get("reps_top", 0))
+        results["sessions"] = previous.get("sessions") or [{
+            "session": f"session-{previous.get('created_utc')}", "started_utc": previous.get("created_utc"),
+            "ended_utc": previous.get("resumed_utc"), "machine": previous["machine"],
+            "build": previous["build"], "harness": previous.get("harness"), "settings": previous["settings"]}]
+        results["sessions"].append(session)
         results["runs"] = [r for r in previous["runs"] if r["returncode"] == 0]
         results["dumps"] = [d for d in previous["dumps"] if d["returncode"] == 0]
     done_runs = {(r["case"], r["size"], r["threads"], r["rep"]) for r in results["runs"]}
     done_dumps = {(d["case"], d["size"], d["threads"]) for d in results["dumps"]}
 
     def write_results():
+        session["ended_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         results["summary"] = summarise(results["runs"])
         tmp = out / "results.json.tmp"
         tmp.write_text(json.dumps(results, indent=1) + "\n")
@@ -468,7 +616,8 @@ def main():
         run_dir = work / f"{case}-{size_label(nx, nz, steps)}-t{t}-{tag}"
         shutil.rmtree(run_dir, ignore_errors=True)
         run_dir.mkdir()
-        cmd = [str(case_dir / f"bench_{case}"), "--nx", str(nx), "--steps", str(steps), "--out", str(run_dir)]
+        executable = case_dir / f"bench_{CASE_EXECUTABLE.get(case, case)}"
+        cmd = [str(executable), "--nx", str(nx), "--steps", str(steps), "--out", str(run_dir)]
         if nz > 1:
             cmd += ["--nz", str(nz)]
         cmd += CASE_ARGS.get(case, [])
@@ -496,21 +645,23 @@ def main():
             for name in ("fields", "observables.txt", "case.json"):
                 if (run_dir / name).exists():
                     shutil.move(str(run_dir / name), str(dest / name))
-            st_files = sorted(run_dir.glob("ST_*.cra"))
-            if st_files:
-                (dest / "st").mkdir()
-                for f in st_files:
-                    shutil.move(str(f), str(dest / "st" / f.name))
+            dtypes = {f.name: dtype for pattern, dtype in CASE_OUTPUTS.get(case, {}).items()
+                      for f in run_dir.glob(pattern)}
+            if dtypes:
+                (dest / "outputs").mkdir()
+                for name in dtypes:
+                    shutil.move(str(run_dir / name), str(dest / "outputs" / name))
+                (dest / "outputs" / "dtypes.json").write_text(json.dumps(dtypes, indent=1) + "\n")
             shutil.rmtree(run_dir)
             rec["dir"] = str(dest.relative_to(out))
             results["dumps"].append(rec)
             write_results()
 
     # Timing runs, repetitions interleaved so slow drifts spread over all configs.
-    for rep in range(args.reps):
+    for rep in range(reps_top):
         for case, nx, nz, steps, run_threads, _ in configs:
             for t in run_threads:
-                if (case, size_label(nx, nz, steps), t, rep) in done_runs:
+                if rep >= reps_at(t, run_threads) or (case, size_label(nx, nz, steps), t, rep) in done_runs:
                     continue
                 rec, run_dir = execute(case, nx, nz, steps, t, f"rep{rep}", False)
                 shutil.rmtree(run_dir)
