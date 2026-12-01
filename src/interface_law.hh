@@ -34,6 +34,7 @@
 #include "crack_profile.hh"
 #include "data_register.hh"
 #include <iostream>
+#include <limits>
 #if defined (_OPENMP)
 #include <omp.h>
 #endif
@@ -80,18 +81,63 @@ public:
   /* ------------------------------------------------------------------------ */
 protected:
 
-  /// The point loops of the built-in cohesive laws run on several threads
-  /// only from this many interface points on. Below it, waking the threads
-  /// can cost more than the loop itself. Measured on the 3D asperity case on
-  /// a 16-core x86-64 machine: from 4096 points on, the update inside a time
-  /// step is faster on 2, 4 and 16 threads than on one.
+  /** When the point loops of the built-in cohesive laws (CohesiveLaw,
+      CohesiveLawViscoelastic) run on several threads: on a team of four
+      threads or more from min_points_for_threads points on, never on a team
+      of two or three threads.
+
+      Measured on the 3D asperity case on a 16-core x86-64 machine (EPYC
+      Milan, GCC 13.3, default OMP_WAIT_POLICY), median over 200 to 300 time
+      steps of computeInterfaceFields inside the steps, serial against
+      threaded, both at the same team size, in ms:
+
+        points    2 threads     3 threads     4 threads     16 threads
+        2048      0.060/0.071   0.066/0.047   0.065/0.042   0.069/0.026
+        4096      0.109/0.076   0.118/0.079   0.123/0.068   0.125/0.039
+        8192      0.213/0.154   0.209/0.161   0.206/0.150   0.207/0.066
+        16384     0.356/0.240   0.350/0.360   0.339/0.291   0.327/0.134
+        65536     1.347/0.769   1.272/0.642   1.309/0.501   1.282/0.410
+
+      A cohesive point costs about 10 ns, as little as moving its data to
+      the cache of another core, so a small team gains little and how much
+      depends on where the operating system puts the threads: another run
+      measured 2 threads 45% slower than serial at 8192 points and 50% slower
+      at 16384. Teams of four threads or more won in every run. The rest of
+      the time step will change (faster convolution, more threaded parts),
+      so the rule is kept on the side that has not lost. The viscoelastic
+      law follows it too: before the load reaches the strength its points
+      cost the same as those of CohesiveLaw. */
   static constexpr UInt min_points_for_threads = 4096;
+  static constexpr UInt min_points_for_small_teams = std::numeric_limits<UInt>::max();
+
+  /** True when a loop over n_points interface points should run on the
+      threads of the next parallel region (omp_get_max_threads() of them): a
+      team of four threads or more from min_points_large_team points on, a
+      team of two or three threads from min_points_small_team points on. */
+  static inline bool useThreadsFor(UInt n_points, UInt min_points_small_team,
+                                   UInt min_points_large_team);
 
   /** Contiguous block [begin, end) of the n_points interface points handled
       by the calling thread: blocks of equal size in thread order inside a
       parallel region, all points outside of one. */
   static inline void getPointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end);
 };
+
+/* -------------------------------------------------------------------------- */
+inline bool InterfaceLaw::useThreadsFor(UInt n_points, UInt min_points_small_team,
+                                        UInt min_points_large_team) {
+#if defined (_OPENMP)
+  int team_size = omp_get_max_threads();
+  if (team_size < 2)
+    return false;
+  return n_points >= (team_size < 4 ? min_points_small_team : min_points_large_team);
+#else
+  (void)n_points;
+  (void)min_points_small_team;
+  (void)min_points_large_team;
+  return false;
+#endif
+}
 
 /* -------------------------------------------------------------------------- */
 inline void InterfaceLaw::getPointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {

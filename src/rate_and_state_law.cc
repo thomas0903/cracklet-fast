@@ -229,7 +229,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
   // its time step or that fails is solved again in the serial loop below, in
   // element order, so that warnings and errors come out as with a serial loop.
 #if defined (_OPENMP)
-#pragma omp parallel for schedule(static) if (n_ele >= min_elements_for_threads)
+#pragma omp parallel for schedule(static) if (useThreadsFor(n_ele, min_elements_for_small_teams, min_elements_for_threads))
 #endif
   for (UInt i = 0; i < n_ele; ++i) {
     bool report_needed = false;
@@ -428,7 +428,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
   bool pass_succeeded = false;
 
 #if defined (_OPENMP)
-#pragma omp parallel if (n_ele >= min_elements_for_threads)
+#pragma omp parallel if (useThreadsFor(n_ele, min_elements_for_small_teams, min_elements_for_threads))
 #endif
   {
     // Outer loop: refine the internal time step over the entire interface

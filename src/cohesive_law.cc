@@ -164,7 +164,7 @@ void CohesiveLaw::updateInterfaceConditions() {
   // points can be updated in any order. Each thread takes one block of points
   // and runs both steps on it, so no thread waits for another in between.
 #if defined (_OPENMP)
-#pragma omp parallel if (n_points >= min_points_for_threads)
+#pragma omp parallel if (useThreadsFor(n_points, min_points_for_small_teams, min_points_for_threads))
 #endif
   {
     UInt begin, end;
