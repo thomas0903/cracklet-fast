@@ -41,7 +41,9 @@ add_cracklet_simulation(mode_III_rate_and_state mode_III_rate_and_state.cc)
 add_cracklet_simulation(travelling_pulse travelling_pulse.cc)
 copy_input_file(input_pulse_PMMA.dat)
 
-add_cracklet_simulation(mode_II_slip_weakening mode_II_slip_weakening.cc)
+add_cracklet_simulation(mode_II_slip_weakening mode_II_slip_weakening.cc
+  NU_TOP 35
+  NU_BOT 35)
 
 add_cracklet_simulation(mode_III_slip_weakening mode_III_slip_weakening.cc)
 
@@ -52,3 +54,11 @@ add_cracklet_simulation(rate_and_state_hybrid_symplectic rate_and_state_hybrid_s
 copy_input_file(input_rate_and_state.cra)
 copy_input_file(noise_field_1000.dat)
 copy_input_file(noise_field_2000.dat)
+
+add_cracklet_simulation(mode_III_dual_slip_weakening mode_III_dual_slip_weakening.cc)
+
+add_cracklet_simulation(mode_III_multi_slip_weakening mode_III_multi_slip_weakening.cc)
+
+add_cracklet_simulation(mode_III_restrengthening_slip_weakening mode_III_restrengthening_slip_weakening.cc)
+
+add_cracklet_simulation(mode_III_exponential_slip_weakening mode_III_exponential_slip_weakening.cc)

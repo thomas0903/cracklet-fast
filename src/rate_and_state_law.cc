@@ -139,7 +139,15 @@ void RateAndStateLaw::saveV0() {
   }
 }
 /* -------------------------------------------------------------------------- */
-void RateAndStateLaw::initInterfaceConditions() { computeSteadyStateSliding(); }
+void RateAndStateLaw::initInterfaceConditions() {
+
+  if (this->formulation == nullptr)
+    cRacklet::error("The rate and state formulation has not been initialized!");
+  else if (this->state_evol == nullptr)
+    cRacklet::error("The evolution law has not been initialized!");
+
+  computeSteadyStateSliding();
+}
 
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::computeSteadyStateSliding() {
@@ -418,8 +426,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
           friction_residual =
               normalized_stress - cf[element_idx] - impedance_damping;
 
-          if (!std::isfinite(friction_residual) ||
-              !std::isfinite(slip_rate)) {
+          if (!std::isfinite(friction_residual) || !std::isfinite(slip_rate)) {
             std::stringstream msg;
             msg << "Non-finite value in the rate and state solver! Element: "
                 << element_idx << " slip_rate=" << slip_rate
@@ -712,8 +719,10 @@ void RateAndStateLaw::insertCircularGaussianPerturbation(
     }
   }
   std::cout << "Perturbation added to the state variable field" << std::endl;
-  std::cout << "Max value of phi: " << (*std::max_element(phi.begin(), phi.end())) << std::endl;
-  std::cout << "Min value of phi: " << (*std::min_element(phi.begin(), phi.end())) << std::endl;
+  std::cout << "Max value of phi: "
+            << (*std::max_element(phi.begin(), phi.end())) << std::endl;
+  std::cout << "Min value of phi: "
+            << (*std::min_element(phi.begin(), phi.end())) << std::endl;
 }
 
 /* --------------------------------------------------------------------------
@@ -740,8 +749,10 @@ void RateAndStateLaw::insertCircularGaussianPerturbationState(
     }
   }
   std::cout << "Perturbation added to the state variable field" << std::endl;
-  std::cout << "Max value of phi: " << (*std::max_element(phi.begin(), phi.end())) << std::endl;
-  std::cout << "Min value of phi: " << (*std::min_element(phi.begin(), phi.end())) << std::endl;
+  std::cout << "Max value of phi: "
+            << (*std::max_element(phi.begin(), phi.end())) << std::endl;
+  std::cout << "Min value of phi: "
+            << (*std::min_element(phi.begin(), phi.end())) << std::endl;
 }
 
 /* --------------------------------------------------------------------------
