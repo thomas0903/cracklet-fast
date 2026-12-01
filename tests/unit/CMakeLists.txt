@@ -26,6 +26,9 @@ target_link_libraries(unit_tests PRIVATE
 )
 
 copy_kernel_files(33 FALSE)
+copy_kernel_files(35 FALSE)
+copy_kernel_files(33 TRUE)
+copy_kernel_files(35 TRUE)
 
 include(GoogleTest)
 gtest_discover_tests(unit_tests
