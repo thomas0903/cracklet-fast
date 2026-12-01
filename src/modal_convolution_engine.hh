@@ -207,8 +207,6 @@ private:
   void sweepPastSamples(UInt mode, UInt block_start, UInt first_lane);
   // Add to lane h the terms of the samples pushed since block_start (lags 0..h)
   void completeLane(UInt mode, UInt block_start, UInt h);
-  // Add the terms of one history entry, weighted by the kernel entries at lag, to a lane
-  void addTerms(UInt mode, const Real * entry, UInt lag, Real * lane) const;
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
 

@@ -71,6 +71,39 @@ inline UInt entryAtLag(UInt newest, UInt d, UInt N) {
   return newest >= d ? newest - d : newest + N - d;
 }
 
+// The three components of a history entry seen by the convolutions
+struct RotatedEntry {
+  Real L_re, L_im, n_re, n_im, T_re, T_im;
+};
+inline RotatedEntry rotate(const Real * entry, Real c, Real s) {
+  RotatedEntry u;
+  project<Component::along>(entry, c, s, u.L_re, u.L_im);
+  project<Component::normal>(entry, c, s, u.n_re, u.n_im);
+  project<Component::across>(entry, c, s, u.T_re, u.T_im);
+  return u;
+}
+
+// Add the terms of one entry, weighted by the kernel entries at lag, to one
+// lane of partial sums (lane[2*convolution] real part, lane[2*convolution+1] imaginary part)
+inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, UInt lag,
+                     Real * lane) {
+  using Engine = ModalConvolutionEngine;
+  const Real K11 = kernel_rows[Engine::_h11][lag];
+  const Real K12 = kernel_rows[Engine::_h12][lag];
+  const Real K22 = kernel_rows[Engine::_h22][lag];
+  const Real K33 = kernel_rows[Engine::_h33][lag];
+  lane[2 * Engine::_h11_uL] += K11 * u.L_re;
+  lane[2 * Engine::_h11_uL + 1] += K11 * u.L_im;
+  lane[2 * Engine::_h12_uL] += K12 * u.L_re;
+  lane[2 * Engine::_h12_uL + 1] += K12 * u.L_im;
+  lane[2 * Engine::_h12_u2] += K12 * u.n_re;
+  lane[2 * Engine::_h12_u2 + 1] += K12 * u.n_im;
+  lane[2 * Engine::_h22_u2] += K22 * u.n_re;
+  lane[2 * Engine::_h22_u2 + 1] += K22 * u.n_im;
+  lane[2 * Engine::_h33_uT] += K33 * u.T_re;
+  lane[2 * Engine::_h33_uT + 1] += K33 * u.T_im;
+}
+
 } // namespace
 
 /* -------------------------------------------------------------------------- */
@@ -394,12 +427,16 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   const UInt nb_common_lags = (N > B) ? std::min(block_start, N - B) : 0;
   modalConvolutionSweep(ring, N, newest, nb_common_lags, rows.k, c, s, sums);
 
-  // The remaining lags (at most B-1), lane by lane
-  for (UInt l = first_lane; l < B; ++l) {
-    const UInt nb_lags = (l + 1 < N) ? std::min(block_start, N - 1 - l) : 0;
-    for (UInt d = nb_common_lags; d < nb_lags; ++d)
-      addTerms(mode, ring + (Idx)entry_size * entryAtLag(newest, d, N), l + 1 + d,
-               sums + l * nb_streams);
+  // The remaining lags (at most B-1) are only within the history length for
+  // the lanes l <= N-2-d. Each lane still receives its terms in order of lag.
+  const UInt nb_lags = std::min(block_start, N - 1);
+  for (UInt d = nb_common_lags; d < nb_lags; ++d) {
+    const UInt last_lane = std::min(B - 1, N - 2 - d);
+    if (last_lane < first_lane)
+      continue;
+    const RotatedEntry u = rotate(ring + (Idx)entry_size * entryAtLag(newest, d, N), c, s);
+    for (UInt l = first_lane; l <= last_lane; ++l)
+      addTerms(u, rows.k, l + 1 + d, sums + l * nb_streams);
   }
 
   // Lanes before first_lane are not needed any more (outputs already read)
@@ -411,37 +448,14 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
 
   const UInt N = history_length[mode];
   const Real * ring = historyOf(mode);
+  const Real c = cos_angle[mode];
+  const Real s = sin_angle[mode];
+  const KernelRows rows = kernelRows(mode);
   Real * lane = pendingOf(mode) + h * nb_streams;
   // Samples block_start+1+i of the block, oldest first, with lag h-i at most N-1
   const UInt first = (h + 1 > N) ? h + 1 - N : 0;
   for (UInt i = first; i <= h; ++i)
-    addTerms(mode, ring + (Idx)entry_size * ((block_start + i) % N), h - i, lane);
-}
-
-/* -------------------------------------------------------------------------- */
-void ModalConvolutionEngine::addTerms(UInt mode, const Real * entry, UInt lag, Real * lane) const {
-
-  const Real c = cos_angle[mode];
-  const Real s = sin_angle[mode];
-  Real L_re, L_im, n_re, n_im, T_re, T_im;
-  project<Component::along>(entry, c, s, L_re, L_im);
-  project<Component::normal>(entry, c, s, n_re, n_im);
-  project<Component::across>(entry, c, s, T_re, T_im);
-
-  const Real K11 = kernels->row(_h11, mode)[lag];
-  const Real K12 = kernels->row(_h12, mode)[lag];
-  const Real K22 = kernels->row(_h22, mode)[lag];
-  const Real K33 = kernels->row(_h33, mode)[lag];
-  lane[2 * _h11_uL] += K11 * L_re;
-  lane[2 * _h11_uL + 1] += K11 * L_im;
-  lane[2 * _h12_uL] += K12 * L_re;
-  lane[2 * _h12_uL + 1] += K12 * L_im;
-  lane[2 * _h12_u2] += K12 * n_re;
-  lane[2 * _h12_u2 + 1] += K12 * n_im;
-  lane[2 * _h22_u2] += K22 * n_re;
-  lane[2 * _h22_u2 + 1] += K22 * n_im;
-  lane[2 * _h33_uT] += K33 * T_re;
-  lane[2 * _h33_uT + 1] += K33 * T_im;
+    addTerms(rotate(ring + (Idx)entry_size * ((block_start + i) % N), c, s), rows.k, h - i, lane);
 }
 
 /* -------------------------------------------------------------------------- */
