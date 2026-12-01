@@ -119,6 +119,21 @@ protected:
   virtual void updateCohesiveLaw();
   /** Compute velocities */
   virtual void computeVelocities();
+  /** Update the strength of the points [begin, end) from the cohesive law */
+  virtual void updateStrengthOfPoints(UInt begin, UInt end,
+				      const CrackProfile & nor_opening,
+				      const CrackProfile & shr_opening);
+  /** Compute the velocities of the points [begin, end) */
+  virtual void computeVelocitiesOfPoints(UInt begin, UInt end);
+  /** True when updateInterfaceConditions runs only cRacklet code that
+      updates every point from its own data, so that blocks of points may be
+      updated by several threads at once: the object is exactly a
+      CohesiveLaw, its formulation is a built-in one and its contact law, if
+      any, is a built-in one. Code written by users (a derived law, formulation
+      or contact law) may share state between points and is run on one thread. */
+  virtual bool canUpdatePointsConcurrently() const;
+  /** True for no contact law or a built-in one (CoulombLaw, RegularizedCoulombLaw) */
+  bool hasBuiltInContactLaw() const;
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */

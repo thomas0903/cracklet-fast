@@ -216,11 +216,69 @@ public:
    */
   void disableRadiationDamping(){scaleRadiationDamping(0);};
   
+protected:
+  /** When the element loops run on several threads: on a team of four
+      threads or more from min_elements_for_threads elements on, on a team of
+      two or three threads from min_elements_for_small_teams elements on.
+
+      An element costs about 100 ns (Newton iterations), ten times a point of
+      a cohesive law, so the threads pay off on much smaller interfaces.
+      Measured on a 16-core x86-64 machine (EPYC Milan, GCC 13.3, default
+      OMP_WAIT_POLICY), 3D rate and state interface, median over 200 time
+      steps of computeInterfaceFields inside the steps, serial against
+      threaded at the same team size, in ms:
+
+        elements  2 threads     3 threads     4 threads     16 threads
+        256       0.036/0.035   0.035/0.028   0.037/0.023   0.040/0.020
+        1024      0.125/0.104   0.132/0.078   0.118/0.065   0.134/0.045
+        4096      0.411/0.282   0.413/0.226   0.422/0.191   0.424/0.121
+        16384     1.590/0.986   1.606/0.758   1.594/0.757   1.594/0.445
+
+      Threads won at every size; a team of two or three threads waits for
+      1024 elements, four times the smallest interface where it won, to stay
+      clear of a loss (see InterfaceLaw::min_points_for_threads). */
+  static constexpr UInt min_elements_for_threads = 256;
+  static constexpr UInt min_elements_for_small_teams = 1024;
+
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 
   void computeSteadyStateSliding();
   /** magnitude of the shear part of the top dynamic stress at element i */
   inline Real shearStressMagnitude(UInt i) const;
+  /** Loop invariants of the Newton iterations, computed once per time step
+      and passed by value, so that they stay in registers */
+  struct NewtonConstants {
+    Real impedance_jacobian; // radiation damping part of the jacobian
+    Real two_sigma_0;
+  };
+  /** Outcome of the update of one element over one time step */
+  enum class ElementUpdate { converged, negative_state, solver_failure };
+  /** Update element i over a time step split into nb_t_stp internal sub-steps,
+      starting from phi[i]. If it converges, write the velocities, the
+      traction, cf and the frictional strength of element i and its new state
+      variable into phi_after_step[i]. Only the fields of element i are read
+      and written, so different elements can be updated at the same time.
+      A non-positive state variable stops the update and returns
+      negative_state, with that state and the slip rate in failed_state and
+      failed_slip_rate. A solver failure raises cRacklet::error if report is
+      true and returns solver_failure silently otherwise. report is a template
+      parameter so that the silent version, used in the parallel loop, holds
+      none of the code that builds error messages, and the definition is
+      inline so that the compiler puts it into the loop: an element costs
+      about 100 ns, and a call per element made one thread slower than the
+      former serial loop. */
+  template <bool report>
+  ElementUpdate updateElement(UInt i, UInt nb_t_stp, Real sub_delta_t,
+                              NewtonConstants newton,
+                              long double & failed_state, Real & failed_slip_rate);
+  /** Slip rate of element i at the end of the next time step, refining the
+      internal time step of this element alone until its state variable stays
+      positive (used by computeNextAverageVelocity). If report is true, warn
+      about each refinement and raise cRacklet::error on a solver failure. If
+      report is false, stop at the first refinement or failure, set
+      needs_report and return 0. */
+  template <bool report>
+  Real computeNextSlipRate(UInt i, NewtonConstants newton, bool & needs_report);
 
 
   /* ------------------------------------------------------------------------ */
@@ -252,8 +310,9 @@ private:
   std::vector<Real> fric_strength;
   // Vector of the initial steady-state sliding velocity
   std::vector<Real> V_0;
-  // State variable before the current time step, used by updateInterfaceConditions
-  std::vector<Real> phi_at_step_start;
+  // State variable at the end of the time step being computed by
+  // updateInterfaceConditions, copied into phi once every element succeeded
+  std::vector<Real> phi_after_step;
   
   CrackProfile * shear_velo_jump;
   CrackProfile * dot_u_top;
