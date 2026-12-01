@@ -1,0 +1,398 @@
+# Build and test cRacklet on every pull request and on every push to main.
+# The macOS jobs run once a week and on manual runs.
+#
+# Jobs on pull requests (they run in parallel):
+#   linux-gcc     GCC Release with OpenMP and the Python interface, the upstream
+#                 configuration. Two jobs: the test suite with 1 and with 4
+#                 OpenMP threads.
+#   linux-clang   clang Release without OpenMP, built with -Wall -Wextra. The
+#                 warnings are listed in the job summary.
+#   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan.
+# Weekly and on manual runs only (a macOS minute is billed about ten times a
+# Linux minute on a private repository):
+#   macos         Apple clang without OpenMP, and Homebrew GCC with OpenMP.
+#
+# Upstream's own CI is .gitlab-ci.yml with the Dockerfile; this workflow uses
+# the same CMake options.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+concurrency:
+  # One group per pull request, so a new push cancels the run it replaces.
+  # Every other run gets a group of its own (keyed by commit): GitHub keeps
+  # only one pending run per group, so a shared group for main would drop
+  # the middle commit when several merges land during one run.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # CRACKLET_EXAMPLES=ON alone builds no example: each example directory has
+  # its own switch, all OFF by default. Turning them on catches API changes
+  # that break the examples, for about 3 s of extra build time.
+  EXAMPLE_FLAGS: >-
+    -DCRACKLET_EXAMPLES=ON
+    -DCRACKLET_EXAMPLES_BIMATERIAL=ON
+    -DCRACKLET_EXAMPLES_2D_HETEROG=ON
+    -DCRACKLET_EXAMPLES_3D_ASPERTITY=ON
+    -DCRACKLET_EXAMPLES_CRACK_FRONT_WAVES=ON
+    -DCRACKLET_EXAMPLES_FRICTION=ON
+    -DCRACKLET_EXAMPLES_VISCOELASTIC=ON
+    -DCRACKLET_EXAMPLES_ROUGH_SURFACES=ON
+    -DCRACKLET_EXAMPLES_PROFILING=ON
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 400M
+  CCACHE_COMPRESS: "true"
+  # When pybind11 is not installed (macOS), cmake/cRackletTools.cmake writes
+  # a download project with cmake_minimum_required(VERSION 3.1), which
+  # CMake 4 rejects ("Compatibility with CMake < 3.5 has been removed").
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  linux-gcc:
+    # Threading bugs are the likeliest regressions from optimisation work, so
+    # the whole suite runs once with 1 and once with 4 OpenMP threads per
+    # test. The two runs are separate jobs so they run in parallel.
+    name: Linux GCC, OpenMP, Python, OMP_NUM_THREADS=${{ matrix.omp_threads }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        omp_threads: [1, 4]
+    env:
+      OMP_NUM_THREADS: ${{ matrix.omp_threads }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        # The package list follows upstream's Dockerfile. pybind11-dev is the
+        # exact version (2.11.1) the build asks for, so CMake does not clone
+        # it. GoogleTest is always fetched by tests/unit/CMakeLists.txt.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            g++ gfortran cmake ninja-build ccache \
+            libfftw3-dev libgsl-dev \
+            python3-dev python3-numpy python3-pytest pybind11-dev
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-linux-gcc-omp${{ matrix.omp_threads }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-gcc-omp${{ matrix.omp_threads }}-
+            ccache-linux-gcc-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCRACKLET_TESTS=ON \
+            -DCRACKLET_MULTI_THREADED=ON \
+            -DCRACKLET_PYTHON_INTERFACE=ON \
+            $EXAMPLE_FLAGS
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        # With one thread per test, tests run side by side on all cores. With
+        # four, they run one at a time so the threads are not starved by other
+        # tests. getconf, because GNU nproc returns OMP_NUM_THREADS when set.
+        working-directory: build
+        run: |
+          jobs=1
+          if [ "$OMP_NUM_THREADS" = 1 ]; then jobs=$(getconf _NPROCESSORS_ONLN); fi
+          echo "$(getconf _NPROCESSORS_ONLN) CPUs, $jobs test(s) at a time"
+          ctest --output-on-failure --parallel "$jobs" --timeout 900
+
+      - name: Python tests through pytest
+        # tests/python_interface/*.py end with pytest.main(sys.argv) and
+        # ignore its return value, so under ctest a failing assertion still
+        # exits 0. Running pytest directly makes the failures count. Each file
+        # runs in its own process because DataRegister is process-global.
+        if: matrix.omp_threads == 1
+        working-directory: build/tests/python_interface
+        run: |
+          source ../../cRacklet_environement.sh
+          for t in test_*.py; do
+            echo "::group::$t"
+            python3 -m pytest -q "$t"
+            echo "::endgroup::"
+          done
+
+      # Smoke benchmark and correctness comparison, waiting for benchmarks/.
+      # To enable once benchmarks/ provides the CRACKLET_BENCHMARKS option and
+      # its smoke tier:
+      #   1. add -DCRACKLET_BENCHMARKS=ON to the Configure step above,
+      #   2. replace the command below with the smoke runner,
+      #   3. replace "false" with "matrix.omp_threads == 1" (or drop the
+      #      condition to run it with both thread counts).
+      - name: Smoke benchmark and correctness comparison
+        if: false
+        working-directory: build
+        run: |
+          echo "TODO: run the smoke benchmark tier and compare against references"
+          exit 1
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true
+
+  linux-clang:
+    name: Linux clang, no OpenMP, warnings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            clang gfortran cmake ninja-build ccache \
+            libfftw3-dev libgsl-dev \
+            python3-dev python3-numpy python3-pytest pybind11-dev
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-linux-clang-${{ github.run_id }}
+          restore-keys: ccache-linux-clang-
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_FLAGS="-Wall -Wextra" \
+            -DCRACKLET_TESTS=ON \
+            -DCRACKLET_MULTI_THREADED=OFF \
+            -DCRACKLET_PYTHON_INTERFACE=ON \
+            $EXAMPLE_FLAGS
+
+      - name: Build
+        # ccache replays the warnings of cached objects, so the list is
+        # complete on every run. The warnings do not fail the build.
+        run: |
+          set -o pipefail
+          cmake --build build --parallel 2>&1 | tee build.log
+
+      - name: List warnings in the job summary
+        if: always()
+        run: |
+          {
+            echo "### clang -Wall -Wextra warnings"
+            echo
+            echo "$(grep -c 'warning: ' build.log || true) warning lines in total, unique ones below with their counts."
+            echo
+            echo '```'
+            grep -E '^[^ ].*: warning: ' build.log \
+              | sed -e "s|$GITHUB_WORKSPACE/||" \
+              | sort | uniq -c | sort -rn | head -n 200
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test
+        working-directory: build
+        run: ctest --output-on-failure --parallel "$(getconf _NPROCESSORS_ONLN)" --timeout 900
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true
+
+  sanitizers:
+    name: Linux ASan and UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SAN_FLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+      # Reports go to files under san/ instead of stderr. The test driver
+      # cmake/diff.sh compares stdout with a reference and ignores both the
+      # exit status and stderr of the test program, so a report that does not
+      # change stdout would pass unnoticed. The last step prints the reports
+      # and fails the job if there are any.
+      ASAN_OPTIONS: log_path=${{ github.workspace }}/san/asan:detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1
+      UBSAN_OPTIONS: log_path=${{ github.workspace }}/san/ubsan:print_stacktrace=1
+      OMP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            g++ gfortran cmake ninja-build ccache \
+            libfftw3-dev libgsl-dev
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-sanitizers-${{ github.run_id }}
+          restore-keys: ccache-sanitizers-
+
+      - name: Configure
+        # The Python interface is off: the interpreter is not instrumented and
+        # would need libasan preloaded, and the bindings are thin wrappers
+        # over the library the C++ tests already cover.
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_FLAGS="$SAN_FLAGS" \
+            -DCMAKE_EXE_LINKER_FLAGS="$SAN_FLAGS" \
+            -DCMAKE_SHARED_LINKER_FLAGS="$SAN_FLAGS" \
+            -DCRACKLET_TESTS=ON \
+            -DCRACKLET_MULTI_THREADED=ON \
+            -DCRACKLET_PYTHON_INTERFACE=OFF \
+            -DCRACKLET_EXAMPLES=OFF
+
+      - name: Build
+        # The build already runs the unit test binary (GoogleTest discovery),
+        # so the directory for sanitizer reports has to exist before it.
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/san"
+          cmake --build build --parallel
+
+      - name: Test
+        # Tests run one at a time with 2 OpenMP threads each. Running them side
+        # by side oversubscribes the 2-core runner and made each test about
+        # three times slower.
+        #
+        # On pull requests six tests are skipped, each needing 1 to 4 minutes
+        # under ASan on a GitHub runner. What still runs on pull requests:
+        #   test_rate_and_state_PMMA: the R&S law runs in the _hybrid and
+        #     _exponential variants and in the unit tests;
+        #   test_bima_fract and _restart: the 3D bimaterial tests
+        #     test_alu_homa3d and _restart use the same laws;
+        #   test_rate_and_state_PMMA_regularized and
+        #   test_constant_speed_writing_time_ctrl / _space_ctrl: the regularized
+        #     R&S formulation and the constant-speed driver have no shorter
+        #     test, so pull requests do not sanitize them.
+        # Pushes to main run every test, and linux-gcc runs every test without
+        # sanitizers on pull requests too.
+        working-directory: build
+        env:
+          SKIP: ${{ github.event_name == 'pull_request' && '^(test_rate_and_state_PMMA|test_rate_and_state_PMMA_regularized|test_bima_fract|test_bima_fract_restart|test_constant_speed_writing_time_ctrl|test_constant_speed_writing_space_ctrl)$' || '' }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/san"
+          ctest --output-on-failure --timeout 1800 ${SKIP:+-E "$SKIP"}
+
+      - name: Fail on sanitizer reports
+        if: always()
+        run: |
+          shopt -s nullglob
+          reports=("$GITHUB_WORKSPACE"/san/*)
+          if [ ${#reports[@]} -eq 0 ]; then
+            echo "No sanitizer reports."
+            exit 0
+          fi
+          for f in "${reports[@]}"; do
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done
+          echo "::error::${#reports[@]} sanitizer report file(s), see above."
+          exit 1
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true
+
+  macos:
+    name: macOS ARM, ${{ matrix.name }}
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple clang works without OpenMP only. With
+          # CRACKLET_MULTI_THREADED=ON, src/CMakeLists.txt passes the raw
+          # OpenMP_CXX_FLAGS instead of linking OpenMP::OpenMP_CXX, so the
+          # libomp include path never reaches the compiler ("omp.h not found").
+          - name: Apple clang, no OpenMP
+            compiler: clang
+            openmp: "OFF"
+          # Homebrew GCC is what upstream's quickstart recommends on macOS.
+          - name: Homebrew GCC, OpenMP
+            compiler: gcc
+            openmp: "ON"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        # gcc provides gfortran, which the top-level CMakeLists.txt requires
+        # even with Apple clang. Homebrew installs it as gfortran-<major>.
+        run: |
+          brew install fftw gsl gcc ninja ccache
+          v=$(brew list --versions gcc | awk '{print $2}' | cut -d. -f1)
+          echo "FC=gfortran-$v" >> "$GITHUB_ENV"
+          if [ "${{ matrix.compiler }}" = gcc ]; then
+            echo "CC=gcc-$v" >> "$GITHUB_ENV"
+            echo "CXX=g++-$v" >> "$GITHUB_ENV"
+          else
+            echo "CC=clang" >> "$GITHUB_ENV"
+            echo "CXX=clang++" >> "$GITHUB_ENV"
+          fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy pytest
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-macos-${{ matrix.compiler }}-${{ github.run_id }}
+          restore-keys: ccache-macos-${{ matrix.compiler }}-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCRACKLET_TESTS=ON \
+            -DCRACKLET_MULTI_THREADED=${{ matrix.openmp }} \
+            -DCRACKLET_PYTHON_INTERFACE=ON \
+            $EXAMPLE_FLAGS
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test with OMP_NUM_THREADS=1
+        working-directory: build
+        env:
+          OMP_NUM_THREADS: 1
+        run: ctest --output-on-failure --parallel "$(sysctl -n hw.ncpu)" --timeout 900
+
+      - name: Test with OMP_NUM_THREADS=4
+        if: matrix.openmp == 'ON'
+        working-directory: build
+        env:
+          OMP_NUM_THREADS: 4
+        run: ctest --output-on-failure --timeout 900
+
+      - name: Python tests through pytest
+        working-directory: build/tests/python_interface
+        run: |
+          source ../../cRacklet_environement.sh
+          for t in test_*.py; do
+            echo "::group::$t"
+            python3 -m pytest -q "$t"
+            echo "::endgroup::"
+          done
