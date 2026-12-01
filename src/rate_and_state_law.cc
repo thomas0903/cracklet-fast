@@ -220,36 +220,48 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 
   UInt n_ele = D.size();
 
-  std::vector<Real> slip_rate(n_ele);
-  std::vector<char> needs_report(n_ele, 0);
   const NewtonConstants newton = {accoust / (2 * sigma_0), 2 * sigma_0};
+  const bool use_threads =
+      useThreadsFor(n_ele, min_elements_for_small_teams, min_elements_for_threads);
 
-  // An element is solved from its own fields only and writes only cf[i], so
-  // the elements can be solved in any order. An element that has to refine
-  // its time step or that fails is solved again in the serial loop below, in
-  // element order, so that warnings and errors come out as with a serial loop.
+  // With threads, the elements are first solved in parallel without printing
+  // anything. An element is solved from its own fields only and writes only
+  // cf[i], so the elements can be solved in any order. An element that has to
+  // refine its time step or that fails is solved again in the serial loop
+  // below, in element order, so that warnings and errors come out as with a
+  // serial loop.
+  std::vector<Real> slip_rate;
+  std::vector<char> needs_report;
+  if (use_threads) {
+    slip_rate.resize(n_ele);
+    needs_report.assign(n_ele, 0);
 #if defined (_OPENMP)
-#pragma omp parallel for schedule(static) if (useThreadsFor(n_ele, min_elements_for_small_teams, min_elements_for_threads))
+#pragma omp parallel for schedule(static)
 #endif
-  for (UInt i = 0; i < n_ele; ++i) {
-    bool report_needed = false;
-    slip_rate[i] = computeNextSlipRate<false>(i, newton, report_needed);
-    needs_report[i] = report_needed;
+    for (UInt i = 0; i < n_ele; ++i) {
+      bool report_needed = false;
+      slip_rate[i] = computeNextSlipRate<false>(i, newton, report_needed);
+      needs_report[i] = report_needed;
+    }
   }
 
-  // The average is summed in element order, as before
+  // The average is summed in element order, as before. Without threads every
+  // element is solved here.
   for (UInt i = 0; i < n_ele; ++i) {
 
-    if (needs_report[i]) {
+    Real rate;
+    if (use_threads && !needs_report[i]) {
+      rate = slip_rate[i];
+    } else {
       bool report_needed = false;
-      slip_rate[i] = computeNextSlipRate<true>(i, newton, report_needed);
+      rate = computeNextSlipRate<true>(i, newton, report_needed);
     }
 
     const Real shear_stress = shearStressMagnitude(i);
     std::array<Real, 2> shear_ratio = {(*stresses)[i * 3 + 0] / shear_stress,
                                        (*stresses)[i * 3 + 2] / shear_stress};
     for (UInt s = 0; s < 2; ++s) {
-      av_vel[s] += 0.5 * (slip_rate[i] * shear_ratio[s] - V_0[i * 2 + s]);
+      av_vel[s] += 0.5 * (rate * shear_ratio[s] - V_0[i * 2 + s]);
     }
   }
 
