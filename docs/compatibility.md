@@ -248,6 +248,14 @@ bitwise equal:
   their timer and info files, `Parameters.cra` and `Simulation_Summary.cra`
   (without its date and git block).
 
+Importing a 2D restart into a 3D model (`restartModel(true)`) assumes, as
+upstream does, that each imported mode `(k, 0)` keeps the same history length
+in both models, which holds when `dxmin`, beta, the kernel cut-off and the
+number of time steps are the same. Upstream reads a mismatched file silently,
+with the data shifted. The block convolution engine rejects a convolution
+restart file whose size does not match the model (shorter or longer), but a
+mismatch that keeps the total size the same cannot be detected.
+
 ## Upstream tests and examples
 
 Upstream's `tests/` and `examples/` directories, unchanged, were built against

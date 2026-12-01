@@ -336,17 +336,12 @@ TEST(ModalConvolutionEngine, ThreadCountInvariance) {
 }
 
 /* -------------------------------------------------------------------------- */
-// Pause after every number of pushes from 0 to past the longest ring, restart a
-// fresh engine from the file and continue: bitwise identical to the run that
-// was not interrupted. Unused slots of the file are poisoned with NaN to check
-// that they are never read.
-TEST(ModalConvolutionEngine, RestartContinuesBitwise) {
-  ModeSet modes;
-  for (UInt N : {1u, 2u, B - 1, B, B + 1, 3 * B + 5, 40u})
-    modes.add(N, 0.37 * N);
-  modes.finish();
+// Pause after each of the given numbers of pushes, restart a fresh engine from
+// the file and continue: bitwise identical to the run that was not interrupted.
+// Unused slots of the file are poisoned with NaN to check that they are never read.
+void expectRestartContinuesBitwise(const ModeSet & modes, const std::vector<UInt> & pauses) {
   const UInt nb_continued = 2 * B + 1;
-  const UInt last_pause = modes.maxLength() + 2 * B;
+  const UInt last_pause = *std::max_element(pauses.begin(), pauses.end());
   const std::string file = "engine_restart_bitwise.cra";
 
   // The uninterrupted run, recording every spectrum and every output
@@ -359,7 +354,7 @@ TEST(ModalConvolutionEngine, RestartContinuesBitwise) {
     outputs.push_back(allOutputs(reference));
   }
 
-  for (UInt pause = 0; pause <= last_pause; ++pause) {
+  for (UInt pause : pauses) {
     Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
     for (UInt p = 0; p < pause; ++p)
       paused.push(spectra[p].data());
@@ -388,6 +383,63 @@ TEST(ModalConvolutionEngine, RestartContinuesBitwise) {
         << "pause " << pause << ", push " << p + 1;
     }
   }
+  std::remove(file.c_str());
+}
+
+// Every number of pushes from 0 to past the longest ring
+TEST(ModalConvolutionEngine, RestartContinuesBitwise) {
+  ModeSet modes;
+  for (UInt N : {1u, 2u, B - 1, B, B + 1, 3 * B + 5, 40u})
+    modes.add(N, 0.37 * N);
+  modes.finish();
+  std::vector<UInt> pauses;
+  for (UInt pause = 0; pause <= modes.maxLength() + 2 * B; ++pause)
+    pauses.push_back(pause);
+  expectRestartContinuesBitwise(modes, pauses);
+}
+
+// Rings longer than one sweep tile: every block phase around the first and
+// the second wrap of the rings
+TEST(ModalConvolutionEngine, RestartContinuesBitwiseMultiTileRings) {
+  ModeSet modes;
+  for (UInt N : {Engine::lag_tile + 1, 2 * Engine::lag_tile + 37})
+    modes.add(N, 0.37 * N);
+  modes.finish();
+  std::vector<UInt> pauses;
+  for (UInt N : modes.lengths)
+    for (UInt wrap : {N, 2 * N})
+      for (UInt pause = wrap - B; pause <= wrap + B; ++pause)
+        pauses.push_back(pause);
+  expectRestartContinuesBitwise(modes, pauses);
+}
+
+/* -------------------------------------------------------------------------- */
+// The kernel entries needed by a block are requested in 64 bits: a restart near
+// the largest push count a restart file can store must still fill K[0].
+TEST(ModalConvolutionEngine, KernelFillNearTheLargestPushCount) {
+  ModeSet modes;
+  modes.addExact(1, 1., 0.);
+  modes.finish();
+  ASSERT_EQ(modes.lengths[0], 1u);
+  // One slot, a non-zero displacement, and the first count whose block start
+  // plus B wraps around in 32 bits
+  const UInt step = 4294967281u;
+  ASSERT_LT((UInt)(step - 1 + B), step); // block start + B wraps in 32 bits
+  RestartFile content;
+  content.values = {0.75, -0.25, 0.5, 0.125, -1.5, 2.0};
+  content.step = step;
+  const std::string file = "engine_restart_large_count.cra";
+  writeFile(file, content);
+
+  auto kernels = makeKernels(modes);
+  Engine engine(kernels, modes.lengths, modes.c, modes.s);
+  EXPECT_EQ(engine.readRestart(file), step);
+  // Lag 0 only: K[0] times the sample (c = 1, s = 0, so uL = u1, uT = u3)
+  TestKernel f(kernel_a[Engine::_h11], kernel_b[Engine::_h11]);
+  const Real alpha = modes.modal_numbers[0];
+  const Real K0 = 0.5 * (f((Real)0 * modes.dx * alpha) + f(((Real)0 + 1) * modes.dx * alpha)) * modes.dx * alpha;
+  ASSERT_EQ(kernels->row(Engine::_h11, 0)[0], K0);
+  EXPECT_EQ(engine.convolution(0, Engine::_h11_uL), std::complex<Real>(K0 * 0.75, K0 * -0.25));
   std::remove(file.c_str());
 }
 

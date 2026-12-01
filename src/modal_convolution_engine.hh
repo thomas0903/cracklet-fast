@@ -62,7 +62,7 @@ class PreintegratedKernels;
  *   uL = c*u1 + s*u3,     uT = -s*u1 + c*u3.
  *
  * The traction of the 3D model only needs H11*uL, H12*uL, H12*u2, H22*u2 and
- * H33*uT (SpectralModel::computeConvolutions<2> rotates the result back). In
+ * H33*uT (SpectralModel::assembleTractionSpectrum<2> rotates the result back). In
  * 2D, c = 1 and s = 0. The history keeps the Cartesian components (u1, u2,
  * u3), as upstream did, so restart files are unchanged; the rotation is
  * applied while the history is read.
@@ -77,19 +77,22 @@ class PreintegratedKernels;
  * output p0+1+r splits into the samples pushed before the block and those
  * pushed inside it:
  *
- *   y_{p0+1+r} = sum_{d}       K[r+1+d] * U^{p0-d}        (samples <= p0)
- *              + sum_{h <= r}  K[r-h]   * U^{p0+1+h}      (samples in the block)
+ *   y_{p0+1+r} = sum_{back}    K[r+1+back] * U^{p0-back}  (samples <= p0)
+ *              + sum_{h <= r}  K[r-h]      * U^{p0+1+h}   (samples in the block)
  *
- * with only the terms whose lag (index of K) is at most N-1 and whose sample
- * exists (p0-d >= 1). The engine evaluates the two parts at different times:
+ * with only the terms whose lag (the index of K) is at most N-1 and whose
+ * sample exists (p0-back >= 1). The engine evaluates the two parts at different times:
  *
  *  - Block sweep, at the first push of a block, before the new sample is
- *    stored: one pass over the history of the mode computes the first part
- *    for all B lanes at once. This is the expensive step, and it reads the
- *    history once per B steps instead of eight times per step. The inner
- *    loop runs over the lanes: one history value times B consecutive kernel
- *    entries, added to B independent sums, which compilers vectorise without
- *    any change to the floating-point semantics.
+ *    stored: the first part for all B lanes at once. This is the expensive
+ *    step. The history of the mode is cut into tiles of lag_tile entries
+ *    that fit in the L1/L2 cache, and each tile is read by five passes, one
+ *    per convolution, while it stays in cache. The history therefore comes
+ *    from main memory once per B steps instead of eight times per step,
+ *    which is the point of the scheme. The inner loop runs over the lanes:
+ *    one history value times B consecutive kernel entries, added to B
+ *    independent sums, which compilers vectorise without any change to the
+ *    floating-point semantics.
  *  - Lane completion, at every push: after sample U^{p0+1+h} is stored, lane
  *    h receives the second part, the samples U^{p0+1} (lag h) to U^{p0+1+h}
  *    (lag 0) read back from the history, oldest first. Adding the new sample
@@ -189,7 +192,11 @@ public:
   void writeRestart(const std::string & filename) const;
   // Read such a file and rebuild the partial sums. Returns the number of pushes.
   // To load a 2D file into a 3D model, nb_2d_modes is the number of modes of the
-  // 2D model (they are the first modes here) and scaling_2d is nz.
+  // 2D model (they are the first modes here) and scaling_2d is nz. As upstream,
+  // this assumes that the imported modes have the same history lengths in both
+  // models (same dxmin, beta, cut-off and number of time steps); a different
+  // length shifts the data, which is only detected when the file size differs.
+  // A file whose size does not match the model is rejected.
   UInt readRestart(const std::string & filename, UInt nb_2d_modes = 0, Real scaling_2d = 1.);
 
 private:
