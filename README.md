@@ -41,6 +41,27 @@ You can compile cRacklet using cMake:
     ccmake .. or cmake ..
     make
 
+For simulations, build in release mode (`-DCMAKE_BUILD_TYPE=Release`) and
+turn on OpenMP with `-DCRACKLET_MULTI_THREADED=ON`. The release flags are
+`-O3 -DNDEBUG -DAKANTU_NDEBUG`, plus `-fno-math-errno` with GCC and Clang:
+cRacklet never reads `errno`, and without this flag the compiler has to keep
+`std::sqrt`, `std::exp` and the other math functions able to set it, which
+prevents the vectorization of loops that call them. The flag changes no
+result.
+
+With OpenMP, the FFTs run on all threads on 3D grids of at least 2^18 points
+(512x512) whose two sides are powers of two, and on one thread otherwise. The
+number of threads does not change their result (checked with FFTW 3.3.10).
+
+The option `CRACKLET_OPTIMIZE_FOR_HOST_CPU` (default `OFF`) compiles for the
+CPU of the build machine (`-march=native` on x86-64, `-mcpu=native` on ARM),
+which lets the compiler use all its vector instructions and fused
+multiply-adds (FMA). The binaries may then fail to run on another CPU, and
+the results differ from those of the default build at roundoff level, because
+an FMA rounds once where a multiplication followed by an addition rounds
+twice. With GCC 13 on x86-64, all tests still match their reference outputs
+with this option on.
+
 ## Tests
 
 You need to activate the test options with cMake (`CRACKLET_TESTS`). Go inside `build/` and then run the test with:
