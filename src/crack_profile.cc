@@ -54,57 +54,73 @@ namespace {
 std::mutex fftw_planner_mutex;
 UInt fftw_profiles_alive = 0;
 
-// Number of threads for the FFTs of a profile with nex x nez points.
+// How the FFTs of a profile are computed.
 //
 // The real values are interleaved, {x,y,z} for each point, and each
-// component has its own block of the spectrum. On one thread, a single plan
-// transforms all the components (upstream's plan). FFTW splits such a plan
-// between the components only, so it never uses more than 3 threads, and its
-// multi-threaded backward transform is slower than the serial one. With more
-// than one thread, each component therefore gets its own plan, which FFTW
-// splits along the grid between all the threads, and the components are
-// transformed one after the other.
+// component has its own block of the spectrum, rows of nex/2+1 modes, one
+// row per z. Two methods compute the same transform:
 //
-// Threads are only used on planes (nex > 1 and nez > 1) of at least 2^18
-// points whose sides are both powers of two:
-//  - Results. With FFTW 3.3.10, the multi-threaded plans give bitwise the
-//    same result as the serial plan on grids whose sides are powers of two
-//    (checked from 64x16 to 4096x4096 on 1 to 16 threads), and different
-//    bits on other grids (300x100, 640x160, 1000x1000 on 16 threads). A run
-//    has to give the same bits for any number of threads, so those grids
-//    keep the serial plan. The unit tests check both kinds of grids.
-//  - Speed. A multi-threaded transform runs several OpenMP parallel
-//    regions. When idle threads sleep (OMP_WAIT_POLICY=passive), waking them
-//    costs more than the threads save on smaller grids. Time per step of the
-//    four transforms (forward and backward, top and bottom) inside
-//    SpectralModel time steps of the 3D asperity case; FFTW 3.3.10, 16-core
-//    AMD EPYC Milan; serial / threads (default wait policy) / threads
-//    (passive wait policy):
-//      256x64     16 threads   0.45 / 0.34 / 4.9 ms
-//      512x128    16 threads   2.5  / 0.71 / 5.7 ms
-//      512x256    16 threads   5.4  / 1.3  / 6.7 ms
-//      512x512     4 threads  11.1  / 4.6  / 9.3 ms
-//      512x512    16 threads  11.2  / 2.4  / 8.1 ms
-//      1024x1024   4 threads  70    / 23   / 31 ms
-//      1024x1024  16 threads  70    / 10   / 22 ms
-//    Along a line (nez = 1) the gain measured outside a model was small
-//    (65536x1: 2.8 ms serial, 1.9 ms at best, on 8 threads), so lines stay
-//    serial too.
-#if defined (_OPENMP)
-bool isPowerOfTwo(UInt value) { return value != 0 && (value & (value - 1)) == 0; }
-#endif
+//  - whole_grid: one FFTW plan transforms all the components of the whole
+//    grid, on one thread. This is upstream's plan, used on lines and small
+//    grids.
+//
+//  - rows_then_columns: on larger planes, the 2D transform is done as 1D
+//    transforms, first along x on every row (real to complex), then along z
+//    on every column of modes (complex to complex), in our own OpenMP loop;
+//    the backward transform runs the same steps in reverse order. The rows
+//    are cut into blocks of rows_per_block rows and the columns into blocks
+//    of columns_per_block columns, the same blocks for any number of
+//    threads, and each block is transformed by a serial FFTW plan made for
+//    it. Threads only share out whole blocks, so each value goes through
+//    exactly the same operations whatever the number of threads and the
+//    OpenMP schedule: the results cannot depend on them. FFTW's own
+//    multi-threaded plans do not have that property on every grid size
+//    (with FFTW 3.3.10, 300x100, 640x160 and 1000x1000 give other bits on
+//    16 threads than on one), and they scale worse.
+//
+// FFTW's plan for the whole grid also works row by row and then column by
+// column, so both methods often give the same bits (1024x1024, 1000x1000,
+// 640x160); on other sizes they differ by about 2e-16 of the largest value.
+// Which method a profile uses depends on its grid size only.
+//
+// MEASUREMENTS_TBD
+const std::uint64_t min_points_for_rows_then_columns = 1u << 16;
 
-UInt fftThreads(UInt nex, UInt nez) {
-#if defined (_OPENMP)
-  const UInt max_threads = omp_get_max_threads();
+// The blocks of the rows_then_columns method. A plan made on one block runs
+// on the others with fftw_execute_dft_r2c and its siblings, which requires
+// the same memory alignment as the block it was made on. Blocks start at
+// multiples of 8 rows and 8 columns, so all of them sit at the same address
+// modulo 64 bytes as the first, which covers every SIMD alignment FFTW uses.
+// The components of each row of a block are transformed together, while the
+// row is in cache. On one thread these sizes make the method as fast as
+// FFTW's plan for the whole grid.
+const UInt rows_per_block = 8;
+const UInt columns_per_block = 8;
+
+// Where the plans of the rows_then_columns method are in CrackProfile::plans:
+// for each component, the plan for a full block of rows and the one for the
+// last, partial block, then the same for the columns. A plan is NULL when
+// its block does not exist (no partial block, or fewer rows than a block).
+UInt rowPlan(UInt component, bool partial) { return 2*component + partial; }
+UInt columnPlan(UInt dim, UInt component, bool partial) { return 2*dim + 2*component + partial; }
+
+bool useRowsThenColumns(UInt nex, UInt nez) {
   const std::uint64_t n_points = std::uint64_t(nex)*nez;
-  const bool grid_is_a_plane = (nex > 1 && nez > 1);
+  return nex > 1 && nez > 1 && n_points >= min_points_for_rows_then_columns;
+}
 
-  if (max_threads > 1 && grid_is_a_plane && isPowerOfTwo(nex) && isPowerOfTwo(nez) &&
-      n_points >= (1u << 18))
-    return max_threads;
+// Number of threads for the FFTs: the threads only change the speed, never
+// the results, so this may depend on anything.
+UInt fftThreads(UInt nex, UInt nez, bool rows_then_columns) {
+#if defined (_OPENMP)
+  if (rows_then_columns) {
+    const std::uint64_t min_points_per_thread = 1u << 12;
+    const std::uint64_t n_points = std::uint64_t(nex)*nez;
+    const std::uint64_t max_threads = omp_get_max_threads();
+    return std::max<std::uint64_t>(1, std::min(max_threads, n_points/min_points_per_thread));
+  }
 #else
-  (void)nex; (void)nez;
+  (void)nex; (void)nez; (void)rows_then_columns;
 #endif
   return 1;
 }
@@ -135,46 +151,63 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
   // the plans of a previous set-up point to buffers that may be gone
   finalizeFFT();
 
-  // FFTW takes the grid in row-major order, slowest index first: {nez, nex}
-  int N[2];
-  N[0]=n[1];
-  N[1]=n[0];
+  const UInt nex = n[0];
+  const UInt nez = n[1];
+  // modes kept along x by the real-to-complex transform
+  const UInt n_modes_x = nex/2+1;
+  const UInt n_fft_per_dim = nez*n_modes_x;
 
-  UInt n_fft_per_dim = n[1]*(n[0]/2+1);
-
-  fft_threads = fftThreads(n[0], n[1]);
+  const bool rows_then_columns = useRowsThenColumns(nex, nez);
+  fft_method = rows_then_columns ? FFTMethod::rows_then_columns : FFTMethod::whole_grid;
+  fft_threads = fftThreads(nex, nez, rows_then_columns);
 
   std::lock_guard<std::mutex> lock(fftw_planner_mutex);
 
   data_fft = new fftw_complex[n_fft_per_dim*3];
 
-#if defined (_OPENMP)
-  // fftw_init_threads does nothing after its first call, and the thread
-  // count applies to the plans made after it: both are set right before
-  // planning.
-  fftw_init_threads();
-  fftw_plan_with_nthreads(fft_threads);
-#endif
-
-  // one plan for all the components, or one per component (see fftThreads)
-  const bool plan_per_component = (fft_threads > 1);
-  const UInt n_plans = plan_per_component ? dim : 1;
-  const int n_components_per_plan = plan_per_component ? 1 : dim;
-  for (UInt d = 0; d < n_plans; ++d) {
-    Real * values = &heights[d];
-    fftw_complex * spectrum = data_fft + d*n_fft_per_dim;
+  if (!rows_then_columns) {
+    // FFTW takes the grid in row-major order, slowest index first: {nez, nex}
+    int N[2];
+    N[0]=nez;
+    N[1]=nex;
     if (forward_fft)
-      plans.push_back(fftw_plan_many_dft_r2c(2, N, n_components_per_plan, values, NULL, dim, 1,
-                                             spectrum, NULL, 1, n_fft_per_dim, FFTW_ESTIMATE));
+      plans.push_back(fftw_plan_many_dft_r2c(2, N, dim, &heights[0], NULL, dim, 1, data_fft, NULL, 1, n_fft_per_dim, FFTW_ESTIMATE));
     else
-      plans.push_back(fftw_plan_many_dft_c2r(2, N, n_components_per_plan, spectrum, NULL, 1, n_fft_per_dim,
-                                             values, NULL, dim, 1, FFTW_ESTIMATE));
+      plans.push_back(fftw_plan_many_dft_c2r(2, N, dim, data_fft, NULL, 1, n_fft_per_dim, &heights[0], NULL, dim, 1, FFTW_ESTIMATE));
+  } else {
+    plans.assign(4*dim, NULL);
+    int length_x = nex;
+    int length_z = nez;
+    const UInt n_full_row_blocks = nez/rows_per_block;
+    const UInt n_full_column_blocks = n_modes_x/columns_per_block;
+    for (UInt d = 0; d < dim; ++d) {
+      for (bool partial : {false, true}) {
+        // rows: values interleaved with the other components, one row of
+        // modes per row of values
+        const UInt first_row = partial ? n_full_row_blocks*rows_per_block : 0;
+        const int n_rows = partial ? nez - first_row : (n_full_row_blocks > 0 ? rows_per_block : 0);
+        if (n_rows > 0) {
+          Real * values = &heights[first_row*nex*dim + d];
+          fftw_complex * spectrum = data_fft + d*n_fft_per_dim + first_row*n_modes_x;
+          plans[rowPlan(d, partial)] = forward_fft
+            ? fftw_plan_many_dft_r2c(1, &length_x, n_rows, values, NULL, dim, nex*dim,
+                                     spectrum, NULL, 1, n_modes_x, FFTW_ESTIMATE)
+            : fftw_plan_many_dft_c2r(1, &length_x, n_rows, spectrum, NULL, 1, n_modes_x,
+                                     values, NULL, dim, nex*dim, FFTW_ESTIMATE);
+        }
+        // columns of modes, transformed in place
+        const UInt first_column = partial ? n_full_column_blocks*columns_per_block : 0;
+        const int n_columns = partial ? n_modes_x - first_column : (n_full_column_blocks > 0 ? columns_per_block : 0);
+        if (n_columns > 0) {
+          fftw_complex * columns = data_fft + d*n_fft_per_dim + first_column;
+          plans[columnPlan(dim, d, partial)] =
+            fftw_plan_many_dft(1, &length_z, n_columns, columns, NULL, n_modes_x, 1,
+                               columns, NULL, n_modes_x, 1,
+                               forward_fft ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE);
+        }
+      }
+    }
   }
-
-#if defined (_OPENMP)
-  // leave FFTW's global default as it found it
-  fftw_plan_with_nthreads(1);
-#endif
 
   ++fftw_profiles_alive;
 }
@@ -188,19 +221,17 @@ void CrackProfile::finalizeFFT() {
   std::lock_guard<std::mutex> lock(fftw_planner_mutex);
 
   for (fftw_plan & plan : plans)
-    fftw_destroy_plan(plan);
+    if (plan)
+      fftw_destroy_plan(plan);
   plans.clear();
   delete[] data_fft;
   data_fft=NULL;
+  fft_method=FFTMethod::whole_grid;
   fft_threads=1;
 
   --fftw_profiles_alive;
-  if (fftw_profiles_alive==0) {
-#if defined (_OPENMP)
-    fftw_cleanup_threads();
-#endif
+  if (fftw_profiles_alive==0)
     fftw_cleanup();
-  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -214,8 +245,10 @@ void CrackProfile::squareRoot() {
 /* -------------------------------------------------------------------------- */
 void CrackProfile::stridedFFT(Real * output, UInt dim){
 
-  for (fftw_plan & plan : plans)
-    fftw_execute(plan);
+  if (fft_method == FFTMethod::rows_then_columns)
+    transformRowsThenColumns(true);
+  else
+    fftw_execute(plans[0]);
 
   // copy the spectrum of each component without its mean (mode 0)
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
@@ -242,6 +275,65 @@ void CrackProfile::backwardFFT() {
   if(data_fft==NULL)
     cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
 
-  for (fftw_plan & plan : plans)
-    fftw_execute(plan);
+  if (fft_method == FFTMethod::rows_then_columns)
+    transformRowsThenColumns(false);
+  else
+    fftw_execute(plans[0]);
+}
+
+/* -------------------------------------------------------------------------- */
+void CrackProfile::transformRowsThenColumns(bool forward_fft) {
+
+  const UInt nex = n[0];
+  const UInt nez = n[1];
+  const UInt dim = heights.size()/(nex*nez);
+  const UInt n_modes_x = nex/2+1;
+  const UInt n_fft_per_dim = nez*n_modes_x;
+  const UInt n_row_blocks = (nez + rows_per_block - 1)/rows_per_block;
+  const UInt n_column_blocks = (n_modes_x + columns_per_block - 1)/columns_per_block;
+  Real * values = heights.data();
+
+  // one block of rows, all the components
+  auto transformRows = [&](UInt block) {
+    const UInt first_row = block*rows_per_block;
+    const bool partial = first_row + rows_per_block > nez;
+    for (UInt d = 0; d < dim; ++d) {
+      Real * row_values = values + first_row*nex*dim + d;
+      fftw_complex * row_modes = data_fft + d*n_fft_per_dim + first_row*n_modes_x;
+      if (forward_fft)
+        fftw_execute_dft_r2c(plans[rowPlan(d, partial)], row_values, row_modes);
+      else
+        fftw_execute_dft_c2r(plans[rowPlan(d, partial)], row_modes, row_values);
+    }
+  };
+  // one block of columns of one component
+  auto transformColumns = [&](UInt task) {
+    const UInt d = task/n_column_blocks;
+    const UInt first_column = (task%n_column_blocks)*columns_per_block;
+    const bool partial = first_column + columns_per_block > n_modes_x;
+    fftw_complex * columns = data_fft + d*n_fft_per_dim + first_column;
+    fftw_execute_dft(plans[columnPlan(dim, d, partial)], columns, columns);
+  };
+
+  // The loops below only decide which thread transforms which block; each
+  // block goes through the same plan whatever the thread count. Called from
+  // inside a parallel region, the transform runs on the calling thread.
+#pragma omp parallel num_threads(fft_threads) if (fft_threads > 1)
+  {
+    if (forward_fft) {
+#pragma omp for schedule(static)
+      for (UInt block = 0; block < n_row_blocks; ++block)
+        transformRows(block);
+#pragma omp for schedule(static)
+      for (UInt task = 0; task < dim*n_column_blocks; ++task)
+        transformColumns(task);
+    } else {
+#pragma omp for schedule(static)
+      for (UInt task = 0; task < dim*n_column_blocks; ++task)
+        transformColumns(task);
+#pragma omp for schedule(static)
+      for (UInt block = 0; block < n_row_blocks; ++block)
+        transformRows(block);
+    }
+  }
 }

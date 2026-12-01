@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -29,14 +30,21 @@ struct Grid {
 
 // From 2D (nez = 1) to 3D grids, on both sides of the size from which the
 // plans are multi-threaded.
-const std::vector<Grid> grids = {{128, 32}, {256, 64}, {512, 512}, {512, 1}, {65536, 1}};
+const std::vector<Grid> grids = {{128, 32}, {256, 64}, {512, 512}, {640, 160}, {1001, 333}, {512, 1}, {65536, 1}};
 
 // For the thread-count test: the grids above, which guard against an FFTW
 // version that plans differently, and large grids whose sides are not powers
 // of two, where FFTW's multi-threaded plans give different bits.
 const std::vector<Grid> grids_for_thread_counts = {
-    {128, 32}, {256, 64}, {512, 512}, {1024, 1024}, {512, 1}, {65536, 1}, {262144, 1},
-    {300, 100}, {640, 160}, {1000, 1000}, {96000, 1}};
+    // power-of-two grids, below and above the size where the transforms
+    // switch to blocks of rows and columns
+    {128, 32}, {256, 64}, {256, 128}, {512, 512}, {1024, 1024},
+    // odd, prime and mixed sides
+    {127, 31}, {300, 100}, {640, 160}, {1000, 1000}, {1023, 257}, {1021, 1031}, {999, 333},
+    {2, 40000}, {40000, 2},
+    // lines
+    {512, 1}, {65536, 1}, {262144, 1}, {96000, 1}, {65537, 1}};
+
 
 UInt nbPoints(const Grid &g) { return g.nex * g.nez; }
 UInt nbModes(const Grid &g) { return g.nez * (g.nex / 2 + 1); }
@@ -124,7 +132,7 @@ TEST(CrackProfileFFT, ResultsDoNotDependOnTheNumberOfThreads) {
     const std::vector<Real> input = randomValues(nbPoints(g) * dim, 2);
 
     std::vector<Real> reference_spectrum, reference_output;
-    for (int threads : {1, 2, 4, 16}) {
+    for (int threads : {1, 2, 3, 4, 7, 16}) {
       // The plans take the number of threads available when they are made
       omp_set_num_threads(threads);
       FFTProfile displacements(g, true);
@@ -144,6 +152,62 @@ TEST(CrackProfileFFT, ResultsDoNotDependOnTheNumberOfThreads) {
 #else
   GTEST_SKIP() << "built without OpenMP";
 #endif
+}
+
+/* -------------------------------------------------------------------------- */
+// On large grids the transforms are computed as 1D transforms over blocks of
+// rows and of columns instead of with FFTW's plan for the whole grid (see
+// crack_profile.cc). Both compute the same transform; the results may differ
+// at roundoff level.
+TEST(CrackProfileFFT, AgreesWithFFTWPlanForTheWholeGrid) {
+  for (const Grid &g : grids_for_thread_counts) {
+    SCOPED_TRACE(::testing::Message() << g.nex << "x" << g.nez);
+    const UInt n_points = nbPoints(g), n_modes = nbModes(g);
+    const std::vector<Real> input = randomValues(n_points * dim, 8);
+
+    // reference: upstream's plan
+    std::vector<Real> values = input;
+    std::vector<Real> spectrum(2 * n_modes * dim);
+    int N[2] = {int(g.nez), int(g.nex)};
+    fftw_complex *modes = reinterpret_cast<fftw_complex *>(spectrum.data());
+    fftw_plan plan = fftw_plan_many_dft_r2c(2, N, dim, values.data(), NULL, dim, 1, modes, NULL, 1,
+                                            n_modes, FFTW_ESTIMATE);
+    fftw_execute(plan);
+    fftw_destroy_plan(plan);
+
+    FFTProfile displacements(g, true);
+    displacements.profile.getValues() = input;
+    std::vector<Real> without_mean(2 * dim * (n_modes - 1));
+    displacements.profile.stridedFFT(without_mean.data(), dim);
+    const Real *computed = displacements.profile.getSpectrum();
+
+    Real max_value = 0., max_difference = 0.;
+    for (UInt i = 0; i < spectrum.size(); ++i) {
+      max_value = std::max(max_value, std::abs(spectrum[i]));
+      max_difference = std::max(max_difference, std::abs(computed[i] - spectrum[i]));
+    }
+    EXPECT_LE(max_difference, 1e-14 * max_value);
+
+    // backward: from the reference spectrum, against upstream's backward plan
+    std::vector<Real> reference_values(n_points * dim);
+    std::vector<Real> reference_spectrum = spectrum;
+    fftw_complex *reference_modes = reinterpret_cast<fftw_complex *>(reference_spectrum.data());
+    plan = fftw_plan_many_dft_c2r(2, N, dim, reference_modes, NULL, 1, n_modes, reference_values.data(),
+                                  NULL, dim, 1, FFTW_ESTIMATE);
+    fftw_execute(plan);
+    fftw_destroy_plan(plan);
+
+    FFTProfile tractions(g, false);
+    std::copy(spectrum.begin(), spectrum.end(), tractions.profile.getSpectrum());
+    tractions.profile.backwardFFT();
+    max_value = 0.;
+    max_difference = 0.;
+    for (UInt i = 0; i < reference_values.size(); ++i) {
+      max_value = std::max(max_value, std::abs(reference_values[i]));
+      max_difference = std::max(max_difference, std::abs(tractions.profile[i] - reference_values[i]));
+    }
+    EXPECT_LE(max_difference, 1e-14 * max_value);
+  }
 }
 
 /* -------------------------------------------------------------------------- */
