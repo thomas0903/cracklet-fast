@@ -203,9 +203,10 @@ private:
   // Block sweep: set the lanes first_lane..B-1 of the mode to the contribution of the
   // samples pushed up to block_start (the other lanes are set to zero)
   void sweepPastSamples(UInt mode, UInt block_start, UInt first_lane);
-  // In-block update: add the terms of the sample at lane h of the block to the lanes
-  // max(h, first_lane)..min(B-1, h+N-1)
-  void addSampleToBlock(UInt mode, UInt h, const Real * entry, UInt first_lane);
+  // Add to lane h the terms of the samples pushed since block_start (lags 0..h)
+  void completeLane(UInt mode, UInt block_start, UInt h);
+  // Add the terms of one history entry, weighted by the kernel entries at lag, to a lane
+  void addTerms(UInt mode, const Real * entry, UInt lag, Real * lane) const;
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
 
@@ -228,8 +229,9 @@ public:
   /* Class Members                                                            */
   /* ------------------------------------------------------------------------ */
 private:
-  // Partial sums per mode: [real or imaginary part of a convolution][lane]
-  static constexpr UInt pending_size = 2 * nb_convolutions * block_length;
+  // Partial sums per mode: [lane][real or imaginary part of a convolution]
+  static constexpr UInt nb_streams = 2 * nb_convolutions;
+  static constexpr UInt pending_size = nb_streams * block_length;
 
   std::shared_ptr<PreintegratedKernels> kernels;
   // N of each mode
@@ -255,8 +257,8 @@ ModalConvolutionEngine::convolution(UInt mode, Convolution which) const {
 
   // Lane of the last push; before the first push every lane is zero
   const UInt lane = nb_pushes == 0 ? 0 : (nb_pushes - 1) % block_length;
-  const Real * sums = pending.get() + (Idx)mode * pending_size;
-  return {sums[(2 * which) * block_length + lane], sums[(2 * which + 1) * block_length + lane]};
+  const Real * sums = pending.get() + (Idx)mode * pending_size + lane * nb_streams;
+  return {sums[2 * which], sums[2 * which + 1]};
 }
 
 /* -------------------------------------------------------------------------- */
