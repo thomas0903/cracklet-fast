@@ -123,9 +123,9 @@ public:
   // Largest argument given to extendTo so far
   UInt nbFilledEntries() const { return nb_filled; }
 
-  // Row of kernel kernel_id for mode: getCut(mode) + padding valid entries, 64-byte aligned.
-  // Entries at and beyond the cut are zero. Modes with the same modal number
-  // and cut return the same pointer.
+  // Row of kernel kernel_id for mode, 64-byte aligned, with at least getCut(mode) + padding
+  // readable entries. Entries [0, min(getCut(mode), nbFilledEntries())) hold the kernel,
+  // all others are zero. Modes with the same modal number and cut return the same pointer.
   inline const Real * row(UInt kernel_id, UInt mode) const;
   // Distance in entries between the rows of two consecutive kernels of a mode:
   // row(k+1, mode) == row(k, mode) + rowStride(mode)
