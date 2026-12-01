@@ -219,6 +219,8 @@ public:
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 
   void computeSteadyStateSliding();
+  /** magnitude of the shear part of the top dynamic stress at element i */
+  inline Real shearStressMagnitude(UInt i) const;
 
 
   /* ------------------------------------------------------------------------ */
@@ -250,6 +252,8 @@ private:
   std::vector<Real> fric_strength;
   // Vector of the initial steady-state sliding velocity
   std::vector<Real> V_0;
+  // State variable before the current time step, used by updateInterfaceConditions
+  std::vector<Real> phi_at_step_start;
   
   CrackProfile * shear_velo_jump;
   CrackProfile * dot_u_top;
@@ -270,5 +274,17 @@ private:
 
 inline RateAndStateLaw::~RateAndStateLaw(){
   }
+
+/* -------------------------------------------------------------------------- */
+inline Real RateAndStateLaw::shearStressMagnitude(UInt i) const {
+  Real tau_x = (*stresses)[i * 3 + 0];
+  Real tau_z = (*stresses)[i * 3 + 2];
+  // Separate statements, as in the former field-wise computation, so that a
+  // compiler contracting only within one expression (clang's default) cannot
+  // fuse a product and the sum into one rounding step on FMA targets
+  Real tau_x_squared = tau_x * tau_x;
+  Real tau_z_squared = tau_z * tau_z;
+  return sqrt(tau_x_squared + tau_z_squared);
+}
 
 #endif /* __RATE_AND_STATE_LAW__ */

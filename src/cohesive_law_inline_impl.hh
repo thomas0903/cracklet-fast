@@ -32,8 +32,8 @@
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeIndepNormalVelocities(UInt ix, UInt iz){
 
-  std::vector<Real> temp_veloc(2);
-  std::vector<Real> cmpted_stress(2);
+  std::array<Real,2> temp_veloc;
+  std::array<Real,2> cmpted_stress;
   Real delta_overlap;
   
   UInt i = ix+iz*n_ele[0];
@@ -68,7 +68,7 @@ void CohesiveLaw::computeContactVelocities(UInt ix, UInt iz){
   Real temp_velot;
   Real temp_trac;
   Real strength;
-  std::vector<Real> cmpted_stress(2);
+  std::array<Real,2> cmpted_stress;
 
   Real dt = dxmin*beta/(std::max(cs[0],cs[1]));
   
@@ -99,7 +99,7 @@ void CohesiveLaw::computeContactVelocities(UInt ix, UInt iz){
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeShearVelocities(Real strength, UInt i) {
   
-  std::vector<Real> trac(2);
+  std::array<Real,2> trac;
   Real shr_trac;
   
   for (UInt j = 0; j < 2; ++j) {
@@ -123,7 +123,7 @@ void CohesiveLaw::computeShearVelocities(Real strength, UInt i) {
 void CohesiveLaw::computeIndepShearVelocities(Real strength, UInt i){
 
   
-  std::vector<Real> cmpted_stress(2);
+  std::array<Real,2> cmpted_stress;
   Real dyn_stress;
   Real shr_veloc;
 
