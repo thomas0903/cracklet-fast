@@ -49,8 +49,9 @@ cRacklet never reads `errno`, and without this flag the compiler has to keep
 prevents the vectorization of loops that call them. The flag changes no
 result.
 
-With OpenMP, the FFTs use several threads only on grids large enough to gain
-from it; the number of threads does not change their result.
+With OpenMP, the FFTs run on all threads on grids of at least 512x512 points
+whose two sides are powers of two, and on one thread otherwise. The number of
+threads does not change their result (checked with FFTW 3.3.10).
 
 The option `CRACKLET_OPTIMIZE_FOR_HOST_CPU` (default `OFF`) compiles for the
 CPU of the build machine (`-march=native` on x86-64, `-mcpu=native` on ARM),

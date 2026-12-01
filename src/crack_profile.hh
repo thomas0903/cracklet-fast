@@ -37,6 +37,7 @@
 #include <fftw3.h>
 #include <complex>
 #include <algorithm>
+#include <utility>
 #include "cRacklet_common.hh"
 #if defined (_OPENMP)
 #include <omp.h>
@@ -52,6 +53,14 @@ public:
   
   CrackProfile();
   CrackProfile(std::vector<UInt> size, UInt total_lgth);
+  // A copy gets the values and the shape, not the FFT set-up: call initFFT
+  // on it if it needs transforms. Assigning to a profile finalizes its own
+  // FFT set-up first. Moving keeps the FFT set-up, since the plans follow
+  // the values they transform.
+  CrackProfile(const CrackProfile & other);
+  CrackProfile & operator=(const CrackProfile & other);
+  CrackProfile(CrackProfile && other) noexcept;
+  CrackProfile & operator=(CrackProfile && other);
   virtual ~CrackProfile(){};
   
   /* ------------------------------------------------------------------------ */
@@ -63,9 +72,14 @@ public:
   void SetGridSize(std::vector<UInt> a, UInt dim);
   // initialize fftw library objects (only needed if fft transforms are wanted)
   // crack_profile in initialized to perform eihter forward (forward_fft=true)
-  // or backward ((forward_fft=false) operations
+  // or backward ((forward_fft=false) operations. A previous set-up of this
+  // profile is finalized first.
   void initFFT(bool forward_fft, UInt dim);
-  // finalize and free fftw library objects. Note that cleanup is only call once by the DataRegister
+  // finalize and free fftw library objects. Calling it again does nothing.
+  // When the last profile with FFTs in the process is finalized, this calls
+  // fftw_cleanup (and fftw_cleanup_threads with OpenMP), which also discards
+  // the plans and the wisdom that the host program made with FFTW itself;
+  // upstream cRacklet did the same when a SpectralModel was destroyed.
   void finalizeFFT();
   // get the total number of data stored
   UInt size() const {return heights.size();}
@@ -147,6 +161,49 @@ inline CrackProfile::CrackProfile(std::vector<UInt> a, UInt total_lgth) : CrackP
   
   n = a;
   heights.resize(total_lgth);
+}
+
+/* -------------------------------------------------------------------------- */
+inline CrackProfile::CrackProfile(const CrackProfile & other) :
+  heights(other.heights), n(other.n), data_fft(NULL), plans(), fft_threads(1) {}
+
+/* -------------------------------------------------------------------------- */
+inline CrackProfile & CrackProfile::operator=(const CrackProfile & other) {
+
+  if (this != &other) {
+    finalizeFFT();
+    heights = other.heights;
+    n = other.n;
+  }
+  return *this;
+}
+
+/* -------------------------------------------------------------------------- */
+inline CrackProfile::CrackProfile(CrackProfile && other) noexcept :
+  heights(std::move(other.heights)), n(std::move(other.n)),
+  data_fft(other.data_fft), plans(std::move(other.plans)),
+  fft_threads(other.fft_threads) {
+
+  other.data_fft = NULL;
+  other.plans.clear();
+  other.fft_threads = 1;
+}
+
+/* -------------------------------------------------------------------------- */
+inline CrackProfile & CrackProfile::operator=(CrackProfile && other) {
+
+  if (this != &other) {
+    finalizeFFT();
+    heights = std::move(other.heights);
+    n = std::move(other.n);
+    data_fft = other.data_fft;
+    plans = std::move(other.plans);
+    fft_threads = other.fft_threads;
+    other.data_fft = NULL;
+    other.plans.clear();
+    other.fft_threads = 1;
+  }
+  return *this;
 }
 
 /* -------------------------------------------------------------------------- */

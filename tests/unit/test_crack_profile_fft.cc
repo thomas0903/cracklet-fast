@@ -3,7 +3,8 @@
 // profile. These tests check that a forward and a backward transform give
 // back the input, that the result does not depend on the number of OpenMP
 // threads the plans were made with, that finalizing the FFTs of one profile
-// leaves the plans of the others usable, and that two profiles can run their
+// leaves the plans of the others usable, that setting up a profile twice and
+// copying a profile are safe, and that two profiles can run their
 // transforms at the same time from two threads.
 #include "crack_profile.hh"
 
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <utility>
 #include <vector>
 #if defined(_OPENMP)
 #include <omp.h>
@@ -28,6 +30,13 @@ struct Grid {
 // From 2D (nez = 1) to 3D grids, on both sides of the size from which the
 // plans are multi-threaded.
 const std::vector<Grid> grids = {{128, 32}, {256, 64}, {512, 512}, {512, 1}, {65536, 1}};
+
+// For the thread-count test: the grids above, which guard against an FFTW
+// version that plans differently, and large grids whose sides are not powers
+// of two, where FFTW's multi-threaded plans give different bits.
+const std::vector<Grid> grids_for_thread_counts = {
+    {128, 32}, {256, 64}, {512, 512}, {1024, 1024}, {512, 1}, {65536, 1}, {262144, 1},
+    {300, 100}, {640, 160}, {1000, 1000}, {96000, 1}};
 
 UInt nbPoints(const Grid &g) { return g.nex * g.nez; }
 UInt nbModes(const Grid &g) { return g.nez * (g.nex / 2 + 1); }
@@ -110,7 +119,7 @@ TEST(CrackProfileFFT, BackwardOfForwardGivesBackTheInputWithoutItsMean) {
 TEST(CrackProfileFFT, ResultsDoNotDependOnTheNumberOfThreads) {
 #if defined(_OPENMP)
   const int max_threads = omp_get_max_threads();
-  for (const Grid &g : grids) {
+  for (const Grid &g : grids_for_thread_counts) {
     SCOPED_TRACE(::testing::Message() << g.nex << "x" << g.nez);
     const std::vector<Real> input = randomValues(nbPoints(g) * dim, 2);
 
@@ -166,6 +175,69 @@ TEST(CrackProfileFFT, FinalizingOneProfileKeepsTheOthersUsable) {
   // finalizing twice is harmless
   fifth.profile.finalizeFFT();
   fifth.profile.finalizeFFT();
+}
+
+/* -------------------------------------------------------------------------- */
+// initFFT on a profile that already has FFTs replaces them: the old plans
+// pointed to buffers that are freed or reallocated.
+TEST(CrackProfileFFT, InitFFTTwiceReplacesTheSetUp) {
+  const Grid small = {64, 16}, large = {128, 32};
+  CrackProfile tractions;
+  tractions.SetGridSize({small.nex, small.nez}, dim);
+  tractions.initFFT(false, dim);
+  tractions.SetGridSize({large.nex, large.nez}, dim);
+  tractions.initFFT(false, dim);
+
+  FFTProfile displacements(large, true);
+  const std::vector<Real> input = randomValues(nbPoints(large) * dim, 6);
+  const std::vector<Real> output = backward(tractions, large, forward(displacements.profile, large, input));
+  tractions.finalizeFFT();
+
+  // compare with a profile set up once
+  FFTProfile reference(large, false);
+  EXPECT_TRUE(sameBits(output, backward(reference.profile, large, forward(displacements.profile, large, input))));
+}
+
+/* -------------------------------------------------------------------------- */
+// A copy has the values and the shape of the original and no FFT set-up of
+// its own, so finalizing the original and the copy finalizes the FFTs once
+// and the other profiles keep working. A moved profile keeps its FFTs.
+TEST(CrackProfileFFT, CopiesDoNotShareTheFFTSetUp) {
+  const Grid g = {256, 64};
+  const std::vector<Real> input = randomValues(nbPoints(g) * dim, 7);
+
+  FFTProfile other(g, true);
+  const std::vector<Real> reference = forward(other.profile, g, input);
+  {
+    FFTProfile original(g, true);
+    original.profile.getValues() = input;
+
+    CrackProfile copy(original.profile);
+    EXPECT_EQ(copy.getSpectrum(), nullptr);
+    EXPECT_EQ(copy.getFFTThreads(), 1u);
+    EXPECT_EQ(copy.shape(), original.profile.shape());
+    EXPECT_TRUE(sameBits(copy.getValues(), input));
+
+    CrackProfile assigned;
+    assigned = original.profile;
+    EXPECT_EQ(assigned.getSpectrum(), nullptr);
+    EXPECT_TRUE(sameBits(assigned.getValues(), input));
+
+    // assigning to a profile with FFTs finalizes them
+    FFTProfile target(g, true);
+    target.profile = copy;
+    EXPECT_EQ(target.profile.getSpectrum(), nullptr);
+
+    copy.finalizeFFT();
+    assigned.finalizeFFT();
+    original.profile.finalizeFFT();
+  }
+  EXPECT_TRUE(sameBits(forward(other.profile, g, input), reference));
+
+  CrackProfile moved(std::move(other.profile));
+  EXPECT_EQ(other.profile.getSpectrum(), nullptr);
+  EXPECT_TRUE(sameBits(forward(moved, g, input), reference));
+  moved.finalizeFFT();
 }
 
 /* -------------------------------------------------------------------------- */
