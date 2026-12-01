@@ -93,7 +93,7 @@ Thread counts default to 1, 2, 4, 8 and 16, leaving out counts above the number 
 
 For each case and size, `run.py` first makes one run with `--dump` at the lowest and the highest thread count (`--dump-threads` changes that). These runs give the fields for `compare.py` and show early whether every case works. Then come the timing runs: `--reps` repetitions (default 3) of every case, size and thread count, with the repetitions interleaved so that a slow drift of the machine spreads over all configurations instead of hitting one.
 
-For every run it records the wall time of the whole process from start to exit, peak RSS and CPU time from `os.wait4`, the exit code, the 1-minute load average just before the run, and the phase times the case printed. The summary gives min, median and max wall time and the largest peak RSS over the repetitions.
+For every run it records the wall time of the whole process from start to exit, peak RSS and CPU time from `os.wait4`, the exit code, the start time (UTC), the 1-minute load average just before the run, and the phase times the case printed. The summary gives min, median and max wall time and the largest peak RSS over the repetitions.
 
 The output directory holds
 

@@ -12,6 +12,8 @@ The `.md` files are the `summary.md` that `run.py` writes. The JSON files are th
 
 The runs were spread over several sessions with `run.py --resume` so that other jobs could use the machine in between, each run or each group of runs holding the machine alone (`flock` on the machine's benchmark lock, later `bench_exclusive`). The `harness` commit in the JSON is the one of the first session; later sessions ran with fixes to `run.py` that do not change what is measured. One repetition of the standard tier was first measured with a `run.py` bug that left `OMP_NUM_THREADS` unset, so every run used 16 threads; those 38 runs were deleted and measured again. Every run in the committed files used no more CPU time than its thread count allows.
 
+Two short jobs of another agent (10 to 20 s on 2 to 4 cores) ran outside the lock at about 19:51 and 20:10 UTC on 1 December, during the large tier. The runs that overlapped them, reconstructed from the log file times, were `rough_surface_3d` 512x512 at 16 threads, repetition 1 (468.5 s; the other repetitions took 472.4 and 450.0 s), and `bimaterial_3d` 256x256 at 4 threads, repetition 2 (37.34 s; the others 37.18 and 37.86 s). Both lie within the spread of their other repetitions, so they were kept and not rerun. Runs made from now on record their start time in `started_utc`.
+
 To compare a build with these numbers, run the same tier on the same kind of machine and use `compare.py --timing-only` on the result directory and the committed JSON (the field comparison needs dumps from both sides, so run upstream too for that, or use `build_baseline.sh`).
 
 ## Standard tier, median wall time in seconds

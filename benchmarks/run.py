@@ -221,6 +221,7 @@ def measure(cmd, cwd, env, log_path, timeout):
     """Run cmd once; wall time from start to exit, peak RSS and CPU time from os.wait4."""
     with open(log_path, "wb") as log:
         load = os.getloadavg()[0]
+        started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         start = time.perf_counter()
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
         timer = threading.Timer(timeout, proc.kill) if timeout else None
@@ -240,6 +241,7 @@ def measure(cmd, cwd, env, log_path, timeout):
         "sys_s": rusage.ru_stime,
         "returncode": proc.returncode,
         "loadavg_1min_before": load,
+        "started_utc": started,
     }
 
 
