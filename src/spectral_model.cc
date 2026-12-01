@@ -684,6 +684,7 @@ void SpectralModel::computeStress() {
   // the model is large enough (about 50 operations per mode)
   const bool parallel_spectra =
     2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
+  (void)parallel_spectra; // only read by OpenMP
 #pragma omp parallel if(parallel_spectra)
   {
     for (UInt side = 0; side < 2; ++side) {

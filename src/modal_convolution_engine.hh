@@ -90,9 +90,10 @@ class PreintegratedKernels;
  *    loop runs over the lanes: one history value times B consecutive kernel
  *    entries, added to B independent sums, which compilers vectorise without
  *    any change to the floating-point semantics.
- *  - In-block update, at every push: after sample U^{p0+1+h} is stored, its
- *    term is added to the lanes r = h..B-1 (lag 0 included, so lane h is then
- *    complete).
+ *  - Lane completion, at every push: after sample U^{p0+1+h} is stored, lane
+ *    h receives the second part, the samples U^{p0+1} (lag h) to U^{p0+1+h}
+ *    (lag 0) read back from the history, oldest first. These samples were
+ *    stored during the last few pushes and are usually still in cache.
  *
  * The output of push p0+1+h is then pending[h]. Reading it (convolution())
  * changes nothing, so SpectralModel::computeStress can be called any number of
@@ -111,9 +112,9 @@ class PreintegratedKernels;
  *
  * Nothing about blocks is written to disk: restart files hold the history in
  * upstream's layout (see writeRestart). After reading a file at push count
- * p = p0+1+h, the engine runs the same block sweep and the same in-block
- * updates that the uninterrupted run executed for the current block, limited
- * to the lanes h..B-1 that are still to be read. Those lanes only need
+ * p = p0+1+h, the engine runs the same block sweep that the uninterrupted run
+ * executed for the current block, limited to the lanes h..B-1 that are still
+ * to be read, and completes lane h as the last push did. Those lanes only need
  * samples newer than p-N, which are all still in the history, and they are
  * built from the same terms in the same order. Continuing after a restart is
  * therefore bitwise identical to an uninterrupted run.

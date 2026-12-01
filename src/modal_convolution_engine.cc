@@ -190,16 +190,6 @@ void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngin
     first_item[e + 1] = first_item[e] + engines[e]->getNbModes();
   const Idx nb_items = first_item.back();
 
-  // Work done before each item
-  std::vector<Idx> work_before(nb_items + 1, 0);
-  for (UInt e = 0; e < engines.size(); ++e) {
-    for (UInt mode = 0; mode < engines[e]->getNbModes(); ++mode) {
-      const Idx item = first_item[e] + mode;
-      work_before[item + 1] = work_before[item] + work(engines[e], mode);
-    }
-  }
-  const Idx total_work = work_before.back();
-
   auto run_items = [&](Idx begin, Idx end) {
     for (UInt e = 0; e < engines.size(); ++e) {
       const Idx from = std::max(begin, first_item[e]);
@@ -210,6 +200,16 @@ void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngin
   };
 
 #if defined(_OPENMP)
+  // Work done before each item
+  std::vector<Idx> work_before(nb_items + 1, 0);
+  for (UInt e = 0; e < engines.size(); ++e) {
+    for (UInt mode = 0; mode < engines[e]->getNbModes(); ++mode) {
+      const Idx item = first_item[e] + mode;
+      work_before[item + 1] = work_before[item] + work(engines[e], mode);
+    }
+  }
+  const Idx total_work = work_before.back();
+
   if ((total_work >= parallel_work_threshold) && !omp_in_parallel() &&
       (omp_get_max_threads() > 1)) {
 #pragma omp parallel
@@ -228,6 +228,8 @@ void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngin
     }
     return;
   }
+#else
+  (void)work; // the work only decides how the modes are split between threads
 #endif
   run_items(0, nb_items);
 }
