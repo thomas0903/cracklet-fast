@@ -10,7 +10,7 @@ Upstream cRacklet at 64520a3, measured with this harness on the project's benchm
 
 The `.md` files are the `summary.md` that `run.py` writes. The JSON files are the full `results.json`, without the field dumps, which are too large to commit; rerun `run.py` with the same tier to regenerate them.
 
-Each tier was measured in batches of one repetition, each batch holding the machine alone (`bench_exclusive` around `run.py ... --resume --reps N`), so that other jobs could use the machine between batches. The `harness` commit in the JSON is the one of the first batch; later batches ran with fixes to `run.py` that do not change what is measured. The second repetition of the standard tier was first run with a `run.py` bug that left `OMP_NUM_THREADS` unset, so every run used 16 threads; those 38 runs were deleted and measured again.
+The runs were spread over several sessions with `run.py --resume` so that other jobs could use the machine in between, each run or each group of runs holding the machine alone (`flock` on the machine's benchmark lock, later `bench_exclusive`). The `harness` commit in the JSON is the one of the first session; later sessions ran with fixes to `run.py` that do not change what is measured. One repetition of the standard tier was first measured with a `run.py` bug that left `OMP_NUM_THREADS` unset, so every run used 16 threads; those 38 runs were deleted and measured again. Every run in the committed files used no more CPU time than its thread count allows.
 
 To compare a build with these numbers, run the same tier on the same kind of machine and use `compare.py --timing-only` on the result directory and the committed JSON (the field comparison needs dumps from both sides, so run upstream too for that, or use `build_baseline.sh`).
 
@@ -26,3 +26,18 @@ To compare a build with these numbers, run the same tier on the same kind of mac
 | bimaterial_2d | 2048x1_s3500 | 37.78 | 22.21 | 13.58 | 9.77 (9.33 to 10.02) | 10.02 (9.57 to 10.52) | 99 |
 | rate_state_2d | 256x1_s20001 | 33.59 | 23.73 | 15.29 | 10.85 | 8.88 (8.65 to 10.03) | 25 |
 | viscoelastic_2d | 512x1_s5000 | 23.97 | 14.76 | 9.75 | 6.21 | 4.98 (4.83 to 6.24) | 73 |
+
+## Large tier, median wall time in seconds
+
+| case | size | 1 thr | 2 thr | 4 thr | 8 thr | 16 thr | peak RSS MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| asperity_3d | 512x128_s600 | 154.29 | 91.54 | 58.64 | 42.57 (41.25 to 44.38) | 38.70 (36.63 to 40.74) | 1205 |
+| bimaterial_3d | 256x256_s400 | 94.07 | 56.81 | 37.34 | 28.16 | 25.69 | 1124 |
+| rate_state_3d | 256x256_s400 | 138.44 | 82.48 | 54.68 | 41.74 | 38.66 (36.69 to 39.60) | 1886 |
+| rough_surface_3d | 512x512_s2000 |  |  | 897.98 |  | 468.54 | 5780 |
+
+## Xlarge tier, one run
+
+| case | size | 16 thr | peak RSS MiB |
+|---|---|---:|---:|
+| rough_surface_3d | 1024x1024_s1000 | 938.22 | 22871 |
