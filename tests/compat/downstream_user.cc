@@ -182,7 +182,8 @@ int main() {
     convolution_result = convolution.computeConvolution();
   }
 
-  // A 2D mode II crack with the user formulations, contact law and computer
+  // A 2D crack under shear and compression with the user formulations,
+  // contact law and computer
   const UInt nx = 64;
   const UInt nb_steps = 40;
   SpectralModel model(nx, 0, 0.1, 0.35, 5.3e9, 1263, 100, "downstream user", "./");
@@ -203,7 +204,8 @@ int main() {
   UserComputer computer;
   DataRegister::registerComputer("user_computer", &computer);
 
-  driver.initConstantLoading(3e6, 90, 0);
+  // shear with normal compression, so that the crack faces are in contact
+  driver.initConstantLoading(3e6, 120, 0);
   for (UInt t = 0; t < nb_steps / 2; ++t)
     driver.solveStep();
   // switch to the formulation derived from the abstract base for the rest
@@ -218,6 +220,6 @@ int main() {
   ok &= check(nb_base_formulation_calls > 0,
               "per-point method of a formulation derived from CohesiveFormulation is called");
   ok &= check(nb_computer_calls >= nb_steps && computer.last_time > 0, "user Computer is called every step");
-  std::cout << "user contact law called " << nb_contact_calls << " times" << std::endl;
+  ok &= check(nb_contact_calls > 0, "user ContactLaw is called for points in contact");
   return ok ? 0 : 1;
 }

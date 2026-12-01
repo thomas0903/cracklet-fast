@@ -80,12 +80,15 @@ jobs:
         # The package list follows upstream's Dockerfile. pybind11-dev is the
         # exact version (2.11.1) the build asks for, so CMake does not clone
         # it. GoogleTest is always fetched by tests/unit/CMakeLists.txt.
+        # python3-clang lets tests/compat compare the headers with the
+        # upstream API snapshot, default arguments included
+        # (compat_api_defaults).
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             g++ gfortran cmake ninja-build ccache \
             libfftw3-dev libgsl-dev \
-            python3-dev python3-numpy python3-pytest pybind11-dev
+            python3-dev python3-numpy python3-pytest pybind11-dev python3-clang
 
       - uses: actions/cache@v6
         with:
@@ -118,6 +121,13 @@ jobs:
           if [ "$OMP_NUM_THREADS" = 1 ]; then jobs=$(getconf _NPROCESSORS_ONLN); fi
           echo "$(getconf _NPROCESSORS_ONLN) CPUs, $jobs test(s) at a time"
           ctest --output-on-failure --parallel "$jobs" --timeout 900
+
+      - name: Installed package and downstream project
+        # Installs the build and builds a downstream project with
+        # find_package(cRacklet) and add_cracklet_simulation(), against the
+        # install tree and the build tree. Once is enough.
+        if: matrix.omp_threads == 1
+        run: tools/compat/check_installed_package.sh build "$RUNNER_TEMP/package-check"
 
       - name: Smoke benchmark and correctness comparison
         if: false

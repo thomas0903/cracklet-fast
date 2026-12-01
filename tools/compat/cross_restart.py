@@ -136,9 +136,20 @@ def numbers_of(path, binary):
     return np.array(values), " ".join(rest)
 
 
+def is_text(path):
+    """Dumper files are text or raw doubles whatever their name says (some
+    initPointsDumper overloads ignore the format argument)."""
+    data = path.read_bytes()[:4096]
+    try:
+        text = data.decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    return all(c.isprintable() or c in "\n\r\t" for c in text)
+
+
 def compare_file(a, b, tolerance):
     """Return (ok, detail) for two files."""
-    binary = a.suffix == ".bin" or a.parent.name == "restart_files" or a.suffix == ".f64"
+    binary = not (is_text(a) and is_text(b))
     if binary:
         if a.read_bytes() == b.read_bytes():
             return True, "identical"

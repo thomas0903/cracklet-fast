@@ -147,9 +147,30 @@ def norm_type(spelling):
 def dump(src_dir):
     import clang.cindex as ci
     from clang.cindex import CursorKind as K, AccessSpecifier as A
-    if os.environ.get("CRACKLET_LIBCLANG"):
-        # e.g. the libclang.dylib of Xcode, which knows the SDK headers
-        ci.Config.set_library_file(os.environ["CRACKLET_LIBCLANG"])
+    libclang = os.environ.get("CRACKLET_LIBCLANG")
+    if not libclang and sys.platform == "darwin":
+        # The libclang of the pip package is older than the C++ headers of
+        # recent macOS SDKs; Apple's own libclang matches them.
+        for candidate in ("/Library/Developer/CommandLineTools/usr/lib/libclang.dylib",
+                          "/Applications/Xcode.app/Contents/Developer/Toolchains/"
+                          "XcodeDefault.xctoolchain/usr/lib/libclang.dylib"):
+            if os.path.exists(candidate):
+                libclang = candidate
+                break
+    if libclang:
+        ci.Config.set_library_file(libclang)
+    else:
+        try:
+            ci.conf.lib
+        except Exception:
+            # Distribution packages of the bindings (python3-clang) may not
+            # find the shared library by its plain name
+            import glob
+            candidates = sorted(glob.glob("/usr/lib/llvm-*/lib/libclang.so*") +
+                                glob.glob("/usr/lib/*/libclang-*.so*"), reverse=True)
+            if not candidates:
+                raise
+            ci.Config.set_library_file(candidates[0])
 
     src = os.path.realpath(os.path.join(src_dir, "src"))
     headers = public_headers(src_dir)
@@ -409,11 +430,12 @@ def dump(src_dir):
             entries.append({"kind": "macro", "scope": "", "name": name,
                             "args": args, "value": value.strip(), "file": h})
 
-    missing = sorted(set(headers) - seen_files - {"cohesive_law_inline_impl.hh"})
+    seen_files |= {e["file"] for e in entries}
+    missing = sorted(set(headers) - seen_files)
     # Headers that only hold inline definitions declare nothing new.
     missing = [h for h in missing if not h.endswith("_inline_impl.hh")]
     if missing:
-        print("cpp_api.py: note: no declaration found in " + ", ".join(missing), file=sys.stderr)
+        print("cpp_api.py: note: no public declaration found in " + ", ".join(missing), file=sys.stderr)
 
     # Merge duplicates (a class reached through several includes is visited once
     # by libclang, but explicit specializations may be declared twice).
@@ -788,7 +810,26 @@ def generate_probe(entries, snapshot_name):
             out.append("  %s::check();" % P)
     out.append("  return 0;")
     out.append("}")
-    return "\n".join(out) + "\n"
+    return "\n".join(attach_descriptions(out)) + "\n"
+
+
+def attach_descriptions(lines):
+    """Move the description comment that precedes a group of checks to the
+    end of each check line: a compiler error then shows the upstream
+    declaration that the failing line checks."""
+    out, description = [], None
+    for line in lines:
+        stripped = line.strip()
+        is_check = stripped.startswith("(void)") or stripped.startswith("static_assert")
+        if stripped.startswith("// ") and line.startswith("  ") and not is_check:
+            description = stripped[3:]
+            continue
+        if is_check and description:
+            out.append("%s // upstream: %s" % (line, description))
+            continue
+        description = None
+        out.append(line)
+    return out
 
 
 def substitute(spelling, template_params, args):

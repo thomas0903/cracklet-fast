@@ -42,15 +42,34 @@ def signatures(obj, name):
     out = []
     for line in doc.splitlines():
         m = re.match(r"^\s*(?:\d+\.\s+)?(%s\(.*\)(?:\s*->\s*.*)?)\s*$" % re.escape(name), line)
-        if m:
+        if m and "(*args, **kwargs)" not in m.group(1):
+            # pybind11 3 lists a generic (*args, **kwargs) line for overloads
             out.append(normalize_signature(m.group(1)))
     return sorted(set(out))
 
 
 def normalize_signature(sig):
+    """Write a signature the way pybind11 2.11 does, so that builds with
+    another pybind11 version (Homebrew has 3.x) compare equal. Only the
+    spelling changes between versions, not what the function accepts."""
     sig = re.sub(r"\s+", " ", sig).strip()
-    # numpy array spellings changed between pybind11 versions
-    sig = sig.replace("numpy.ndarray[numpy.float64]", "numpy.ndarray[float64]")
+    replacements = [
+        ("typing.SupportsFloat", "float"),
+        ("typing.SupportsInt", "int"),
+        ("typing.SupportsIndex", "int"),
+        ("collections.abc.Sequence[", "List["),
+        ("collections.abc.Mapping[", "Dict["),
+        ("typing.Annotated[numpy.typing.ArrayLike, numpy.float64]", "numpy.ndarray[numpy.float64]"),
+        ("typing.Annotated[numpy.typing.ArrayLike, numpy.uint32]", "numpy.ndarray[numpy.uint32]"),
+        ("numpy.typing.NDArray[numpy.float64]", "numpy.ndarray[numpy.float64]"),
+        ("numpy.typing.NDArray[numpy.uint32]", "numpy.ndarray[numpy.uint32]"),
+        # numpy array spellings changed between pybind11 versions
+        ("numpy.ndarray[numpy.float64]", "numpy.ndarray[float64]"),
+    ]
+    for old, new in replacements:
+        sig = sig.replace(old, new)
+    sig = re.sub(r"\blist\[", "List[", sig)
+    sig = re.sub(r"\bdict\[", "Dict[", sig)
     return sig
 
 

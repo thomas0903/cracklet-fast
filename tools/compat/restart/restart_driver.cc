@@ -123,9 +123,10 @@ static void initDumpers(DataDumper & dumper, UInt nx, UInt nz, bool cohesive, bo
   dumper.initVectorDumper("st_top_velocity_y.bin", _top_velocities, _y, 1.0, 1, 0, _binary);
   std::vector<UInt> points = {0, nx / 4, nx / 2, (nz / 2) * nx + nx / 3};
   if (cohesive) {
-    // the default fields include the strengths of cohesive laws
-    dumper.initPointsDumper("points.cra", points);
-    dumper.initPointsDumper("points.bin", points, _binary);
+    // The default fields include the strengths of cohesive laws. The format
+    // argument of this overload is ignored (upstream as well): the file is text.
+    dumper.initPointsDumper("points.cra", points, _binary);
+    dumper.initPointsDumper("points.bin", standard_fields_history, points, _binary);
   }
   else {
     std::vector<DataFields> fields = {_interface_tractions, _shear_velocity_jumps, _top_velocities};
