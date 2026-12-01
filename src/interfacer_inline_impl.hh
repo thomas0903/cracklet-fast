@@ -891,7 +891,7 @@ inline void Interfacer<_linear_coupled_cohesive>::createRightPropagatingCrackRou
 }
 
 /* -------------------------------------------------------------------------- */
-template<>
+template<> inline
 void Interfacer<_linear_coupled_cohesive>::createIncohIntfc() {
 
   std::vector<Real> * nor_strength = datas[_normal_strength];

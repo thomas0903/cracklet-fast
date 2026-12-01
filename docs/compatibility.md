@@ -82,6 +82,8 @@ Additions:
 | `void CrackProfile::backwardFFT()` and `Real * CrackProfile::getSpectrum()` | #6 |
 | `namespace cRacklet::text_output`: `formatValue` (two overloads), `streamMatchesFormatValue`, `max_value_chars` | #9 |
 | Protected in `Dumper`: `forFieldData`, `dumpValues`, nested class `ChunkWriter`, `output_chunk_size` | #9 |
+| Protected virtual in `CohesiveLaw`, overridden in `CohesiveLawViscoelastic`: `updateStrengthOfPoints`, `computeVelocitiesOfPoints`, `canUpdatePointsConcurrently`; protected `hasBuiltInContactLaw` | #12 |
+| Protected static in `InterfaceLaw`: `min_points_for_threads`, `getPointBlockOfThisThread` | #12 |
 
 Additions are source compatible, except in three unlikely cases:
 
@@ -92,6 +94,8 @@ Additions are source compatible, except in three unlikely cases:
   new virtual function. The type is new, so no upstream-era code can have it.
 - A user subclass of `Dumper` that declares members named `forFieldData`,
   `dumpValues`, `ChunkWriter` or `output_chunk_size` would hide the new ones.
+- A user subclass of `CohesiveLaw` or `InterfaceLaw` that declares members
+  with the names added in #12 would hide or override them.
 
 User formulations keep working as before. `CohesiveFormulation::updateInterfaceStrength`
 calls the per-point method `updateStrengthAndIdCrack` through a virtual call
@@ -117,7 +121,10 @@ linked against the fork's library without recompiling:
 
 The other 31 classes keep their size and alignment (x86-64, GCC 13.3).
 `CohesiveFormulation` and the five built-in formulations have one more virtual
-function (#7), so their vtables differ.
+function (#7), so their vtables differ. `CohesiveLaw` and
+`CohesiveLawViscoelastic` have three more virtual functions (#12): source code
+that derives from them still compiles, but a user binary built against an
+earlier header must be rebuilt.
 
 Exported symbols: one changed, `DataDumper::printTime(std::string)` became
 `DataDumper::printTime(const std::string &)` (private, #9). The weak symbol of
@@ -360,6 +367,26 @@ needed only a compiler that accepts `-fopenmp` at link time.
   other than the classic one.
 
 #10 Tests only (dumper output against upstream bytes).
+
+#12 Interface laws on several threads.
+- The point loops of `CohesiveLaw`, `CohesiveLawViscoelastic` and
+  `RateAndStateLaw` run on the OpenMP threads: the cohesive laws on teams of four threads or
+  more from 4096 interface points on, the rate and state law from 256
+  elements on teams of four or more and from 1024 elements on teams of two or
+  three. Smaller interfaces and teams run serially as before. Results,
+  output files, warnings and error messages are bitwise identical to the serial
+  code at every thread count.
+- A law that involves user code keeps its update on one thread: a user
+  subclass of `CohesiveLaw` or `CohesiveLawViscoelastic`, a user formulation
+  (including a subclass of a built-in one) or a user `ContactLaw`. User code
+  therefore never runs on several threads at once.
+- If the Newton solver of `CohesiveLawViscoelastic` fails at points handled by
+  different threads in the same step, the diagnostic lines printed before the
+  error can belong to another failing point than with the serial loop. They
+  are printed one point at a time, never interleaved.
+- `RateAndStateLaw`: the private member `phi_at_step_start` became
+  `phi_after_step` (the new state variables of a step, copied into `phi` once
+  every element succeeded). The class size is unchanged.
 
 ## Upstream issues found on the way
 

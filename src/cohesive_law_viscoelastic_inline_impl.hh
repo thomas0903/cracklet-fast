@@ -136,16 +136,23 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     m += 1;
 
     if (m > 5000) {
-      std::cout << "Strength : " << local_strength << std::endl;
-      std::cout << "Tangent : " << tangent << std::endl;
-      std::cout << "Rate : " << rate << std::endl;
-      std::cout << "op_eq : " << this->op_eq[i] << std::endl;
-      std::cout << "Normal..." << std::endl;
-      std::cout << "Delta v : " << delta_v_0 << ", " << delta_v_1 << std::endl;
-      std::cout << "Delta s : " << delta_s_0 << ", " << delta_s_1 << std::endl;
-      std::cout << "Error v : " << converg_v << std::endl;
-      std::cout << "Error s : " << converg_s << std::endl;
-      cRacklet::error("Solution has not been found");
+      // Several threads can fail at once: one at a time prints its
+      // diagnostics and stops the program
+#if defined(_OPENMP)
+#pragma omp critical(cracklet_viscoelastic_failure)
+#endif
+      {
+        std::cout << "Strength : " << local_strength << std::endl;
+        std::cout << "Tangent : " << tangent << std::endl;
+        std::cout << "Rate : " << rate << std::endl;
+        std::cout << "op_eq : " << this->op_eq[i] << std::endl;
+        std::cout << "Normal..." << std::endl;
+        std::cout << "Delta v : " << delta_v_0 << ", " << delta_v_1 << std::endl;
+        std::cout << "Delta s : " << delta_s_0 << ", " << delta_s_1 << std::endl;
+        std::cout << "Error v : " << converg_v << std::endl;
+        std::cout << "Error s : " << converg_s << std::endl;
+        cRacklet::error("Solution has not been found");
+      }
     }
   }
 
@@ -361,14 +368,21 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
       m += 1;
 
       if (m > 500) {
-        std::cout << "Shear..." << std::endl;
-        std::cout << "Delta v : " << delta_v_0 << ", " << delta_v_1
-                  << std::endl;
-        std::cout << "Delta s : " << delta_s_0 << ", " << delta_s_1
-                  << std::endl;
-        std::cout << "Error v : " << converg_v << std::endl;
-        std::cout << "Error s : " << converg_s << std::endl;
-        cRacklet::error("Solution has not been found");
+        // Several threads can fail at once: one at a time prints its
+        // diagnostics and stops the program
+#if defined(_OPENMP)
+#pragma omp critical(cracklet_viscoelastic_failure)
+#endif
+        {
+          std::cout << "Shear..." << std::endl;
+          std::cout << "Delta v : " << delta_v_0 << ", " << delta_v_1
+                    << std::endl;
+          std::cout << "Delta s : " << delta_s_0 << ", " << delta_s_1
+                    << std::endl;
+          std::cout << "Error v : " << converg_v << std::endl;
+          std::cout << "Error s : " << converg_s << std::endl;
+          cRacklet::error("Solution has not been found");
+        }
       }
     }
 

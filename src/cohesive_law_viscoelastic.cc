@@ -33,6 +33,7 @@
 #include <fstream>
 #include <algorithm>
 #include <math.h> 
+#include <typeinfo>
 
 /* -------------------------------------------------------------------------- */
 CohesiveLawViscoelastic::CohesiveLawViscoelastic()
@@ -91,14 +92,32 @@ void CohesiveLawViscoelastic::initInterfaceConditions() {
 }
 
 /* -------------------------------------------------------------------------- */
+bool CohesiveLawViscoelastic::canUpdatePointsConcurrently() const {
+  // The viscoelastic formulation is always a built-in one: it can only be set
+  // by the init*Formulation methods.
+  return typeid(*this) == typeid(CohesiveLawViscoelastic) && hasBuiltInContactLaw();
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::updateCohesiveLaw() {
 
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
-  
-  UInt n_ele = max_nor_strength.size();
-  
-  for (UInt i = 0; i < n_ele; ++i) {     
+
+  updateStrengthOfPoints(0, max_nor_strength.size(), *nor_opening, *shr_opening);
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLawViscoelastic::updateStrengthOfPoints(UInt begin, UInt end,
+                                                     const CrackProfile & nor_opening_profile,
+                                                     const CrackProfile & shr_opening_profile) {
+
+  const CrackProfile * nor_opening = &nor_opening_profile;
+  const CrackProfile * shr_opening = &shr_opening_profile;
+
+  // A point depends only on its own fields: the points [begin, end) can be
+  // updated while other threads update other points.
+  for (UInt i = begin; i < end; ++i) {     
     
     if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
       
@@ -142,6 +161,11 @@ void CohesiveLawViscoelastic::updateCohesiveLaw() {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeVelocities(){
+  computeVelocitiesOfPoints(0, n_ele[0]*n_ele[1]);
+}
+
+/* -------------------------------------------------------------------------- */
+void CohesiveLawViscoelastic::computeVelocitiesOfPoints(UInt begin, UInt end){
 
   CrackProfile & top_stress = *stresses[0];
   CrackProfile & bot_stress = *stresses[1];
@@ -155,27 +179,34 @@ void CohesiveLawViscoelastic::computeVelocities(){
   Real top_cs = cs[0];
 
   // Each point only reads and writes its own entries (and the per-point
-  // history of the contact law), so the points are visited in memory order.
-  for (UInt iz = 0; iz < n_ele[1]; ++iz) {
-    for (UInt ix = 0; ix < n_ele[0]; ++ix) {
+  // history of the contact law), so other threads can compute other blocks
+  // of points at the same time. The block [begin, end) is visited row by
+  // row (iz is the index along z), each row from its first to its last
+  // point inside the block.
+  const UInt nx = n_ele[0];
+  for (UInt iz = begin / nx; iz * nx < end; ++iz) {
+    const UInt row_start = iz * nx;
+    const UInt ix_begin = (begin > row_start) ? begin - row_start : 0;
+    const UInt ix_end = std::min(end - row_start, nx);
+    for (UInt ix = ix_begin; ix < ix_end; ++ix) {
 
-      UInt i = ix + iz*n_ele[0];
+      UInt i = ix + row_start;
 
       // Velocities when the interface is fully stuck, same on both sides
       for (UInt d = 0; d < dim; ++d) {
-	Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
-	if (d == 1)
+        Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
+        if (d == 1)
 	  velo *= normal_correction;
-	top_velo[i*dim+d] = velo;
-	bot_velo[i*dim+d] = velo;
+        top_velo[i*dim+d] = velo;
+        bot_velo[i*dim+d] = velo;
       }
 
       Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1]/top_cs;
       if ((nor_strength[i] < trac)||(nor_strength[i]==0))
-	computeIndepNormalVelocities(ix,iz);
+        computeIndepNormalVelocities(ix, iz);
       else {
-	(*intfc_trac)[i*dim+1] = trac;
-	computeShearVelocities(shr_strength[i], i);
+        (*intfc_trac)[i*dim+1] = trac;
+        computeShearVelocities(shr_strength[i], i);
       }
     }
   }
