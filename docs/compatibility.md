@@ -22,7 +22,7 @@ second platform for the API checks.
 | Restart files | Byte-identical in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. |
 | Output files | Byte-identical for every dumper kind, text and binary. |
 | Upstream tests | All 28 upstream tests pass against the fork, with upstream's test sources unchanged. |
-| Upstream examples | All compile against the fork except `examples/003_3d_asperity/single_asp_3d.cc` in an OpenMP build. This is the one source incompatibility we found. |
+| Upstream examples | All compile against the fork except `examples/003_3d_asperity/single_asp_3d.cc` in an OpenMP build, the one source incompatibility we found. Every example that finishes writes identical files with both. |
 
 ## How it was checked
 
@@ -95,7 +95,7 @@ User formulations keep working as before. `CohesiveFormulation::updateInterfaceS
 calls the per-point method `updateStrengthAndIdCrack` through a virtual call
 unless the object is exactly one of the built-in types, so a subclass of a
 built-in formulation, or of the abstract base, still has its own per-point
-method called for every point. The guard `compat_downstream_user_runs` checks
+method called for every point that has opened or broken. The guard `compat_downstream_user_runs` checks
 this.
 
 `preintegrated_kernels.hh` (#4) is not in the installed list and no installed
@@ -245,7 +245,21 @@ the fork's sources. All 28 upstream tests pass (`ctest`, 1 thread). The fork's
 as on an output difference, so this is stricter than upstream's own harness.
 
 All upstream C++ examples compile against the fork except `single_asp_3d.cc`
-(see above). EXAMPLES_RESULTS_PLACEHOLDER
+(see above). `tools/compat/run_examples.sh` then ran each example of that
+build and of the upstream build, with small arguments, one thread and a limit
+of 90 seconds, and compared stdout and every file written:
+
+| Examples | Result |
+|---|---|
+| `cst_speed_fracture`, `cst_speed_fracture_2d_3d`, the six slip-weakening examples of `005_friction`, `travelling_pulse`, `onset_of_sliding` (200 steps), `printKernels`, `size_checking` | finish with both, all files identical |
+| `alu_homa`, `andrews_transition`, `rate_and_state_hybrid`, `rate_and_state_hybrid_symplectic`, `viscoelastic` | still running after 90 s with both; outputs not compared |
+| `mode_III_rate_and_state`, `mode_II_rate_and_state` | stop with the same input-file error with both (upstream does not ship the default input file `input_PMMA.dat`), identical output up to that point |
+| Python: the five scripts of `004-mode-III-slip-weakening`, `mode_III_RAS_3D.py` | finish with both, all files identical |
+| Python: `modeI.py`, `modeI_increasing_load.py`, `modeI_viscoelastic.py`, `hybrid.py` | still running after 90 s with both |
+| Python: `bimaterial.py` | fails the same way with both: `initPointsDumper()` rejects the NumPy integer array it is given |
+
+`onset_of_sliding` ran one build at a time: two copies side by side did not fit
+in the 8 GB of the test machine.
 
 ## Observable differences, by pull request
 
@@ -358,6 +372,10 @@ they came up during the audit and the maintainers may want to know.
   kernel files are not installed and `KERNELS_DIR` is not set.
 - `single_asp_3d.cc` uses an undeclared variable in its OpenMP blocks (fixed
   in the fork, see above).
+- `mode_III_rate_and_state` and `mode_II_rate_and_state` read `input_PMMA.dat`
+  by default, which is not in the repository.
+- `examples/python/002-bimaterial/bimaterial.py` passes a NumPy integer array
+  to `initPointsDumper`, which the binding does not accept.
 
 ## The convolution engine branch, for information
 
