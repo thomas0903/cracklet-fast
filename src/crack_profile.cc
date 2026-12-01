@@ -100,17 +100,13 @@ void CrackProfile::squareRoot() {
 void CrackProfile::stridedFFT(Real * output, UInt dim){
   
   fftw_execute(this->plan);
-   
-  Real *it(output);
+
+  // copy the spectrum of each component without its mean (mode 0)
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
-  
-  for (UInt d = 0; d < dim; ++d) { 
-    for (UInt i = 0; i < n_fft_per_dim-1; ++i) {
-      for (UInt img = 0; img < 2; ++img) {
-	*it = data_fft[d*n_fft_per_dim+i+1][img];
-	++it;
-      }
-    }
+  UInt n_modes_out = n_fft_per_dim-1;
+
+  for (UInt d = 0; d < dim; ++d) {
+    memcpy(output + 2*d*n_modes_out, data_fft[d*n_fft_per_dim+1], sizeof(Real)*2*n_modes_out);
   }
 }
 
@@ -120,6 +116,12 @@ void CrackProfile::backwardFFT(Real * input, UInt dim) {
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
 
   memcpy(data_fft, input, sizeof(Real)*3*n_fft_per_dim*2);
+
+  backwardFFT();
+}
+
+/* -------------------------------------------------------------------------- */
+void CrackProfile::backwardFFT() {
 
   fftw_execute(this->plan);
 }
