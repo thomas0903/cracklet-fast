@@ -197,10 +197,15 @@ private:
   struct KernelRows {
     const Real * k[nb_kernels];
   };
-  KernelRows kernelRows(UInt mode) const;
+  const KernelRows & kernelRows(UInt mode) const { return kernel_rows[mode]; }
   inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
   inline const Real * historyOf(UInt mode) const { return history.get() + history_offset[mode]; }
   inline Real * pendingOf(UInt mode) { return pending.get() + (Idx)mode * pending_size; }
+  // A mode keeps the samples of the current block in the block buffer when its
+  // history is longer than a block; otherwise they go straight into its ring
+  inline bool hasBlockBuffer(UInt mode) const { return history_length[mode] > block_length; }
+  inline Real * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
+  inline const Real * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
 
   // Phase of a push for one mode: block sweep if a block starts, store, in-block update
   void pushMode(UInt mode, const Real * spectrum);
@@ -209,6 +214,9 @@ private:
   void sweepPastSamples(UInt mode, UInt block_start, UInt first_lane);
   // Add to lane h the terms of the samples pushed since block_start (lags 0..h)
   void completeLane(UInt mode, UInt block_start, UInt h);
+  // Copy the B samples of the block that ended at block_start from the block
+  // buffer into the ring (before the sweep of the next block reads them)
+  void moveBlockToHistory(UInt mode, UInt block_start);
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
 
@@ -217,6 +225,10 @@ private:
   template <class Work, class Body>
   static void forEachMode(const std::vector<ModalConvolutionEngine *> & engines, Work work,
                           Body body);
+  // Same with the same work for every mode
+  template <class Body>
+  static void forEachModeEvenly(const std::vector<ModalConvolutionEngine *> & engines, Idx work,
+                                Body body);
 
   /* ------------------------------------------------------------------------ */
   /* Accessors                                                                */
@@ -247,6 +259,13 @@ private:
   std::unique_ptr<Real[]> history;
   // Partial sums of the current block, pending_size values per mode
   std::unique_ptr<Real[]> pending;
+  // Samples of the current block, mode after mode, B entries per mode with a
+  // block buffer (sample block_start+1+i in entry i). Pushes and lane completion
+  // then walk through memory in order; the rings are only written at block starts.
+  std::vector<Idx> block_offset;
+  std::unique_ptr<Real[]> block;
+  // Kernel rows of each mode, looked up once
+  std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far
   UInt nb_pushes;
 };

@@ -490,11 +490,12 @@ TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
 /* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, MemoryEstimateMatchesAllocation) {
   ModeSet modes = standardModes();
+  // History, plus a block buffer of B entries for each mode longer than a block
   Idx nb_entries = 0;
   for (UInt N : modes.lengths)
-    nb_entries += N;
+    nb_entries += N + (N > B ? B : 0);
   const Idx history_bytes = sizeof(Real) * Engine::entry_size * nb_entries;
   const Idx pending_bytes = sizeof(Real) * 2 * Engine::nb_convolutions * B * modes.size();
   EXPECT_GE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes);
-  EXPECT_LE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes + 64 * modes.size());
+  EXPECT_LE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes + 96 * modes.size());
 }

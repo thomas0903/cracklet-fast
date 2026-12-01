@@ -191,33 +191,45 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_la
 }
 
 /* -------------------------------------------------------------------------- */
+namespace {
+// Run body(engine, engine index, mode) for the items [begin, end) of the list
+// formed by the modes of all engines, one engine after the other
+template <class Body>
+void runItems(const std::vector<ModalConvolutionEngine *> & engines, Idx begin, Idx end,
+              Body & body) {
+  Idx first_item = 0;
+  for (UInt e = 0; e < engines.size(); ++e) {
+    const Idx nb_modes = engines[e]->getNbModes();
+    const Idx from = std::max(begin, first_item);
+    const Idx to = std::min(end, first_item + nb_modes);
+    for (Idx item = from; item < to; ++item)
+      body(engines[e], e, item - first_item);
+    first_item += nb_modes;
+  }
+}
+
+Idx totalNbModes(const std::vector<ModalConvolutionEngine *> & engines) {
+  Idx nb_items = 0;
+  for (auto * engine : engines)
+    nb_items += engine->getNbModes();
+  return nb_items;
+}
+} // namespace
+
+/* -------------------------------------------------------------------------- */
 template <class Work, class Body>
 void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngine *> & engines,
                                          Work work, Body body) {
 
-  // The modes of all engines, one after the other, form the items of the loop
-  std::vector<Idx> first_item(engines.size() + 1, 0);
-  for (UInt e = 0; e < engines.size(); ++e)
-    first_item[e + 1] = first_item[e] + engines[e]->getNbModes();
-  const Idx nb_items = first_item.back();
-
-  auto run_items = [&](Idx begin, Idx end) {
-    for (UInt e = 0; e < engines.size(); ++e) {
-      const Idx from = std::max(begin, first_item[e]);
-      const Idx to = std::min(end, first_item[e + 1]);
-      for (Idx item = from; item < to; ++item)
-        body(engines[e], e, item - first_item[e]);
-    }
-  };
+  const Idx nb_items = totalNbModes(engines);
 
 #if defined(_OPENMP)
   // Work done before each item
   std::vector<Idx> work_before(nb_items + 1, 0);
+  Idx item = 0;
   for (UInt e = 0; e < engines.size(); ++e) {
-    for (UInt mode = 0; mode < engines[e]->getNbModes(); ++mode) {
-      const Idx item = first_item[e] + mode;
+    for (UInt mode = 0; mode < engines[e]->getNbModes(); ++mode, ++item)
       work_before[item + 1] = work_before[item] + work(engines[e], mode);
-    }
   }
   const Idx total_work = work_before.back();
 
@@ -235,14 +247,37 @@ void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngin
       const Idx begin = first_starting_at(total_work * t / nb_threads);
       const Idx end =
           (t + 1 == nb_threads) ? nb_items : first_starting_at(total_work * (t + 1) / nb_threads);
-      run_items(begin, end);
+      runItems(engines, begin, end, body);
     }
     return;
   }
 #else
   (void)work; // the work only decides how the modes are split between threads
 #endif
-  run_items(0, nb_items);
+  runItems(engines, 0, nb_items, body);
+}
+
+/* -------------------------------------------------------------------------- */
+template <class Body>
+void ModalConvolutionEngine::forEachModeEvenly(
+    const std::vector<ModalConvolutionEngine *> & engines, Idx work, Body body) {
+
+  const Idx nb_items = totalNbModes(engines);
+#if defined(_OPENMP)
+  if ((nb_items * work >= parallel_work_threshold) && !omp_in_parallel() &&
+      (omp_get_max_threads() > 1)) {
+#pragma omp parallel
+    {
+      const Idx t = omp_get_thread_num();
+      const Idx nb_threads = omp_get_num_threads();
+      runItems(engines, nb_items * t / nb_threads, nb_items * (t + 1) / nb_threads, body);
+    }
+    return;
+  }
+#else
+  (void)work;
+#endif
+  runItems(engines, 0, nb_items, body);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -268,8 +303,22 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
 
   // Not initialised here: each mode is zeroed below by the thread that will
   // later process it, so that memory pages land near that thread
+  block_offset.resize(nb_modes);
+  Idx block_size = 0;
+  for (UInt mode = 0; mode < nb_modes; ++mode) {
+    block_offset[mode] = block_size;
+    if (hasBlockBuffer(mode))
+      block_size += (Idx)entry_size * B;
+  }
+
+  kernel_rows.resize(nb_modes);
+  for (UInt mode = 0; mode < nb_modes; ++mode)
+    for (UInt k = 0; k < nb_kernels; ++k)
+      kernel_rows[mode].k[k] = this->kernels->row(k, mode);
+
   history.reset(new Real[size]);
   pending.reset(new Real[(Idx)nb_modes * pending_size]);
+  block.reset(new Real[block_size]);
 
   forEachMode({this},
               [](const ModalConvolutionEngine * e, UInt mode) -> Idx {
@@ -278,6 +327,8 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
               [](ModalConvolutionEngine * e, UInt, UInt mode) {
                 std::fill_n(e->historyOf(mode), (Idx)entry_size * e->history_length[mode], 0.);
                 std::fill_n(e->pendingOf(mode), pending_size, 0.);
+                if (e->hasBlockBuffer(mode))
+                  std::fill_n(e->blockOf(mode), (Idx)entry_size * B, 0.);
               });
 }
 
@@ -311,19 +362,16 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
 
   const Idx nb_modes = history_lengths.size();
   Idx nb_entries = 0;
-  for (UInt N : history_lengths)
+  Idx nb_block_entries = 0;
+  for (UInt N : history_lengths) {
     nb_entries += N;
-  return sizeof(Real) * (entry_size * nb_entries + pending_size * nb_modes) // history, sums
-         + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + sizeof(Idx));      // per-mode data
-}
-
-/* -------------------------------------------------------------------------- */
-ModalConvolutionEngine::KernelRows ModalConvolutionEngine::kernelRows(UInt mode) const {
-
-  KernelRows rows;
-  for (UInt k = 0; k < nb_kernels; ++k)
-    rows.k[k] = kernels->row(k, mode);
-  return rows;
+    if (N > B)
+      nb_block_entries += B;
+  }
+  return sizeof(Real) * (entry_size * (nb_entries + nb_block_entries)  // history, block
+                         + pending_size * nb_modes)                      // partial sums
+         + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + 2 * sizeof(Idx) // per-mode data
+                       + sizeof(KernelRows));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -356,9 +404,13 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
     const Idx past = std::min(nb_pushes, e->history_length[mode] - 1);
     return past * 2 * nb_convolutions * B + in_block;
   };
-  forEachMode(engines, work, [&spectra](ModalConvolutionEngine * e, UInt engine_index, UInt mode) {
+  auto push_mode = [&spectra](ModalConvolutionEngine * e, UInt engine_index, UInt mode) {
     e->pushMode(mode, spectra[engine_index]);
-  });
+  };
+  if (block_start)
+    forEachMode(engines, work, push_mode);
+  else
+    forEachModeEvenly(engines, 2 * nb_convolutions * B, push_mode);
 
   for (auto * engine : engines)
     ++engine->nb_pushes;
@@ -369,20 +421,43 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
 
   const UInt N = history_length[mode];
   const UInt h = nb_pushes % B; // lane of the new sample in its block
+  const UInt block_start = nb_pushes - h;
 
-  if (h == 0)
-    sweepPastSamples(mode, nb_pushes, 0);
+  if (h == 0) {
+    moveBlockToHistory(mode, block_start);
+    sweepPastSamples(mode, block_start, 0);
+  }
 
-  // Store sample nb_pushes+1 in entry nb_pushes mod N, over the sample nb_pushes+1-N,
-  // which no remaining output of the block needs (its lag would be at least N)
-  Real * entry = historyOf(mode) + (Idx)entry_size * (nb_pushes % N);
+  // Store sample nb_pushes+1 in entry h of the block buffer, or, for a mode
+  // without one, in entry nb_pushes mod N of the ring, over the sample
+  // nb_pushes+1-N, which no remaining output of the block needs (its lag would
+  // be at least N)
+  Real * entry = hasBlockBuffer(mode) ? blockOf(mode) + (Idx)entry_size * h
+                                      : historyOf(mode) + (Idx)entry_size * (nb_pushes % N);
   const Idx nb_modes = getNbModes();
   for (UInt component = 0; component < 3; ++component) {
     entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
     entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
   }
 
-  completeLane(mode, nb_pushes - h, h);
+  completeLane(mode, block_start, h);
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
+
+  if ((block_start == 0) || !hasBlockBuffer(mode))
+    return;
+  // Sample block_start-B+1+i, in entry i of the block, goes to ring entry
+  // (block_start-B+i) mod N; N > B, so the B entries are distinct
+  const UInt N = history_length[mode];
+  Real * ring = historyOf(mode);
+  const Real * samples = blockOf(mode);
+  UInt slot = (block_start - B) % N;
+  for (UInt i = 0; i < B; ++i) {
+    std::copy_n(samples + (Idx)entry_size * i, entry_size, ring + (Idx)entry_size * slot);
+    slot = (slot + 1 == N) ? 0 : slot + 1;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -398,7 +473,7 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   const UInt newest = (block_start - 1) % N; // entry of sample block_start
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
-  const KernelRows rows = kernelRows(mode);
+  const KernelRows & rows = kernelRows(mode);
 
   // Lane l needs the lags d with l+1+d <= N-1 and block_start-d >= 1.
   // Lags d < N-B satisfy the first condition for every lane.
@@ -428,17 +503,24 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
   const Real * ring = historyOf(mode);
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
-  const KernelRows rows = kernelRows(mode);
-  // Samples block_start+1+i of the block, oldest first, with lag h-i at most N-1.
-  // Sample block_start+1+i is in entry (block_start+i) mod N.
-  const UInt first = (h + 1 > N) ? h + 1 - N : 0;
-  UInt entry = (block_start + first) % N;
+  const KernelRows & rows = kernelRows(mode);
   Real * lane = pendingOf(mode) + h * nb_streams;
   Real sums[nb_streams];
   std::copy_n(lane, nb_streams, sums);
-  for (UInt i = first; i <= h; ++i) {
-    addTerms(rotate(ring + (Idx)entry_size * entry, c, s), rows.k, h - i, sums);
-    entry = (entry + 1 == N) ? 0 : entry + 1;
+  if (hasBlockBuffer(mode)) {
+    // Samples block_start+1+i of the block, oldest first, in entry i of the block buffer
+    const Real * samples = blockOf(mode);
+    for (UInt i = 0; i <= h; ++i)
+      addTerms(rotate(samples + (Idx)entry_size * i, c, s), rows.k, h - i, sums);
+  } else {
+    // Samples block_start+1+i, oldest first, with lag h-i at most N-1, in ring
+    // entry (block_start+i) mod N
+    const UInt first = (h + 1 > N) ? h + 1 - N : 0;
+    UInt entry = (block_start + first) % N;
+    for (UInt i = first; i <= h; ++i) {
+      addTerms(rotate(ring + (Idx)entry_size * entry, c, s), rows.k, h - i, sums);
+      entry = (entry + 1 == N) ? 0 : entry + 1;
+    }
   }
   std::copy_n(sums, nb_streams, lane);
 }
@@ -447,8 +529,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
 void ModalConvolutionEngine::rebuildPendingSums() {
 
   if (nb_pushes == 0) {
-    forEachMode({this}, [](const ModalConvolutionEngine *, UInt) -> Idx { return 1; },
-                [](ModalConvolutionEngine * e, UInt, UInt mode) {
+    forEachModeEvenly({this}, pending_size, [](ModalConvolutionEngine * e, UInt, UInt mode) {
                   std::fill_n(e->pendingOf(mode), pending_size, 0.);
                 });
     return;
@@ -467,6 +548,14 @@ void ModalConvolutionEngine::rebuildPendingSums() {
   // a sample older than nb_pushes-N+1, so overwritten entries of the ring are
   // never used.
   forEachMode({this}, work, [block_start, h](ModalConvolutionEngine * e, UInt, UInt mode) {
+    // The samples of the current block are in the ring (restart files hold
+    // them there): copy them into the block buffer, where pushes put them
+    if (e->hasBlockBuffer(mode)) {
+      const UInt N = e->history_length[mode];
+      for (UInt i = 0; i <= h; ++i)
+        std::copy_n(e->historyOf(mode) + (Idx)entry_size * ((block_start + i) % N), entry_size,
+                    e->blockOf(mode) + (Idx)entry_size * i);
+    }
     e->sweepPastSamples(mode, block_start, h);
     e->completeLane(mode, block_start, h);
   });
@@ -478,6 +567,9 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
   std::ofstream file(filename, std::ios::out | std::ios::binary);
 
   const UInt nb_modes = getNbModes();
+  // Samples of the current block still in the block buffer (block_start+1+i, i <= h)
+  const UInt h = (nb_pushes == 0) ? 0 : (nb_pushes - 1) % B;
+  const UInt block_start = (nb_pushes == 0) ? 0 : nb_pushes - 1 - h;
   std::vector<Real> ring_values;
   for (UInt component = 0; component < 3; ++component) {
     for (UInt mode = 0; mode < nb_modes; ++mode) {
@@ -487,6 +579,12 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
       for (UInt part = 0; part < 2; ++part) {
         for (UInt slot = 0; slot < N; ++slot)
           ring_values[slot] = ring[(Idx)entry_size * slot + 2 * component + part];
+        // The file holds the ring as if every sample had been stored there
+        if (hasBlockBuffer(mode) && (nb_pushes > 0)) {
+          for (UInt i = 0; i <= h; ++i)
+            ring_values[(block_start + i) % N] =
+                blockOf(mode)[(Idx)entry_size * i + 2 * component + part];
+        }
         file.write(reinterpret_cast<const char *>(ring_values.data()), sizeof(Real) * N);
       }
     }
