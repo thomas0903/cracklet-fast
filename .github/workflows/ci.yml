@@ -144,14 +144,14 @@ jobs:
       # The upstream build for the smoke benchmark is cached by upstream
       # commit, compiler and runner image, so CI clones from gitlab.com only
       # when one of them changes.
-      - name: Compiler version for the upstream build cache
-        id: compiler
-        run: echo "version=$(g++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
+      - name: Runner image and compiler for the upstream build cache
+        id: upstream_key
+        run: echo "key=upstream-64520a3-$ImageOS-$ImageVersion-gcc$(g++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v6
         with:
           path: .baseline
-          key: upstream-64520a3-${{ env.ImageOS }}-${{ env.ImageVersion }}-gcc${{ steps.compiler.outputs.version }}
+          key: ${{ steps.upstream_key.outputs.key }}
 
       # Builds upstream 64520a3 with the same benchmark cases (reusing the
       # cached build), runs the smoke tier of benchmarks/ on both builds at
