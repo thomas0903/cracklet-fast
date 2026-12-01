@@ -207,7 +207,10 @@ private:
   const KernelRows & kernelRows(UInt mode) const { return kernel_rows[mode]; }
   inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
   inline const Real * historyOf(UInt mode) const { return history.get() + history_offset[mode]; }
-  inline Real * pendingOf(UInt mode) { return pending.get() + (Idx)mode * pending_size; }
+  // Partial sum of lane l of a mode: nb_streams values
+  inline Real * laneOf(UInt mode, UInt l) {
+    return pending.get() + ((Idx)l * history_length.size() + mode) * nb_streams;
+  }
   // A mode keeps the samples of the current block in the block buffer when its
   // history is longer than a block; otherwise they go straight into its ring
   inline bool hasBlockBuffer(UInt mode) const { return history_length[mode] > block_length; }
@@ -250,7 +253,7 @@ public:
   /* Class Members                                                            */
   /* ------------------------------------------------------------------------ */
 private:
-  // Partial sums per mode: [lane][real or imaginary part of a convolution]
+  // Values of the partial sums of one mode (B lanes of nb_streams values)
   static constexpr UInt nb_streams = 2 * nb_convolutions;
   static constexpr UInt pending_size = nb_streams * block_length;
 
@@ -264,7 +267,9 @@ private:
   std::vector<Idx> history_offset;
   // History ring of each mode: N entries of entry_size values, sample j in entry (j-1) mod N
   std::unique_ptr<Real[]> history;
-  // Partial sums of the current block, pending_size values per mode
+  // Partial sums of the current block, laid out [lane][mode][real or imaginary
+  // part of a convolution]: a push reads and writes one lane of every mode, so
+  // the modes of a lane are adjacent
   std::unique_ptr<Real[]> pending;
   // Samples of the current block, mode after mode, B entries per mode with a
   // block buffer (sample block_start+1+i in entry i). Pushes and lane completion
@@ -285,7 +290,7 @@ ModalConvolutionEngine::convolution(UInt mode, Convolution which) const {
 
   // Lane of the last push; before the first push every lane is zero
   const UInt lane = nb_pushes == 0 ? 0 : (nb_pushes - 1) % block_length;
-  const Real * sums = pending.get() + (Idx)mode * pending_size + lane * nb_streams;
+  const Real * sums = pending.get() + ((Idx)lane * history_length.size() + mode) * nb_streams;
   return {sums[2 * which], sums[2 * which + 1]};
 }
 

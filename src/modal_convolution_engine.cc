@@ -338,7 +338,8 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
               },
               [](ModalConvolutionEngine * e, UInt, UInt mode) {
                 std::fill_n(e->historyOf(mode), (Idx)entry_size * e->history_length[mode], 0.);
-                std::fill_n(e->pendingOf(mode), pending_size, 0.);
+                for (UInt l = 0; l < B; ++l)
+                  std::fill_n(e->laneOf(mode, l), nb_streams, 0.);
                 if (e->hasBlockBuffer(mode))
                   std::fill_n(e->blockOf(mode), (Idx)entry_size * B, 0.);
               });
@@ -481,10 +482,14 @@ void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
 /* -------------------------------------------------------------------------- */
 void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt first_lane) {
 
-  Real * sums = pendingOf(mode);
-  std::fill_n(sums, pending_size, 0.);
-  if (block_start == 0) // first block: no past sample
+  // The lanes are summed in a local array, [lane][real or imaginary part of a
+  // convolution], and written out once at the end
+  Real sums[pending_size] = {};
+  if (block_start == 0) { // first block: no past sample
+    for (UInt l = 0; l < B; ++l)
+      std::fill_n(laneOf(mode, l), nb_streams, 0.);
     return;
+  }
 
   const UInt N = history_length[mode];
   const Real * ring = historyOf(mode);
@@ -519,6 +524,8 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
 
   // Lanes before first_lane are not needed any more (outputs already read)
   std::fill_n(sums, first_lane * nb_streams, 0.);
+  for (UInt l = 0; l < B; ++l)
+    std::copy_n(sums + l * nb_streams, nb_streams, laneOf(mode, l));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -529,7 +536,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
   const KernelRows & rows = kernelRows(mode);
-  Real * lane = pendingOf(mode) + h * nb_streams;
+  Real * lane = laneOf(mode, h);
   Real sums[nb_streams];
   std::copy_n(lane, nb_streams, sums);
   if (hasBlockBuffer(mode)) {
@@ -555,7 +562,8 @@ void ModalConvolutionEngine::rebuildPendingSums() {
 
   if (nb_pushes == 0) {
     forEachModeEvenly({this}, pending_size, [](ModalConvolutionEngine * e, UInt, UInt mode) {
-                  std::fill_n(e->pendingOf(mode), pending_size, 0.);
+                  for (UInt l = 0; l < B; ++l)
+                    std::fill_n(e->laneOf(mode, l), nb_streams, 0.);
                 });
     return;
   }
