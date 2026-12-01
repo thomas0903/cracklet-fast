@@ -262,7 +262,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 
 /* -------------------------------------------------------------------------- */
 template <bool report>
-Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
+inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
                                           bool & needs_report) {
 
   needs_report = false;
@@ -499,7 +499,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
 /* -------------------------------------------------------------------------- */
 template <bool report>
-RateAndStateLaw::ElementUpdate
+inline RateAndStateLaw::ElementUpdate
 RateAndStateLaw::updateElement(UInt element_idx, UInt nb_t_stp,
                                Real sub_delta_t, NewtonConstants newton,
                                long double & failed_state,

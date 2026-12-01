@@ -244,8 +244,10 @@ private:
       failed_slip_rate. A solver failure raises cRacklet::error if report is
       true and returns solver_failure silently otherwise. report is a template
       parameter so that the silent version, used in the parallel loop, holds
-      none of the code that builds error messages: with it, the loop ran
-      about 4% slower on one thread. */
+      none of the code that builds error messages, and the definition is
+      inline so that the compiler puts it into the loop: an element costs
+      about 100 ns, and a call per element made one thread slower than the
+      former serial loop. */
   template <bool report>
   ElementUpdate updateElement(UInt i, UInt nb_t_stp, Real sub_delta_t,
                               NewtonConstants newton,
