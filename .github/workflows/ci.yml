@@ -47,8 +47,9 @@ env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 400M
   CCACHE_COMPRESS: "true"
-  # pybind11 2.11.1, when CMake downloads it, declares
-  # cmake_minimum_required(VERSION 3.1), which CMake 4 rejects.
+  # When pybind11 is not installed (macOS), cmake/cRackletTools.cmake writes
+  # a download project with cmake_minimum_required(VERSION 3.1), which
+  # CMake 4 rejects ("Compatibility with CMake < 3.5 has been removed").
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
