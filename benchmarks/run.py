@@ -439,7 +439,10 @@ def markdown_summary(results):
     threads = sorted({s["threads"] for s in results["summary"]})
     m, b = results["machine"], results["build"]
     lines = [f"# Benchmark results: {results['label'] or results['tier']}", "",
-             f"Tier `{results['tier']}`, repetitions: {results['settings']['reps']}, created {results['created_utc']}.",
+             f"Tier `{results['tier']}`, repetitions: {results['settings']['reps']}"
+             + (f" ({results['settings']['reps_top']} at the highest thread count)"
+                if results['settings'].get('reps_top', 0) > results['settings']['reps'] else "")
+             + f", created {results['created_utc']}.",
              f"Machine: {m['cpu_model']}, {m['usable_cpus']} usable vCPUs, {m['memory_gib']} GiB, {m['os']}.",
              f"Build: cRacklet {(b.get('cracklet_source') or {}).get('commit')}, {b.get('compiler_version')}, "
              f"{b.get('build_type')} `{b.get('cxx_flags')}`, OpenMP {'on' if b.get('multi_threaded') else 'off'}.",
