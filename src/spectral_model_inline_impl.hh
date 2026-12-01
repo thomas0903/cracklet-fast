@@ -163,143 +163,119 @@ inline void SpectralModel::initFrequency<2>() {
       }
     }
   }
-
-  h33u1 = new Real[2*(total_nele_fft-1)];
-  h11u3 = new Real[2*(total_nele_fft-1)];
-  h12u3 = new Real[2*(total_nele_fft-1)];
 }
+/* -------------------------------------------------------------------------- */
+namespace cRacklet {
+  // Product of a complex number by i and by -i
+  inline std::complex<Real> timesI(std::complex<Real> z) { return {-z.imag(), z.real()}; }
+  inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), -z.real()}; }
+}
+
 /* -------------------------------------------------------------------------- */
 template<>
 inline void SpectralModel::computeConvolutions<1>(Real * F_it, UInt side) {
-   
-  Real * U_it;
-  SpectralConvolutionManager * convo_manager;
 
-  if(side==0) {
-    U_it = U_top;
-    convo_manager = convo_manager_top;}
-  else {
-    U_it = U_bot;
-    convo_manager = convo_manager_bot;}
+  /* Traction spectrum of a 2D interface. For each mode with wavenumber q,
+     with sigma = +1 on top and -1 at the bottom, D = 2 - eta, U1, U2 the
+     current displacement spectrum and Cab(u) the convolution of the history
+     of u with the kernel Hab (computed by ModalConvolutionEngine):
 
-  convo_manager->computeConvolution(h11u1,0,0);
-  convo_manager->computeConvolution(h12u1,0,2);
-  convo_manager->computeConvolution(h12u2,1,2);
-  convo_manager->computeConvolution(h22u2,1,1);
-  convo_manager->computeConvolution(h33u3,2,3);
- 
-  Real * t11u1(h11u1);
-  Real * t12u1(h12u1);
-  Real * t12u2(h12u2);
-  Real * t22u2(h22u2);
-  Real * t33u3(h33u3);
+       F1 = mu*q * ( -sigma*C11(u1) + i*(C12(u2) + D*U2) )
+       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(u1) + D*U1) )
+       F3 = mu*q * ( -sigma*C33(u3) )
 
-  Real * U1_it = U_it;
-  Real * U2_it = U_it+2*(total_nele_fft-1);
-  Real * U3_it = U_it+4*(total_nele_fft-1);
+     F_it is laid out as [component][mode][re|im] with the mean (mode 0) first. */
 
-  std::vector<Real> sgn = {1.0, -1.0};
+  using Engine = ModalConvolutionEngine;
+  const Engine & convolutions = (side == 0) ? *convolutions_top : *convolutions_bot;
+  const Real * U = (side == 0) ? U_top : U_bot;
+  const Real sigma = (side == 0) ? 1. : -1.;
+  const Real D = 2 - eta[side];
+  const UInt nb_modes = total_nele_fft-1;
 
-  for (UInt mode = 0; mode < total_nele_fft-1; ++mode) {
-    for(UInt i = 0; i < 2; ++i) { //i is related to complex plane
+  auto displacement = [&](UInt component, UInt mode) {
+    const Real * value = U + 2*(component*nb_modes + mode);
+    return std::complex<Real>(value[0], value[1]);
+  };
+  auto setTraction = [&](UInt component, UInt mode, std::complex<Real> value) {
+    Real * traction = F_it + 2*(component*total_nele_fft + mode + 1);
+    traction[0] = value.real();
+    traction[1] = value.imag();
+  };
 
-      *(F_it+2+i) = -sgn[side]* (mu[side]*q00[mode])* *(t11u1+i)
-	+ sgn[1-i] *(mu[side]*q00[mode])* *(t12u2+1-i)  
-	+ sgn[1-i] *(2-eta[side])*mu[side]*(q00[mode])* *(U2_it+1-i);
-      
-      *(F_it+2*total_nele_fft+2+i) = -sgn[side] * (mu[side]*q00[mode])* *(t22u2+i)
-	+sgn[i]* (mu[side]*q00[mode])* *(t12u1+1-i)
-	+sgn[i]* (2-eta[side])*mu[side]*(q00[mode]* *(U1_it+1-i));
+#pragma omp for schedule(static) nowait
+  for (UInt mode = 0; mode < nb_modes; ++mode) {
+    const Real mu_q = mu[side]*q00[mode];
+    const std::complex<Real> U1 = displacement(0, mode);
+    const std::complex<Real> U2 = displacement(1, mode);
 
-      *(F_it+4*total_nele_fft+2+i) = 
-	- sgn[side]* (mu[side]*q00[mode])* *(t33u3+i); 
-    }   
-    
-    F_it+=2;
-    U1_it+=2;
-    U2_it+=2;
-    U3_it+=2;
-    t11u1+=2;	
-    t22u2+=2;
-    t33u3+=2;
-    t12u1+=2;
-    t12u2+=2;
+    const std::complex<Real> F1 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
+                                          + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
+    const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
+                                          + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*U1));
+    const std::complex<Real> F3 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
+
+    setTraction(0, mode, F1);
+    setTraction(1, mode, F2);
+    setTraction(2, mode, F3);
   }
 }
 /* -------------------------------------------------------------------------- */
 template<>
 inline void SpectralModel::computeConvolutions<2>(Real * F_it, UInt side) {
-   
-  Real * U_it;
-  SpectralConvolutionManager * convo_manager;
 
-  if(side==0) {
-    U_it = U_top;
-    convo_manager = convo_manager_top;}
-  else {
-    U_it = U_bot;
-    convo_manager = convo_manager_bot;}
+  /* Traction spectrum of a 3D interface. For each mode with wavevector (k, m),
+     q = |(k, m)|, c = k/q and s = m/q, the in-plane displacement is split into
+     its components along and across the wavevector,
 
-  convo_manager->computeConvolution(h11u1,0,0);
-  convo_manager->computeConvolution(h12u1,0,2);
-  convo_manager->computeConvolution(h12u2,1,2);
-  convo_manager->computeConvolution(h22u2,1,1);
-  convo_manager->computeConvolution(h33u3,2,3);
-  convo_manager->computeConvolution(h11u3,2,0);
-  convo_manager->computeConvolution(h12u3,2,2);
-  convo_manager->computeConvolution(h33u1,0,3);
+       uL = c*u1 + s*u3,   uT = -s*u1 + c*u3,
 
-  Real * t11u1(h11u1);
-  Real * t11u3(h11u3);
-  Real * t12u1(h12u1);
-  Real * t12u2(h12u2);
-  Real * t12u3(h12u3);
-  Real * t22u2(h22u2);
-  Real * t33u1(h33u1);
-  Real * t33u3(h33u3);
+     the 2D formula is applied to (uL, u2, uT) and the result is rotated back.
+     With the notation of computeConvolutions<1>:
 
-  Real * U1_it = U_it;
-  Real * U2_it = U_it+2*(total_nele_fft-1);
-  Real * U3_it = U_it+4*(total_nele_fft-1);
+       FL = mu*q * ( -sigma*C11(uL) + i*(C12(u2) + D*U2) )
+       FT = mu*q * ( -sigma*C33(uT) )
+       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
+       F1 = c*FL - s*FT
+       F3 = s*FL + c*FT
 
-  std::vector<Real> sgn = {1.0, -1.0};
+     Expanding F1 and F3 gives the eight convolution products of the Cartesian
+     formula (C11(u1), C11(u3), C33(u1), C33(u3), C12(u1), C12(u3), ...). */
 
-  for (UInt mode = 0; mode < total_nele_fft-1; ++mode) {
-    for(UInt i = 0; i < 2; ++i) { //i is related to complex plane
+  using Engine = ModalConvolutionEngine;
+  const Engine & convolutions = (side == 0) ? *convolutions_top : *convolutions_bot;
+  const Real * U = (side == 0) ? U_top : U_bot;
+  const Real sigma = (side == 0) ? 1. : -1.;
+  const Real D = 2 - eta[side];
+  const UInt nb_modes = total_nele_fft-1;
 
-      *(F_it+2+i) = -sgn[side]* (mu[side]*q00[mode])* *(t11u1+i)*kk[mode]*kk[mode]/(q00[mode]*q00[mode])
-	- sgn[side]* (mu[side]*q00[mode])* *(t11u3+i)*kk[mode]*mm[mode]/(q00[mode]*q00[mode]) 
-	- sgn[side]* (mu[side]*q00[mode])* *(t33u1+i)*mm[mode]*mm[mode]/(q00[mode]*q00[mode]) 
-	+ sgn[side]* (mu[side]*q00[mode])* *(t33u3+i)*(kk[mode]*mm[mode])/(q00[mode]*q00[mode])
-	+ sgn[1-i] *(mu[side]*q00[mode])* *(t12u2+1-i)*(kk[mode])/q00[mode]  
-	+ sgn[1-i] *(2-eta[side])*mu[side]*(kk[mode])* *(U2_it+1-i);
-      
-      *(F_it+2*total_nele_fft+2+i) = -sgn[side] * (mu[side]*q00[mode])* *(t22u2+i)
-	+sgn[i]* (mu[side]*q00[mode])* *(t12u1+1-i)*kk[mode]/q00[mode]
-	+sgn[i]* (mu[side]*q00[mode])* *(t12u3+1-i)*mm[mode]/q00[mode]
-	+sgn[i]* (2-eta[side])*mu[side]*(kk[mode]* *(U1_it+1-i)+mm[mode]* *(U3_it+1-i));
+  auto displacement = [&](UInt component, UInt mode) {
+    const Real * value = U + 2*(component*nb_modes + mode);
+    return std::complex<Real>(value[0], value[1]);
+  };
+  auto setTraction = [&](UInt component, UInt mode, std::complex<Real> value) {
+    Real * traction = F_it + 2*(component*total_nele_fft + mode + 1);
+    traction[0] = value.real();
+    traction[1] = value.imag();
+  };
 
-      *(F_it+4*total_nele_fft+2+i) = 
-	- sgn[side]* (mu[side]*q00[mode])* *(t11u1+i)*kk[mode]*mm[mode]/(q00[mode]*q00[mode]) 
-	- sgn[side]* (mu[side]*q00[mode])* *(t11u3+i)*mm[mode]*mm[mode]/(q00[mode]*q00[mode]) 
-	+ sgn[side]* (mu[side]*q00[mode])* *(t33u1+i)*(kk[mode]*mm[mode])/(q00[mode]*q00[mode]) 
-	- sgn[side]* (mu[side]*q00[mode])* *(t33u3+i)*kk[mode]*kk[mode]/(q00[mode]*q00[mode]) 
-	+sgn[1-i]*(mu[side]*q00[mode])* *(t12u2+1-i)*(mm[mode])/q00[mode]  
-	+sgn[1-i]*(2-eta[side])*mu[side]*(mm[mode])* *(U2_it+1-i);
-    }   
+#pragma omp for schedule(static) nowait
+  for (UInt mode = 0; mode < nb_modes; ++mode) {
+    const Real mu_q = mu[side]*q00[mode];
+    const Real c = cos_angle[mode];
+    const Real s = sin_angle[mode];
+    const std::complex<Real> UL = c*displacement(0, mode) + s*displacement(2, mode);
+    const std::complex<Real> U2 = displacement(1, mode);
 
-    F_it+=2;
-    U1_it+=2;
-    U2_it+=2;
-    U3_it+=2;
-    t11u1+=2;	
-    t22u2+=2;
-    t33u3+=2;
-    t12u1+=2;
-    t12u2+=2;
-    t33u1+=2;
-    t11u3+=2;
-    t12u3+=2;
+    const std::complex<Real> FL = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
+                                          + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
+    const std::complex<Real> FT = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
+    const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
+                                          + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
+
+    setTraction(0, mode, c*FL - s*FT);
+    setTraction(1, mode, F2);
+    setTraction(2, mode, s*FL + c*FT);
   }
 }
 /* -------------------------------------------------------------------------- */
@@ -315,23 +291,9 @@ inline SpectralModel::~SpectralModel(){
   delete displ_jump;
   delete veloc_jump;
 
-  if(h11u1){
-    delete[] h11u1;
-    delete[] h22u2;
-    delete[] h33u3;
-    delete[] h12u1;
-    delete[] h12u2;
-    if(interface_dim==2) {
-      delete[] h12u3;
-      delete[] h33u1;
-      delete[] h11u3;
-    }
-    delete[] U_top;
-    delete[] U_bot;
-    delete[] F_k;
-  }
-
-  delete convo_manager_top;
-  delete convo_manager_bot;
+  delete[] U_top;
+  delete[] U_bot;
+  delete[] F_top;
+  delete[] F_bot;
 
 };

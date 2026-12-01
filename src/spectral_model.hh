@@ -40,6 +40,7 @@
 #include "crack_profile.hh"
 #include "data_register.hh"
 #include "interface_law.hh"
+#include "modal_convolution_engine.hh"
 #include "rate_and_state_law.hh"
 #include "spectral_convolution_manager.hh"
 #include <complex>
@@ -194,7 +195,9 @@ private:
   // functors) If blank is true, the convolution managers only return the size
   // of the required memory
   void initConvolutionManagers(bool blank);
-  // Compute the various convolution integrals
+  // Compute the traction spectrum of one side from its convolution integrals
+  // and its current displacement spectrum (modes of the calling thread only
+  // when called inside a parallel region)
   template <UInt interface_dim> void computeConvolutions(Real *F_it, UInt side);
 
 public:
@@ -382,14 +385,18 @@ private:
   CrackProfile intfc_trac;
   // Uniform loading condition per dimension applied along the interface
   std::vector<Real> uniform_loading;
-  // Objects managing convolution integrals for top and bottom half-space
-  SpectralConvolutionManager *convo_manager_top;
-  SpectralConvolutionManager *convo_manager_bot;
-  // Arrays allocated to store result of convolution integrals
-  Real *h11u1, *h22u2, *h33u3, *h12u1, *h12u2, *h12u3, *h13u3, *h11u3, *h33u1;
+  // Objects computing the convolution integrals of the top and bottom half-spaces
+  std::unique_ptr<ModalConvolutionEngine> convolutions_top;
+  std::unique_ptr<ModalConvolutionEngine> convolutions_bot;
+  // Cosine and sine of the angle between each mode's wavevector and the x axis
+  // (k/q and m/q; 1 and 0 for a 2D interface)
+  std::vector<Real> cos_angle;
+  std::vector<Real> sin_angle;
   // Arrays allocated to store Fourier decomposition of the current
   // displacements field
-  Real *U_top, *U_bot, *F_k;
+  Real *U_top = NULL, *U_bot = NULL;
+  // Traction spectra of the top and bottom sides, input of the backward FFT
+  Real *F_top = NULL, *F_bot = NULL;
   // Number of convolution kernel per domain used by the model
   UInt nb_kernels;
   // Plan for the Fastest Fourier Transform in the West
