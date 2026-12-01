@@ -1,4 +1,5 @@
 # Build and test cRacklet on every pull request and on every push to main.
+# The macOS jobs run once a week and on manual runs.
 #
 # Jobs on pull requests (they run in parallel):
 #   linux-gcc     GCC Release with OpenMP and the Python interface, the upstream
@@ -7,7 +8,8 @@
 #   linux-clang   clang Release without OpenMP, built with -Wall -Wextra. The
 #                 warnings are listed in the job summary.
 #   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan.
-# On pushes to main and on manual runs only (macOS minutes are expensive):
+# Weekly and on manual runs only (a macOS minute is billed about ten times a
+# Linux minute on a private repository):
 #   macos         Apple clang without OpenMP, and Homebrew GCC with OpenMP.
 #
 # Upstream's own CI is .gitlab-ci.yml with the Dockerfile; this workflow uses
@@ -20,11 +22,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # A new push to a pull request cancels the run it replaces. Runs on main
-  # are never cancelled, so every commit there gets a result.
+  # One group per pull request, so a new push cancels the run it replaces.
+  # Every other run gets a group of its own (keyed by commit): GitHub keeps
+  # only one pending run per group, so a shared group for main would drop
+  # the middle commit when several merges land during one run.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -257,7 +263,11 @@ jobs:
             -DCRACKLET_EXAMPLES=OFF
 
       - name: Build
-        run: cmake --build build --parallel
+        # The build already runs the unit test binary (GoogleTest discovery),
+        # so the directory for sanitizer reports has to exist before it.
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/san"
+          cmake --build build --parallel
 
       - name: Test
         # Tests run one at a time with 2 OpenMP threads each. Running them side
@@ -306,7 +316,7 @@ jobs:
 
   macos:
     name: macOS ARM, ${{ matrix.name }}
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
