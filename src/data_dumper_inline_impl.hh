@@ -50,6 +50,8 @@ inline char * cRacklet::text_output::formatValue(char * out, Real value) {
 /* -------------------------------------------------------------------------- */
 inline char * cRacklet::text_output::formatValue(char * out, UInt value) {
 
+  // a 32-bit unsigned integer has at most 10 decimal digits
+  static_assert(sizeof(UInt) <= 4, "reversed_digits is sized for a 32-bit UInt");
   char reversed_digits[16];
   UInt nb_digits = 0;
   do {
@@ -153,6 +155,9 @@ inline char * Dumper::ChunkWriter::reserve(std::size_t nb_bytes) {
 
   if ((std::size_t)(buffer_end - pending_end) < nb_bytes) {
     finish();
+    // after finish() the whole buffer is free: a larger request cannot be served
+    if ((std::size_t)(buffer_end - buffer_begin) < nb_bytes)
+      cRacklet::error("Dumper: one entry does not fit in the output buffer");
   }
   return pending_end;
 }
