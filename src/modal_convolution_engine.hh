@@ -272,7 +272,8 @@ private:
   // the modes of a lane are adjacent
   std::unique_ptr<Real[]> pending;
   // Samples of the current block, mode after mode, B entries per mode with a
-  // block buffer (sample block_start+1+i in entry i). Pushes and lane completion
+  // block buffer (sample block_start+1+i in entry i, followed by its rotated
+  // components uL, u2, uT). Pushes and lane completion
   // then walk through memory in order; the rings are only written at block starts.
   std::vector<Idx> block_offset;
   std::unique_ptr<Real[]> block;

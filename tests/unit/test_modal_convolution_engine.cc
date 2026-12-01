@@ -545,7 +545,7 @@ TEST(ModalConvolutionEngine, MemoryEstimateMatchesAllocation) {
   // History, plus a block buffer of B entries for each mode longer than a block
   Idx nb_entries = 0;
   for (UInt N : modes.lengths)
-    nb_entries += N + (N > B ? B : 0);
+    nb_entries += N + (N > B ? 2 * B : 0); // a block entry is a sample and its rotation
   const Idx history_bytes = sizeof(Real) * Engine::entry_size * nb_entries;
   const Idx pending_bytes = sizeof(Real) * 2 * Engine::nb_convolutions * B * modes.size();
   EXPECT_GE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes);
