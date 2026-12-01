@@ -79,6 +79,13 @@ inline UInt kernelEntriesForBlock(UInt block_start) {
   return (UInt)std::min<Idx>(needed, std::numeric_limits<UInt>::max());
 }
 
+// Copy the ten values of one lane of partial sums. A loop of fixed length,
+// which the compiler unrolls, where std::copy_n called memmove (7% of a run).
+inline void copyStreams(const Real * from, Real * to) {
+  for (UInt k = 0; k < 2 * ModalConvolutionEngine::nb_convolutions; ++k)
+    to[k] = from[k];
+}
+
 // The three components of a history entry seen by the convolutions
 struct RotatedEntry {
   Real L_re, L_im, n_re, n_im, T_re, T_im;
@@ -527,7 +534,8 @@ void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
   const Real * samples = blockOf(mode);
   UInt slot = (block_start - B) % N;
   for (UInt i = 0; i < B; ++i) {
-    std::copy_n(samples + (Idx)entry_size * i, entry_size, ring + (Idx)entry_size * slot);
+    for (UInt k = 0; k < entry_size; ++k)
+      ring[(Idx)entry_size * slot + k] = samples[(Idx)entry_size * i + k];
     slot = (slot + 1 == N) ? 0 : slot + 1;
   }
 }
@@ -578,7 +586,7 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   // Lanes before first_lane are not needed any more (outputs already read)
   std::fill_n(sums, first_lane * nb_streams, 0.);
   for (UInt l = 0; l < B; ++l)
-    std::copy_n(sums + l * nb_streams, nb_streams, laneOf(mode, l));
+    copyStreams(sums + l * nb_streams, laneOf(mode, l));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -591,7 +599,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
   const KernelRows & rows = kernelRows(mode);
   Real * lane = laneOf(mode, h);
   Real sums[nb_streams];
-  std::copy_n(lane, nb_streams, sums);
+  copyStreams(lane, sums);
   if (hasBlockBuffer(mode)) {
     // Samples block_start+1+i of the block, oldest first, in entry i of the block buffer
     const Real * samples = blockOf(mode);
@@ -607,7 +615,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
       entry = (entry + 1 == N) ? 0 : entry + 1;
     }
   }
-  std::copy_n(sums, nb_streams, lane);
+  copyStreams(sums, lane);
 }
 
 /* -------------------------------------------------------------------------- */
