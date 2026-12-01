@@ -85,6 +85,13 @@ public:
   // The buffer content is destroyed by the transform.
   // The profile must have been initialized with initFFT(false, dim).
   void backwardFFT();
+  // number of OpenMP threads each FFT of this profile runs on: 1 before
+  // initFFT, without OpenMP, or when the grid is too small to gain from more.
+  // FFTW's execute functions are thread-safe, so the transforms of two
+  // profiles can run at the same time from two threads; when this is above
+  // 1, such a transform started inside a parallel region only gets the one
+  // thread that calls it (OpenMP does not nest parallel regions by default).
+  UInt getFFTThreads() const {return fft_threads;}
   // complex buffer of the FFT (output of the forward FFT, input of the backward FFT),
   // stored as {re,im} pairs, component by component: [component][mode][re,im].
   // NULL until initFFT has been called.
@@ -117,8 +124,12 @@ private:
   std::vector<UInt> n; //{nex,nez}
   // fftw library complex data (output of forward fft or input of backward fft)
   fftw_complex * data_fft;
-  // fftw library object handling the transformations
-  fftw_plan plan;
+  // fftw library objects handling the transformations: one plan for all the
+  // interleaved components when the FFT runs on one thread, one plan per
+  // component when it runs on several (see initFFT)
+  std::vector<fftw_plan> plans;
+  // number of threads the plans run on
+  UInt fft_threads;
 };
 
 
@@ -128,6 +139,7 @@ private:
 inline CrackProfile::CrackProfile(){
 
   data_fft=NULL;
+  fft_threads=1;
 }
 
 /* -------------------------------------------------------------------------- */

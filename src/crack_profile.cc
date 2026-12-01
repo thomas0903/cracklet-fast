@@ -36,9 +36,67 @@
 #include <fftw3.h>
 #include <math.h>
 #include <string.h>
+#include <cstdint>
+#include <mutex>
 #if defined (_OPENMP)
 #include <omp.h>
 #endif
+/* -------------------------------------------------------------------------- */
+namespace {
+
+// FFTW's planner keeps global state (wisdom, the thread count given to new
+// plans) and only fftw_execute is thread-safe. Planning, destroying plans
+// and the global FFTW set-up and clean-up therefore all happen under this
+// lock, and FFTW is cleaned up when the last profile with plans goes away,
+// so that one model's destructor cannot invalidate the plans of another
+// model still alive in the same process (a Python script that assigns a new
+// model to a variable destroys the old one after building the new one).
+std::mutex fftw_planner_mutex;
+UInt fftw_profiles_alive = 0;
+
+// Number of threads for the FFTs of a profile with nex x nez points.
+//
+// The real values are interleaved, {x,y,z} for each point, and each
+// component has its own block of the spectrum. On one thread, a single plan
+// transforms all the components (upstream's plan). FFTW splits such a plan
+// between the components only, so it never uses more than 3 threads, and its
+// multi-threaded backward transform is slower than the serial one. With more
+// than one thread, each component therefore gets its own plan, which FFTW
+// splits along the grid between all the threads, and the components are
+// transformed one after the other. All these plans give bitwise the same
+// result for any number of threads (FFTW_ESTIMATE plans, checked from
+// 128x32 to 4096x4096 and from 512x1 to 65536x1 on 1 to 16 threads).
+//
+// Threads pay off once each of them has enough points to transform to
+// outweigh handing the data over between cores. Time per step of the four
+// transforms (forward and backward, top and bottom), with the calling thread
+// writing the inputs and reading the outputs between them as SpectralModel
+// does; FFTW 3.3.10, 16-core AMD EPYC Milan:
+//   256x64     0.41 ms serial, 0.58 ms on 4 threads, 0.41 ms on 8, 0.36 ms on 16
+//   512x128    1.77 ms serial, 2.07 ms on 3 threads, 1.64 ms on 4, 0.89 ms on 16
+//   512x512    13.0 ms serial, 9.6 ms on 2 threads, 2.9 ms on 16
+//   1024x1024  77 ms serial, 49 ms on 2 threads, 11 ms on 16
+//   16384x1    0.49 ms serial, 0.82 ms or more on 2 to 16 threads
+//   65536x1    2.8 ms serial, 3.0 ms on 2 threads, 2.2 ms on 4, 1.9 ms on 8
+// Hence threads when n_points*threads reaches 2^18, on grids of at least
+// 2^14 points (2^16 along a line, where FFTW splits less well).
+UInt fftThreads(UInt nex, UInt nez) {
+#if defined (_OPENMP)
+  const UInt max_threads = omp_get_max_threads();
+  const std::uint64_t n_points = std::uint64_t(nex)*nez;
+  const bool grid_is_a_line = (nex == 1 || nez == 1);
+  const std::uint64_t min_points = grid_is_a_line ? (1u << 16) : (1u << 14);
+
+  if (n_points >= min_points && n_points*max_threads >= (1u << 18))
+    return max_threads;
+#else
+  (void)nex; (void)nez;
+#endif
+  return 1;
+}
+
+} // namespace
+
 /* -------------------------------------------------------------------------- */
 CrackProfile CrackProfile::getStridedPart(UInt stride, UInt start) const {
 
@@ -59,32 +117,67 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
 
   if(heights.size()==0)
     cRacklet::error("CrackProfile with size 0 cannot be initialized");
-  
-  int * N;
-  N = new int[2];
-  
+
+  // FFTW takes the grid in row-major order, slowest index first: {nez, nex}
+  int N[2];
   N[0]=n[1];
   N[1]=n[0];
 
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
-  
-  data_fft = new fftw_complex[n_fft_per_dim*3];
- 
-  if (forward_fft)
-    plan = fftw_plan_many_dft_r2c(2, N, dim, &heights[0], NULL, dim, 1, data_fft, NULL, 1, n_fft_per_dim, FFTW_ESTIMATE);
-  else
-    plan = fftw_plan_many_dft_c2r(2, N, dim, data_fft, NULL, 1, n_fft_per_dim, &heights[0], NULL, dim, 1, FFTW_ESTIMATE);
 
-  delete[] N;
-  
+  fft_threads = fftThreads(n[0], n[1]);
+
+  std::lock_guard<std::mutex> lock(fftw_planner_mutex);
+
+  data_fft = new fftw_complex[n_fft_per_dim*3];
+
+#if defined (_OPENMP)
+  // fftw_init_threads does nothing after its first call, and the thread
+  // count applies to the plans made after it: both are set right before
+  // planning.
+  fftw_init_threads();
+  fftw_plan_with_nthreads(fft_threads);
+#endif
+
+  // one plan for all the components, or one per component (see fftThreads)
+  const bool plan_per_component = (fft_threads > 1);
+  const UInt n_plans = plan_per_component ? dim : 1;
+  const int n_components_per_plan = plan_per_component ? 1 : dim;
+  for (UInt d = 0; d < n_plans; ++d) {
+    Real * values = &heights[d];
+    fftw_complex * spectrum = data_fft + d*n_fft_per_dim;
+    if (forward_fft)
+      plans.push_back(fftw_plan_many_dft_r2c(2, N, n_components_per_plan, values, NULL, dim, 1,
+                                             spectrum, NULL, 1, n_fft_per_dim, FFTW_ESTIMATE));
+    else
+      plans.push_back(fftw_plan_many_dft_c2r(2, N, n_components_per_plan, spectrum, NULL, 1, n_fft_per_dim,
+                                             values, NULL, dim, 1, FFTW_ESTIMATE));
+  }
+
+  ++fftw_profiles_alive;
 }
 
 /* -------------------------------------------------------------------------- */
 void CrackProfile::finalizeFFT() {
-  
-  if(data_fft) {
+
+  if(data_fft==NULL)
+    return;
+
+  std::lock_guard<std::mutex> lock(fftw_planner_mutex);
+
+  for (fftw_plan & plan : plans)
     fftw_destroy_plan(plan);
-    delete[] data_fft;
+  plans.clear();
+  delete[] data_fft;
+  data_fft=NULL;
+  fft_threads=1;
+
+  --fftw_profiles_alive;
+  if (fftw_profiles_alive==0) {
+#if defined (_OPENMP)
+    fftw_cleanup_threads();
+#endif
+    fftw_cleanup();
   }
 }
 
@@ -98,8 +191,9 @@ void CrackProfile::squareRoot() {
 
 /* -------------------------------------------------------------------------- */
 void CrackProfile::stridedFFT(Real * output, UInt dim){
-  
-  fftw_execute(this->plan);
+
+  for (fftw_plan & plan : plans)
+    fftw_execute(plan);
 
   // copy the spectrum of each component without its mean (mode 0)
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
@@ -126,5 +220,6 @@ void CrackProfile::backwardFFT() {
   if(data_fft==NULL)
     cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
 
-  fftw_execute(this->plan);
+  for (fftw_plan & plan : plans)
+    fftw_execute(plan);
 }
