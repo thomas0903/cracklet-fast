@@ -22,8 +22,13 @@ target_link_libraries(unit_tests PRIVATE
     cRacklet
     GTest::gtest
     GTest::gtest_main
-    stdc++fs
 )
+
+# std::filesystem lives in a separate libstdc++fs only before GCC 9. Newer
+# toolchains, and Apple's libc++, have no such library and fail to link it.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+  target_link_libraries(unit_tests PRIVATE stdc++fs)
+endif()
 
 copy_kernel_files(33 FALSE)
 copy_kernel_files(35 FALSE)
