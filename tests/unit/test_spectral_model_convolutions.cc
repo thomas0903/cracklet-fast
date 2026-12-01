@@ -4,6 +4,7 @@
  * SpectralModel::computeConvolutions<1> and <2> are copied below as the oracle. */
 #include <gtest/gtest.h>
 #include "spectral_model.hh"
+#include "modal_convolution_engine.hh"
 #include "crack_profile.hh"
 #include <cmath>
 #include <cstring>

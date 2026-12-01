@@ -2,6 +2,7 @@
  * which stays the reference implementation of the history convolutions. */
 #include <gtest/gtest.h>
 #include "modal_convolution_engine.hh"
+#include "preintegrated_kernels.hh"
 #include "spectral_convolution_manager.hh"
 #include "data_register.hh"
 #include <cmath>

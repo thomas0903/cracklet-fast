@@ -40,7 +40,6 @@
 #include "crack_profile.hh"
 #include "data_register.hh"
 #include "interface_law.hh"
-#include "modal_convolution_engine.hh"
 #include "rate_and_state_law.hh"
 #include "spectral_convolution_manager.hh"
 #include <complex>
@@ -48,6 +47,9 @@
 #include <iostream>
 #include <math.h>
 #include <vector>
+/* -------------------------------------------------------------------------- */
+// Private to the library (src/modal_convolution_engine.hh)
+class ModalConvolutionEngine;
 /* -------------------------------------------------------------------------- */
 
 // Structure used to compute field variation across the interface
@@ -386,8 +388,8 @@ private:
   // Uniform loading condition per dimension applied along the interface
   std::vector<Real> uniform_loading;
   // Objects computing the convolution integrals of the top and bottom half-spaces
-  std::unique_ptr<ModalConvolutionEngine> convolutions_top;
-  std::unique_ptr<ModalConvolutionEngine> convolutions_bot;
+  ModalConvolutionEngine *convolutions_top = NULL;
+  ModalConvolutionEngine *convolutions_bot = NULL;
   // Cosine and sine of the angle between each mode's wavevector and the x axis
   // (k/q and m/q; 1 and 0 for a 2D interface)
   std::vector<Real> cos_angle;

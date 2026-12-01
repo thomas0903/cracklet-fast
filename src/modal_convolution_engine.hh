@@ -31,11 +31,12 @@
 #define __MODAL_CONVOLUTION_ENGINE__
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
-#include "preintegrated_kernels.hh"
 #include <complex>
 #include <memory>
 #include <string>
 #include <vector>
+/* -------------------------------------------------------------------------- */
+class PreintegratedKernels;
 /* -------------------------------------------------------------------------- */
 
 /* What this class computes
@@ -193,7 +194,7 @@ private:
   struct KernelRows {
     const Real * k[nb_kernels];
   };
-  inline KernelRows kernelRows(UInt mode) const;
+  KernelRows kernelRows(UInt mode) const;
   inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
   inline const Real * historyOf(UInt mode) const { return history.get() + history_offset[mode]; }
   inline Real * pendingOf(UInt mode) { return pending.get() + (Idx)mode * pending_size; }
@@ -259,15 +260,6 @@ ModalConvolutionEngine::convolution(UInt mode, Convolution which) const {
   const UInt lane = nb_pushes == 0 ? 0 : (nb_pushes - 1) % block_length;
   const Real * sums = pending.get() + (Idx)mode * pending_size + lane * nb_streams;
   return {sums[2 * which], sums[2 * which + 1]};
-}
-
-/* -------------------------------------------------------------------------- */
-inline ModalConvolutionEngine::KernelRows ModalConvolutionEngine::kernelRows(UInt mode) const {
-
-  KernelRows rows;
-  for (UInt k = 0; k < nb_kernels; ++k)
-    rows.k[k] = kernels->row(k, mode);
-  return rows;
 }
 
 #endif /* __MODAL_CONVOLUTION_ENGINE__ */

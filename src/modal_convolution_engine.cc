@@ -28,6 +28,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "modal_convolution_engine.hh"
+#include "preintegrated_kernels.hh"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -275,8 +276,20 @@ std::vector<UInt> ModalConvolutionEngine::historyLengths(Real time_cut, UInt nb_
     nb_time_steps = std::numeric_limits<UInt>::max();
 
   std::vector<UInt> lengths(modal_numbers.size());
-  for (UInt mode = 0; mode < modal_numbers.size(); ++mode)
+  for (UInt mode = 0; mode < modal_numbers.size(); ++mode) {
+    // Same expression as upstream, including the unsigned wrap to UINT_MAX when
+    // the cut is shorter than one step (then nb_time_steps decides)
     lengths[mode] = std::min(nb_time_steps, (UInt)(time_cut / (dx * modal_numbers[mode])) - 1);
+    // Upstream divides by zero on the first push for a length of 0 and tries to
+    // allocate 2^32 entries per mode for UINT_MAX: stop with a message instead
+    if ((lengths[mode] == 0) || (lengths[mode] == std::numeric_limits<UInt>::max())) {
+      std::stringstream err;
+      err << "The kernel cut-off time " << time_cut << " is too short for the mode with modal number "
+          << modal_numbers[mode] << ": it keeps " << (lengths[mode] == 0 ? "no" : "an unbounded")
+          << " history (give the number of time steps or a longer cut-off)" << std::endl;
+      cRacklet::error(err);
+    }
+  }
   return lengths;
 }
 
@@ -289,6 +302,15 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
     nb_entries += N;
   return sizeof(Real) * (entry_size * nb_entries + pending_size * nb_modes) // history, sums
          + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + sizeof(Idx));      // per-mode data
+}
+
+/* -------------------------------------------------------------------------- */
+ModalConvolutionEngine::KernelRows ModalConvolutionEngine::kernelRows(UInt mode) const {
+
+  KernelRows rows;
+  for (UInt k = 0; k < nb_kernels; ++k)
+    rows.k[k] = kernels->row(k, mode);
+  return rows;
 }
 
 /* -------------------------------------------------------------------------- */
