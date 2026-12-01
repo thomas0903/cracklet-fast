@@ -44,12 +44,29 @@ else()
   find_program(_compat_python NAMES python3 python)
 endif()
 if(_compat_python)
-  execute_process(COMMAND ${_compat_python} -c "import clang.cindex"
-    RESULT_VARIABLE _compat_no_libclang OUTPUT_QUIET ERROR_QUIET)
+  # Ubuntu's python3-clang puts the bindings under /usr/lib/llvm-<version>/
+  # instead of the interpreter's own directories
+  file(GLOB _compat_llvm_python_dirs
+    /usr/lib/llvm-*/lib/python3/dist-packages
+    /usr/lib/llvm-*/lib/python3*/site-packages)
+  set(_compat_libclang_path "")
+  foreach(_dir "" ${_compat_llvm_python_dirs})
+    execute_process(COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${_dir}"
+                            ${_compat_python} -c "import clang.cindex"
+      RESULT_VARIABLE _compat_no_libclang OUTPUT_QUIET ERROR_QUIET)
+    if(_compat_no_libclang EQUAL 0)
+      set(_compat_libclang_path "${_dir}")
+      break()
+    endif()
+  endforeach()
   if(_compat_no_libclang EQUAL 0)
     add_test(NAME compat_api_defaults
       COMMAND ${_compat_python} ${PROJECT_SOURCE_DIR}/tools/compat/cpp_api.py check
               ${CMAKE_CURRENT_SOURCE_DIR}/upstream_cpp_api.txt ${PROJECT_SOURCE_DIR})
+    if(_compat_libclang_path)
+      set_tests_properties(compat_api_defaults PROPERTIES ENVIRONMENT
+        "PYTHONPATH=${_compat_libclang_path}")
+    endif()
   else()
     message(STATUS "compat_api_defaults is not registered: Python cannot import clang.cindex (pip install libclang)")
   endif()

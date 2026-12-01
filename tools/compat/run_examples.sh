@@ -12,6 +12,9 @@
 # written file are identical (Simulation_Summary.cra without its date and
 # sources block). A program that runs into the time limit in both builds only
 # shows that it starts and runs; its partial outputs are not compared.
+# EXAMPLES, a regular expression, limits the run to matching examples.
+# SEQUENTIAL=1 runs the two builds one after the other (for examples that need
+# more than half of the memory).
 # PYTHON selects the interpreter for the Python examples (they need numpy and
 # matplotlib).
 set -uo pipefail
@@ -22,8 +25,8 @@ source_dir() { grep -E "^CMAKE_HOME_DIRECTORY" "$1/CMakeCache.txt" | cut -d= -f2
 prepare() { # <build> <label> <example dir relative to examples/> <name>
   local bld=$1 label=$2 dir=$3 name=$4 src; src=$(source_dir "$bld")
   local run="$work/$label/$dir/$name"
-  rm -rf "$run"; mkdir -p "$run/out"
-  find "$bld/examples/$dir" -maxdepth 1 -type f -name "*.dat" -exec cp {} "$run/" \;
+  rm -rf "$run"; mkdir -p "$run/out" "$run/output_viscoelastic"
+  [ -d "$bld/examples/$dir" ] && find "$bld/examples/$dir" -maxdepth 1 -type f -name "*.dat" -exec cp {} "$run/" \;
   find "$src/examples/$dir" -maxdepth 1 -type f \( -name "*.cra" -o -name "*.txt" -o -name "*.py" \) \
     -exec cp {} "$run/" \;
   if [ "${dir%%/*}" = python ]; then
@@ -51,14 +54,17 @@ example_args() {
     002_2d_heterog/cst_speed_fracture) echo "0.5 loading.cra 1 out/ 2000 512" ;;
     003_3d_asperity/single_asp_3d) echo "out/ 1 64 1000" ;;
     004_crack_front_waves/cst_speed_fracture_2d_3d) echo "1 input_file.cra out/" ;;
+    005_friction/mode_III_dual_slip_weakening|005_friction/mode_III_exponential_slip_weakening|\
+    005_friction/mode_III_multi_slip_weakening) echo "out/ 256 6000" ;;
     005_friction/mode_I*_slip_weakening) echo "out/ 256 2000" ;;
-    005_friction/mode_III_rate_and_state) echo "out/ 1 0.5 256 input_pulse_PMMA.dat" ;;
+    005_friction/mode_III_rate_and_state) echo "out/ 1 0.5 256 input_rate_and_state.cra" ;;
     005_friction/mode_II_rate_and_state) echo "out/ 1 0.5 256" ;;
-    005_friction/rate_and_state_hybrid*) echo "classic 0.2 256 out/" ;;
+    005_friction/rate_and_state_hybrid*) echo "classic 0.2 1000 out/" ;;
     005_friction/travelling_pulse) echo "out/ 1024 2000" ;;
     006_viscoelastic/viscoelastic) echo "out/" ;;
     007_rough_surfaces/onset_of_sliding) echo "out/ 200" ;;
     profiling/size_checking) echo "64 16 10" ;;
+    python/004-mode-III-slip-weakening/*) echo "out/ 256 6000" ;;
     *) echo "" ;;
   esac
 }
@@ -89,12 +95,15 @@ compare_runs() { # <dir> <name>
 
 examples=$(cd "$A/examples" && find . -mindepth 2 -maxdepth 2 -type f -executable ! -name "*.py" ! -name "*.sh" \
            | sed 's|^\./||' | sort)
+launch() { if [ "${SEQUENTIAL:-0}" = 1 ]; then "$@"; else "$@" & fi; }
+
 for e in $examples; do
+  [[ "$e" =~ ${EXAMPLES:-.} ]] || continue
   dir=$(dirname "$e"); name=$(basename "$e")
   if [ ! -x "$B/examples/$e" ]; then printf "%-60s missing in B (not built)\n" "$e"; continue; fi
   args=$(example_args "$e")
-  run_one "$A" a "$dir" "$name" "$A/examples/$e" $args &
-  run_one "$B" b "$dir" "$name" "$B/examples/$e" $args &
+  launch run_one "$A" a "$dir" "$name" "$A/examples/$e" $args
+  launch run_one "$B" b "$dir" "$name" "$B/examples/$e" $args
   wait
   compare_runs "$dir" "$name"
 done
@@ -102,9 +111,11 @@ done
 if [ "$with_python" = python ]; then
   src=$(source_dir "$A")
   for script in $(cd "$src/examples" && find python -name "*.py" ! -name utils.py | sort); do
+    [[ "$script" =~ ${EXAMPLES:-.} ]] || continue
     dir=$(dirname "$script"); name=$(basename "$script")
-    run_one "$A" a "$dir" "$name" "${PYTHON:-python3}" "$name" &
-    run_one "$B" b "$dir" "$name" "${PYTHON:-python3}" "$name" &
+    args=$(example_args "$script")
+    launch run_one "$A" a "$dir" "$name" "${PYTHON:-python3}" "$name" $args
+    launch run_one "$B" b "$dir" "$name" "${PYTHON:-python3}" "$name" $args
     wait
     compare_runs "$dir" "$name"
   done
