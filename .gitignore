@@ -1,0 +1,11 @@
+*~
+#*
+*html
+*classes
+*.pdf
+build/
+build_debug/
+.ipynb_checkpoints
+*.ipynb
+*.cache/
+*__pycache__/

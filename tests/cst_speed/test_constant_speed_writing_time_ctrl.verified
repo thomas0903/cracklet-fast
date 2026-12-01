@@ -1,0 +1,131 @@
+Griffith length: 0.0384511
+!! Stable time step reinitialized to beta = 0.2
+Convolution kernel correctly loaded from nu_.35_h11.dat
+Convolution kernel correctly loaded from nu_.35_h22.dat
+Convolution kernel correctly loaded from nu_.35_k12.dat
+Convolution kernel correctly loaded from nu_.35_h11.dat
+Convolution kernel correctly loaded from nu_.35_h22.dat
+Convolution kernel correctly loaded from nu_.35_k12.dat
+Rupture is currently artificially triggered with speed 0.05*c_s
+ Crack position is now at 0.00375499
+ Crack position is now at 0.00450599
+ Crack position is now at 0.00525699
+ Crack position is now at 0.00600799
+ Crack position is now at 0.00675898
+ Crack position is now at 0.00750998
+ Crack position is now at 0.00826098
+ Crack position is now at 0.00901198
+ Crack position is now at 0.00976298
+ Crack position is now at 0.010514
+ Crack position is now at 0.011265
+ Crack position is now at 0.012016
+ Crack position is now at 0.012767
+ Crack position is now at 0.013518
+ Crack position is now at 0.014269
+ Crack position is now at 0.01502
+ Crack position is now at 0.015771
+ Crack position is now at 0.016522
+ Crack position is now at 0.017273
+ Crack position is now at 0.018024
+ Crack position is now at 0.018775
+ Crack position is now at 0.019526
+ Crack position is now at 0.020277
+ Crack position is now at 0.021028
+ Crack position is now at 0.0217789
+ Crack position is now at 0.0225299
+ Crack position is now at 0.0232809
+ Crack position is now at 0.0240319
+ Crack position is now at 0.0247829
+ Crack position is now at 0.0255339
+ Crack position is now at 0.0262849
+ Crack position is now at 0.0270359
+ Crack position is now at 0.0277869
+ Crack position is now at 0.0285379
+ Crack position is now at 0.0292889
+ Crack position is now at 0.0300399
+ Crack position is now at 0.0307909
+ Crack position is now at 0.0315419
+ Crack position is now at 0.0322929
+ Crack position is now at 0.0330439
+ Crack position is now at 0.0337949
+ Crack position is now at 0.0345459
+ Crack position is now at 0.0352969
+ Crack position is now at 0.0360479
+Initiation just ends...
+Crack tip at 9.96094%  and far-field loading           3e+06     1.83697e-10               0
+Initiation phase just ends -> time: 0.000518266
+Crack tip at 15.625%  and far-field loading      2.5032e+06     1.53277e-10               0
+Crack tip at 21.2891%  and far-field loading     2.08499e+06     1.27669e-10               0
+Crack tip at 26.9531%  and far-field loading     1.91382e+06     1.17187e-10               0
+Crack tip at 32.8125%  and far-field loading      1.6661e+06     1.02019e-10               0
+Crack tip at 38.4766%  and far-field loading     1.54119e+06     9.43705e-11               0
+Crack tip at 44.1406%  and far-field loading     1.43427e+06      8.7824e-11               0
+Crack tip at 50%  and far-field loading     1.34164e+06     8.21518e-11               0
+Crack tip at 56.0547%  and far-field loading     1.26711e+06     7.75883e-11               0
+Crack tip at 62.8906%  and far-field loading     1.19627e+06     7.32503e-11               0
+Crack tip at 70.1172%  and far-field loading     1.13295e+06     6.93729e-11               0
+!! Stable time step reinitialized to beta = 0.2
+Convolution kernel correctly loaded from nu_.35_h11.dat
+Convolution kernel correctly loaded from nu_.35_h22.dat
+Convolution kernel correctly loaded from nu_.35_k12.dat
+Convolution kernel correctly loaded from nu_.35_h11.dat
+Convolution kernel correctly loaded from nu_.35_h22.dat
+Convolution kernel correctly loaded from nu_.35_k12.dat
+Loading tailored to fix crack speed at 0.5c_s has just been read.
+Rupture is currently artificially triggered with speed 0.05*c_s
+ Crack position is now at 0.00375499
+ Crack position is now at 0.00450599
+ Crack position is now at 0.00525699
+ Crack position is now at 0.00600799
+ Crack position is now at 0.00675898
+ Crack position is now at 0.00750998
+ Crack position is now at 0.00826098
+ Crack position is now at 0.00901198
+ Crack position is now at 0.00976298
+ Crack position is now at 0.010514
+ Crack position is now at 0.011265
+ Crack position is now at 0.012016
+ Crack position is now at 0.012767
+ Crack position is now at 0.013518
+ Crack position is now at 0.014269
+ Crack position is now at 0.01502
+ Crack position is now at 0.015771
+ Crack position is now at 0.016522
+ Crack position is now at 0.017273
+ Crack position is now at 0.018024
+ Crack position is now at 0.018775
+ Crack position is now at 0.019526
+ Crack position is now at 0.020277
+ Crack position is now at 0.021028
+ Crack position is now at 0.0217789
+ Crack position is now at 0.0225299
+ Crack position is now at 0.0232809
+ Crack position is now at 0.0240319
+ Crack position is now at 0.0247829
+ Crack position is now at 0.0255339
+ Crack position is now at 0.0262849
+ Crack position is now at 0.0270359
+ Crack position is now at 0.0277869
+ Crack position is now at 0.0285379
+ Crack position is now at 0.0292889
+ Crack position is now at 0.0300399
+ Crack position is now at 0.0307909
+ Crack position is now at 0.0315419
+ Crack position is now at 0.0322929
+ Crack position is now at 0.0330439
+ Crack position is now at 0.0337949
+ Crack position is now at 0.0345459
+ Crack position is now at 0.0352969
+ Crack position is now at 0.0360479
+Initiation just ends...
+Crack tip at 9.96094%  and far-field loading           3e+06     1.83697e-10               0
+Crack tip at 15.625%  and far-field loading      2.5032e+06     1.53277e-10               0
+Crack tip at 21.2891%  and far-field loading     2.08499e+06     1.27669e-10               0
+Crack tip at 26.9531%  and far-field loading     1.91382e+06     1.17187e-10               0
+Crack tip at 32.8125%  and far-field loading      1.6661e+06     1.02019e-10               0
+Crack tip at 38.4766%  and far-field loading     1.54119e+06     9.43705e-11               0
+Crack tip at 44.1406%  and far-field loading     1.43427e+06      8.7824e-11               0
+Crack tip at 50%  and far-field loading     1.34164e+06     8.21518e-11               0
+Crack tip at 56.0547%  and far-field loading     1.26711e+06     7.75883e-11               0
+Crack tip at 62.8906%  and far-field loading     1.19627e+06     7.32503e-11               0
+Crack tip at 70.1172%  and far-field loading     1.13295e+06     6.93729e-11               0
