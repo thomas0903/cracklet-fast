@@ -393,12 +393,12 @@ void SurfingIntegrator::updateIntegrationPoints() {
   UInt start = std::max(0,(int)(crack_tip-integ_width));
   UInt end = std::max(0,(int)(crack_tip+integ_width));
 
-  std::vector<UInt> new_integ_points(end-start);
+  // Resized in place: the storage is reused from one step to the next
+  this->index.resize(end-start);
 
   for (UInt i = 0; i < (end-start); ++i) {
-    new_integ_points[i] = start+i;
+    this->index[i] = start+i;
   }
-  this->index = new_integ_points;  
 }
 
 /* -------------------------------------------------------------------------- */
