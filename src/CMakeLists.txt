@@ -75,7 +75,6 @@ set(CRACKLET_LIBRARY_PUBLIC_HDRS
   interface_law.hh
   interfacer.hh
   interfacer_inline_impl.hh
-  preintegrated_kernels.hh
   rate_and_state_law.hh
   rate_and_state_formulations.hh
   regularized_coulomb_law.hh
