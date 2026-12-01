@@ -1,0 +1,157 @@
+stages:
+  - configure
+  - build
+  - test
+  - deploy
+
+include:
+  - template: Security/SAST.gitlab-ci.yml
+
+variables:
+  SAST_EXCLUDED_PATHS: build
+
+default:
+  image: registry.gitlab.com/cracklet/cracklet
+
+build:docker:
+  image: docker:27.3.1
+  stage: .pre
+  services:
+    - docker:27.3.1-dind
+  only:
+    refs:
+      - branches
+    #changes:
+    #  - Dockerfile
+  variables:
+    IMAGE_TAG: $CI_REGISTRY_IMAGE:latest
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - echo $IMAGE_TAG
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker pull $IMAGE_TAG || true
+    - docker build --cache-from $IMAGE_TAG -t $IMAGE_TAG .
+    - docker push $IMAGE_TAG
+
+.configure:
+  stage: configure
+  script:
+    - cmake -E make_directory build
+    - cd build
+    - cmake -DCRACKLET_TESTS:BOOL=TRUE
+        -DCRACKLET_EXAMPLES:BOOL=TRUE
+        -DCRACKLET_MULTI_THREADED:BOOL=TRUE
+        -DCRACKLET_PYTHON_INTERFACE:BOOL=TRUE
+        -DCMAKE_BUILD_TYPE:STRING=${BUILD_TYPE} ..
+  artifacts:
+    when: on_success
+    paths:
+      - build
+    expire_in: 10h
+
+.build_coverage:
+  variables:
+    BUILD_TYPE: "Coverage"
+
+.build_release:
+  variables:
+    BUILD_TYPE: "Release"
+
+.build:
+  stage: build
+  script:
+    - cmake --build build/src > >(tee -a ubuntu-out.log) 2> >(tee -a ubuntu-err.log >&2)
+    - cmake --build build/examples > >(tee -a ubuntu-out.log) 2> >(tee -a ubuntu-err.log >&2)
+    - cmake --build build/tests > >(tee -a ubuntu-out.log) 2> >(tee -a ubuntu-err.log >&2)
+    - cmake --build build/python > >(tee -a ubuntu-out.log) 2> >(tee -a ubuntu-err.log >&2)
+  artifacts:
+    when: on_success
+    paths:
+      - build
+    expire_in: 10h
+
+.tests:
+  stage: test
+  script:
+    - cd build
+    - ctest -T test --no-compress-output --timeout 3600 --output-junit junit-report.xml --output-on-failure --verbose
+    - if [ ${BUILD_TYPE} = "Coverage" ]; then
+    - gcovr --xml-pretty --exclude-unreachable-branches --print-summary -o coverage.xml --root ${CI_PROJECT_DIR} --gcov-ignore-parse-errors suspicious_hits.warn
+    - fi
+  coverage: /^\s*lines:\s*\d+.\d+\%/
+  artifacts:
+    when: always
+    reports:
+      junit: build/junit-report.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: build/coverage.xml
+
+configure:ubuntu:
+  extends:
+    - .build_release
+    - .configure
+
+configure:ubuntu_coverage:
+  extends:
+    - .build_coverage
+    - .configure
+
+build:ubuntu:
+  extends:
+    - .build
+  dependencies:
+    - configure:ubuntu
+
+build:ubuntu_coverage:
+  extends:
+    - .build
+  dependencies:
+    - configure:ubuntu_coverage
+
+test:ubuntu:
+  extends:
+    - .tests
+    - .build_release
+  timeout: 2h
+  dependencies:
+    - build:ubuntu
+
+test:ubuntu_coverage:
+  extends:
+    - .tests
+    - .build_coverage
+  timeout: 3h
+  dependencies:
+    - build:ubuntu_coverage
+
+
+# ----------------------------------------------------------------------------------------
+deploy:test_documentation:
+  stage: deploy
+  dependencies:
+    - build:ubuntu
+  script:
+    - cd build
+    - source cRacklet_environement.sh
+    - cmake -DCRACKLET_DOCUMENTATION:BOOL=TRUE ..
+    - make dev_doc
+  artifacts:
+    paths:
+      - build/doc/html
+
+pages:
+  stage: deploy
+  dependencies:
+    - build:ubuntu
+  script:
+    - cd build
+    - source cRacklet_environement.sh
+    - cmake -DCRACKLET_DOCUMENTATION:BOOL=TRUE ..
+    - make dev_doc
+    - mv doc/html ../public
+  artifacts:
+    paths:
+      - public
+  only:
+    - master

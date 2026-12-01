@@ -1,0 +1,228 @@
+output_folder has a value of output/
+nb_elements has a value of 8
+dom_size has a value of 0.00025
+E has a value of 5.3e9
+nu has a value of 0.35
+cs has a value of 1263
+%Loading has a value of conditions
+load has a value of 0.75e3
+psi has a value of 0
+phi has a value of 0
+critical_normal_opening has a value of 0.02e-3
+critical_shear_opening has a value of 0.02e-3
+max_normal_strength has a value of 9e6
+max_shear_strength has a value of 9e6
+lim_velocity has a value of 5e-2
+nb_time_steps has a value of 0
+tcut has a value of 100
+Summary of the current simulation:
+Domain size: 0.00025
+Input parameters summary :
+Loading : 750
+!! Stable time step reinitialized to beta = 0.1
+Convolution kernel correctly loaded from nu_.35_h11.dat
+Convolution kernel correctly loaded from nu_.35_h22.dat
+Convolution kernel correctly loaded from nu_.35_k12.dat
+Convolution kernel correctly loaded from nu_.35_h11.dat
+Convolution kernel correctly loaded from nu_.35_h22.dat
+Convolution kernel correctly loaded from nu_.35_k12.dat
+Crack position at 6.25e-05 over 0.0001875
+              0              0              0              0
+Crack position at 6.25e-05 over 0.0001875
+              0              0    7.43719e+06    5.35939e+06
+Crack position at 6.25e-05 over 0.0001875
+    3.32788e-09    2.53331e-09    1.50333e+07    1.05435e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.65291e-08     1.2225e-08    2.21853e+07    1.53884e+07
+Crack position at 6.25e-05 over 0.0001875
+    3.94141e-08    2.88432e-08     2.9046e+07    2.00107e+07
+Crack position at 6.25e-05 over 0.0001875
+    7.16879e-08    5.21417e-08    3.56749e+07    2.44841e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.13097e-07    8.19146e-08    4.20818e+07    2.88347e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.63418e-07    1.17989e-07    4.82646e+07    3.30967e+07
+Crack position at 6.25e-05 over 0.0001875
+    2.22455e-07    1.60228e-07    5.42287e+07    3.72221e+07
+Crack position at 6.25e-05 over 0.0001875
+     2.9004e-07    2.08514e-07    5.99954e+07    4.12089e+07
+Crack position at 6.25e-05 over 0.0001875
+    3.66033e-07    2.62743e-07    6.55761e+07    4.50864e+07
+Crack position at 6.25e-05 over 0.0001875
+    4.50317e-07    3.22833e-07    7.09681e+07     4.8885e+07
+Crack position at 6.25e-05 over 0.0001875
+    5.42794e-07    3.88723e-07    7.61757e+07    5.25882e+07
+Crack position at 6.25e-05 over 0.0001875
+    6.43388e-07    4.60362e-07    8.12095e+07    5.61608e+07
+Crack position at 6.25e-05 over 0.0001875
+     7.5204e-07    5.37708e-07    8.60719e+07    5.96234e+07
+Crack position at 6.25e-05 over 0.0001875
+    8.68712e-07    6.20734e-07    9.07653e+07     6.3004e+07
+Crack position at 6.25e-05 over 0.0001875
+    9.93384e-07    7.09438e-07    9.52914e+07    6.63065e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.12605e-06    8.03822e-07    9.96553e+07    6.94948e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.26674e-06    9.03894e-07    1.03858e+08    7.25617e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.41548e-06    1.00968e-06    1.07898e+08    7.55363e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.57233e-06    1.12122e-06    1.11776e+08    7.84341e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.73736e-06    1.23858e-06    1.15492e+08    8.12312e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.91066e-06    1.36182e-06    1.19045e+08    8.39016e+07
+Crack position at 6.25e-05 over 0.0001875
+    2.09235e-06    1.49102e-06    1.22433e+08    8.64607e+07
+Crack position at 6.25e-05 over 0.0001875
+    2.28257e-06    1.62629e-06    1.25652e+08    8.89321e+07
+Crack position at 6.25e-05 over 0.0001875
+    2.48148e-06    1.76774e-06      1.287e+08    9.13064e+07
+Crack position at 6.25e-05 over 0.0001875
+    2.68928e-06    1.91551e-06    1.31574e+08    9.35518e+07
+Crack position at 6.25e-05 over 0.0001875
+    2.90617e-06    2.06977e-06    1.34269e+08    9.56637e+07
+Crack position at 6.25e-05 over 0.0001875
+    3.13243e-06    2.23068e-06    1.36778e+08    9.76644e+07
+Crack position at 6.25e-05 over 0.0001875
+    3.36833e-06    2.39846e-06    1.39096e+08    9.95578e+07
+Crack position at 6.25e-05 over 0.0001875
+    3.61398e-06    2.57315e-06    1.39838e+08    1.00215e+08
+Crack position at 6.25e-05 over 0.0001875
+    3.86027e-06    2.74831e-06    1.34206e+08    9.68609e+07
+Crack position at 6.25e-05 over 0.0001875
+    4.10279e-06    2.92085e-06    1.28993e+08    9.36168e+07
+Crack position at 6.25e-05 over 0.0001875
+    4.34176e-06    3.09092e-06    1.24021e+08     9.0545e+07
+Crack position at 6.25e-05 over 0.0001875
+    4.57737e-06    3.25866e-06    1.19238e+08    8.75878e+07
+Crack position at 6.25e-05 over 0.0001875
+    4.80975e-06    3.42419e-06    1.14626e+08    8.46824e+07
+Crack position at 6.25e-05 over 0.0001875
+    5.03906e-06    3.58756e-06    1.10196e+08    8.18274e+07
+Crack position at 6.25e-05 over 0.0001875
+    5.26542e-06    3.74886e-06    1.05932e+08    7.90907e+07
+Crack position at 6.25e-05 over 0.0001875
+    5.48894e-06     3.9082e-06    1.01805e+08    7.64515e+07
+Crack position at 6.25e-05 over 0.0001875
+    5.70973e-06    4.06565e-06    9.78055e+07    7.38619e+07
+Crack position at 6.25e-05 over 0.0001875
+    5.92787e-06    4.22124e-06    9.39335e+07     7.1287e+07
+Crack position at 6.25e-05 over 0.0001875
+    6.14344e-06    4.37502e-06    9.01783e+07    6.87721e+07
+Crack position at 6.25e-05 over 0.0001875
+     6.3565e-06    4.52707e-06    8.65237e+07     6.6344e+07
+Crack position at 6.25e-05 over 0.0001875
+    6.56711e-06    4.67741e-06    8.29629e+07    6.39639e+07
+Crack position at 6.25e-05 over 0.0001875
+     6.7753e-06    4.82608e-06    7.94976e+07    6.15895e+07
+Crack position at 6.25e-05 over 0.0001875
+    6.98113e-06    4.97306e-06    7.61182e+07    5.92325e+07
+Crack position at 6.25e-05 over 0.0001875
+    7.18459e-06    5.11839e-06    7.28147e+07    5.69408e+07
+Crack position at 6.25e-05 over 0.0001875
+    7.38571e-06     5.2621e-06    6.95825e+07    5.47046e+07
+Crack position at 6.25e-05 over 0.0001875
+    7.58449e-06    5.40419e-06    6.64216e+07    5.24778e+07
+Crack position at 6.25e-05 over 0.0001875
+    7.78092e-06    5.54462e-06     6.3329e+07    5.02475e+07
+Crack position at 6.25e-05 over 0.0001875
+    7.97499e-06    5.68339e-06    6.02989e+07    4.80551e+07
+Crack position at 6.25e-05 over 0.0001875
+    8.16667e-06     5.8205e-06    5.73284e+07    4.59215e+07
+Crack position at 6.25e-05 over 0.0001875
+    8.35592e-06    5.95593e-06     5.4418e+07    4.38109e+07
+Crack position at 6.25e-05 over 0.0001875
+    8.54271e-06    6.08964e-06    5.15667e+07    4.16934e+07
+Crack position at 6.25e-05 over 0.0001875
+      8.727e-06    6.22156e-06    4.87723e+07    3.95918e+07
+Crack position at 6.25e-05 over 0.0001875
+    8.90871e-06    6.35167e-06     4.6033e+07    3.75433e+07
+Crack position at 6.25e-05 over 0.0001875
+    9.08779e-06    6.47994e-06    4.33496e+07    3.55355e+07
+Crack position at 6.25e-05 over 0.0001875
+    9.26417e-06     6.6063e-06    4.07228e+07    3.35315e+07
+Crack position at 6.25e-05 over 0.0001875
+    9.43775e-06    6.73066e-06    3.81528e+07    3.15328e+07
+Crack position at 6.25e-05 over 0.0001875
+    9.60844e-06    6.85294e-06    3.56395e+07     2.9577e+07
+Crack position at 6.25e-05 over 0.0001875
+    9.77614e-06    6.97309e-06    3.31837e+07    2.76757e+07
+Crack position at 6.25e-05 over 0.0001875
+    9.94074e-06    7.09103e-06    3.07873e+07    2.57991e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.01021e-05    7.20663e-06    2.84524e+07    2.39305e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.02601e-05    7.31976e-06    2.61805e+07    2.20968e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.04146e-05    7.43032e-06    2.39735e+07    2.03257e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.05654e-05    7.53821e-06    2.18339e+07    1.86042e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.07123e-05    7.64326e-06    1.97655e+07    1.69073e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.08551e-05    7.74529e-06    1.77719e+07    1.52454e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.09937e-05    7.84412e-06    1.58563e+07    1.36514e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.11277e-05     7.9396e-06    1.40225e+07    1.21322e+07
+Crack position at 6.25e-05 over 0.0001875
+    1.12569e-05    8.03154e-06    1.22759e+07    1.06656e+07
+Crack position at 6.25e-05 over 0.0001875
+     1.1381e-05    8.11965e-06    1.06222e+07    9.24762e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.14997e-05    8.20367e-06    9.06693e+06    7.90713e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.16127e-05    8.28337e-06    7.61581e+06    6.66628e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.17195e-05    8.35851e-06    6.27576e+06    5.51521e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.18198e-05    8.42874e-06    5.05438e+06    4.44252e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.19131e-05    8.49369e-06    3.95886e+06    3.46751e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.19992e-05    8.55308e-06    2.99553e+06    2.61892e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.20774e-05    8.60672e-06    2.16984e+06    1.89853e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.21476e-05     8.6544e-06    1.48517e+06    1.29138e+06
+Crack position at 6.25e-05 over 0.0001875
+    1.22096e-05    8.69596e-06         940485         800726
+Crack position at 6.25e-05 over 0.0001875
+    1.22634e-05    8.73145e-06         528071         439544
+Crack position at 6.25e-05 over 0.0001875
+    1.23093e-05    8.76143e-06         232274         192412
+Crack position at 6.25e-05 over 0.0001875
+    1.23481e-05    8.78663e-06          30413          24827
+Crack position at 9.375e-05 over 0.0001875
+    1.23786e-05    8.80639e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.24035e-05    8.82249e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.24238e-05     8.8357e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.24412e-05    8.84712e-06              0              0
+Crack position at 0.000125 over 0.0001875
+     1.2456e-05    8.85703e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.24688e-05    8.86552e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.24797e-05    8.87268e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.24891e-05     8.8788e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.24972e-05    8.88419e-06              0              0
+Crack position at 0.000125 over 0.0001875
+     1.2504e-05    8.88887e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.25099e-05    8.89282e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.25149e-05    8.89609e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.25192e-05    8.89893e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.25229e-05    8.90148e-06              0              0
+Crack position at 0.000125 over 0.0001875
+     1.2526e-05    8.90367e-06              0              0
+Crack position at 0.000125 over 0.0001875
+    1.25286e-05    8.90544e-06              0              0

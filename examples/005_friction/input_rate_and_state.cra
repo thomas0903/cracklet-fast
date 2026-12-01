@@ -1,0 +1,8 @@
+D_hom 50e-6
+a_hom 0.005
+b_hom 0.03
+v_star_hom 1e-5
+phi_star_hom 5.0
+sigma_0 1e6
+f_0_hom 0.5
+v0 1e-5
