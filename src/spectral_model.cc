@@ -72,15 +72,40 @@ void InterfaceFields::init(const CrackProfile* in_fields_top,
 /* -------------------------------------------------------------------------- */
 void InterfaceFields::computeJumpFields() {
 
-  fields_jump = *(fields[0]) - *(fields[1]);
+  const std::vector<Real> & top = fields[0]->getValues();
+  const std::vector<Real> & bot = fields[1]->getValues();
+  const UInt n_values = top.size();
+  const UInt n_points = n_values/dim;
 
-  CrackProfile delta_field_1 = fields_jump.getStridedPart(dim,0);
-  CrackProfile delta_field_3 = fields_jump.getStridedPart(dim,2);
+  // The storage is allocated once and then reused: the delta fields are
+  // registered in the DataRegister and may be viewed from Python, so their
+  // arrays have to stay where they are.
+  if (fields_jump.size() != n_values || delta_fields[0].size() != n_points ||
+      delta_fields[1].size() != n_points) {
+    fields_jump = CrackProfile(fields[0]->shape(), n_values);
+    delta_fields[0] = CrackProfile(fields[0]->shape(), n_points);
+    delta_fields[1] = CrackProfile(fields[0]->shape(), n_points);
+  }
 
-  delta_fields[0] = delta_field_1*delta_field_1 + delta_field_3*delta_field_3;
-  delta_fields[0].squareRoot();
+  Real * jump = fields_jump.getValues().data();
+  Real * shear_jump = delta_fields[0].getValues().data();
+  Real * normal_jump = delta_fields[1].getValues().data();
 
-  delta_fields[1] = fields_jump.getStridedPart(dim,1);
+  // Each interface point is independent of the others.
+  for (UInt p = 0; p < n_points; ++p) {
+    for (UInt d = 0; d < dim; ++d) {
+      jump[p*dim+d] = top[p*dim+d] - bot[p*dim+d];
+    }
+    // Products and sums are written as separate statements, as in the other
+    // per-step loops of this file. Clang (default -ffp-contract=on) only fuses
+    // a*b+c into a multiply-add inside one expression, so this keeps the
+    // rounding of the former operator-by-operator code. GCC may still fuse
+    // across statements when the target has FMA (not baseline x86-64).
+    const Real jump_x_squared = jump[p*dim]*jump[p*dim];
+    const Real jump_z_squared = jump[p*dim+2]*jump[p*dim+2];
+    shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
+    normal_jump[p] = jump[p*dim+1];
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -155,8 +180,6 @@ void SpectralModel::initModel(Real reset_beta, bool blank) {
   if(!blank) {
     U_top = new Real[2*(total_nele_fft-1)*dim]();
     U_bot = new Real[2*(total_nele_fft-1)*dim]();
-    F_top = new Real[2*total_nele_fft*dim];
-    F_bot = new Real[2*total_nele_fft*dim];
   }
   
   this->nb_kernels = 4;
@@ -389,11 +412,10 @@ void SpectralModel::setLoadingShape(std::vector<Real> shape) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
   
-  for (UInt x = 0; x < n_ele[0]; ++x) {
-    for (UInt z = 0; z < n_ele[1]; ++z) {
-      for (UInt side = 0; side < 2; ++side) {
-	loads[side][(x*dim+loading_direction)+z*n_ele[0]*dim] += increment;
-      }
+  // loads are stored as [(x+z*n_ele[0])*dim + direction]; walk them in memory order
+  for (UInt side = 0; side < 2; ++side) {
+    for (UInt p = 0; p < total_n_ele; ++p) {
+      loads[side][p*dim+loading_direction] += increment;
     }
   }
 }
@@ -402,12 +424,10 @@ void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::updateLoads(Real * loading_per_dim) {
     
-  for (UInt x = 0; x < n_ele[0]; ++x) {
-    for (UInt z = 0; z < n_ele[1]; ++z) {
-      for (UInt side = 0; side < 2; ++side) {
-	for (UInt j = 0; j < dim; ++j) {
-	  loads[side][(x*dim+j)+z*n_ele[0]*dim] = *(loading_per_dim+j)*loading_ratio[x+z*n_ele[0]];
-	}
+  for (UInt side = 0; side < 2; ++side) {
+    for (UInt p = 0; p < total_n_ele; ++p) {
+      for (UInt j = 0; j < dim; ++j) {
+	loads[side][p*dim+j] = *(loading_per_dim+j)*loading_ratio[p];
       }
     }
   }
@@ -416,13 +436,9 @@ void SpectralModel::updateLoads(Real * loading_per_dim) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
     
-  for (UInt x = 0; x < n_ele[0]; ++x) {
-    for (UInt z = 0; z < n_ele[1]; ++z) {
-      for (UInt side = 0; side < 2; ++side) {
-	for (UInt j = 0; j < dim; ++j) {
-	  loads[side][(x*dim+j)+z*n_ele[0]*dim] = loading[(x*dim+j)+z*n_ele[0]*dim];
-	}
-      }
+  for (UInt side = 0; side < 2; ++side) {
+    for (UInt k = 0; k < total_n_ele*dim; ++k) {
+      loads[side][k] = loading[k];
     }
   }
 }
@@ -430,13 +446,9 @@ void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::perturbLoadingFromVector(std::vector<Real> perturbation) {
 
-  for (UInt x = 0; x < n_ele[0]; ++x) {
-    for (UInt z = 0; z < n_ele[1]; ++z) {
-      for (UInt side = 0; side < 2; ++side) {
-	for (UInt j = 0; j < dim; ++j) {
-	  loads[side][(x*dim+j)+z*n_ele[0]*dim] += perturbation[(x*dim+j)+z*n_ele[0]*dim];
-	}
-      }
+  for (UInt side = 0; side < 2; ++side) {
+    for (UInt k = 0; k < total_n_ele*dim; ++k) {
+      loads[side][k] += perturbation[k];
     }
   }
 }
@@ -486,7 +498,14 @@ void SpectralModel::updateDisplacements() {
   Real dt = dxmin*beta/(std::max(cs[0],cs[1]));
   
   for (UInt i = 0; i < 2; ++i) {
-    displacements[i] += velocities[i]*dt;
+    Real * displ = displacements[i].getValues().data();
+    const Real * veloc = velocities[i].getValues().data();
+    const UInt n_values = displacements[i].size();
+    for (UInt k = 0; k < n_values; ++k) {
+      // separate statements, see InterfaceFields::computeJumpFields
+      const Real increment = veloc[k]*dt;
+      displ[k] = displ[k] + increment;
+    }
   } 
   displ_jump->computeJumpFields(); 
 }
@@ -494,24 +513,16 @@ void SpectralModel::updateDisplacements() {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setDisplacements(std::vector<Real> displ,UInt side) {
   
-  for (UInt i = 0; i < n_ele[0]; ++i) {
-    for (UInt j = 0; j < n_ele[1]; ++j) {
-      for (UInt d = 0; d < dim; ++d) {
-	displacements[side][(i+j*n_ele[0])*dim+d] = displ[(i+j*n_ele[0])*dim+d];
-      }
-    }
+  for (UInt k = 0; k < total_n_ele*dim; ++k) {
+    displacements[side][k] = displ[k];
   }  
 }
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setVelocities(std::vector<Real> vel,UInt side) {
   
-  for (UInt i = 0; i < n_ele[0]; ++i) {
-    for (UInt j = 0; j < n_ele[1]; ++j) {
-      for (UInt d = 0; d < dim; ++d) {
-	velocities[side][(i+j*n_ele[0])*dim+d] = vel[(i+j*n_ele[0])*dim+d];
-      }
-    }
+  for (UInt k = 0; k < total_n_ele*dim; ++k) {
+    velocities[side][k] = vel[k];
   }
 }
 
@@ -526,7 +537,6 @@ void SpectralModel::computeInterfaceFields(){
 void SpectralModel::fftOnDisplacements() {
 
   Real *it_U;
-  std::vector<Real> U_t(2*(total_nele_fft-1)*dim);
   for (UInt side = 0; side < 2; ++side){
     if (side==0)
       it_U = U_top;
@@ -667,8 +677,6 @@ SpectralModel::~SpectralModel(){
 
   delete[] U_top;
   delete[] U_bot;
-  delete[] F_top;
-  delete[] F_bot;
 
   delete convolutions_top;
   delete convolutions_bot;
@@ -688,7 +696,8 @@ void SpectralModel::computeStress() {
 #pragma omp parallel if(parallel_spectra)
   {
     for (UInt side = 0; side < 2; ++side) {
-      Real * F_it = (side == 0) ? F_top : F_bot;
+      // Written straight into the input buffer of each side's backward FFT
+      Real * F_it = stresses[side].getSpectrum();
       if (interface_dim==2)
         computeConvolutions<2>(F_it, side);
       else if (interface_dim==1)
@@ -698,7 +707,7 @@ void SpectralModel::computeStress() {
 
   for (UInt side = 0; side < 2; ++side) {
    
-    Real * F_it = (side == 0) ? F_top : F_bot;
+    Real * F_it = stresses[side].getSpectrum();
 
     for (UInt d = 0; d < dim; ++d) {
       for (UInt img = 0; img < 2; ++img) {
@@ -706,10 +715,17 @@ void SpectralModel::computeStress() {
       }
     }
 
-    stresses[side].backwardFFT(F_it, dim); 
-    stresses[side] *= normalize;
-    stresses[side] += loads[side];
-    
+    stresses[side].backwardFFT();
+
+    // normalization of the FFT and addition of the load in one pass
+    Real * stress = stresses[side].getValues().data();
+    const Real * load = loads[side].getValues().data();
+    const UInt n_values = stresses[side].size();
+    for (UInt k = 0; k < n_values; ++k) {
+      // separate statements, see InterfaceFields::computeJumpFields
+      const Real dynamic_stress = stress[k]*normalize;
+      stress[k] = dynamic_stress + load[k];
+    }
   }  
 }
 

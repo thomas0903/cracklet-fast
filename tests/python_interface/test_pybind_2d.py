@@ -71,4 +71,4 @@ def test_model_2D(model_2D):
     assert([0,load,0] == model_2D.getUniformLoading())
 
 if __name__ == "__main__":
-    pytest.main(sys.argv)
+    sys.exit(pytest.main(sys.argv))

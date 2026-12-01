@@ -397,8 +397,6 @@ private:
   // Arrays allocated to store Fourier decomposition of the current
   // displacements field
   Real *U_top = NULL, *U_bot = NULL;
-  // Traction spectra of the top and bottom sides, input of the backward FFT
-  Real *F_top = NULL, *F_bot = NULL;
   // Number of convolution kernel per domain used by the model
   UInt nb_kernels;
   // Plan for the Fastest Fourier Transform in the West

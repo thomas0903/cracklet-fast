@@ -44,6 +44,9 @@ macro(register_cRacklet_test test_name description)
   
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${test_name}.verified")
     list(APPEND _arguments -r "${CMAKE_CURRENT_SOURCE_DIR}/${test_name}.verified")
+  elseif(NOT _register_test_PYTHON)
+    # Without a reference output the test passes if the program exits with 0
+    list(APPEND _arguments -e "${test_name}")
   endif()
   
   add_test(NAME ${test_name} COMMAND ${cRacklet_DIFF_SCRIPT} ${_arguments})

@@ -10,7 +10,8 @@
 #   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan.
 # Weekly and on manual runs only (a macOS minute is billed about ten times a
 # Linux minute on a private repository):
-#   macos         Apple clang without OpenMP, and Homebrew GCC with OpenMP.
+#   macos         Apple clang without OpenMP and with Homebrew libomp, and
+#                 Homebrew GCC with OpenMP.
 #
 # Upstream's own CI is .gitlab-ci.yml with the Dockerfile; this workflow uses
 # the same CMake options.
@@ -118,28 +119,6 @@ jobs:
           echo "$(getconf _NPROCESSORS_ONLN) CPUs, $jobs test(s) at a time"
           ctest --output-on-failure --parallel "$jobs" --timeout 900
 
-      - name: Python tests through pytest
-        # tests/python_interface/*.py end with pytest.main(sys.argv) and
-        # ignore its return value, so under ctest a failing assertion still
-        # exits 0. Running pytest directly makes the failures count. Each file
-        # runs in its own process because DataRegister is process-global.
-        if: matrix.omp_threads == 1
-        working-directory: build/tests/python_interface
-        run: |
-          source ../../cRacklet_environement.sh
-          for t in test_*.py; do
-            echo "::group::$t"
-            python3 -m pytest -q "$t"
-            echo "::endgroup::"
-          done
-
-      # Smoke benchmark and correctness comparison, waiting for benchmarks/.
-      # To enable once benchmarks/ provides the CRACKLET_BENCHMARKS option and
-      # its smoke tier:
-      #   1. add -DCRACKLET_BENCHMARKS=ON to the Configure step above,
-      #   2. replace the command below with the smoke runner,
-      #   3. replace "false" with "matrix.omp_threads == 1" (or drop the
-      #      condition to run it with both thread counts).
       - name: Smoke benchmark and correctness comparison
         if: false
         working-directory: build
@@ -323,13 +302,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Apple clang works without OpenMP only. With
-          # CRACKLET_MULTI_THREADED=ON, src/CMakeLists.txt passes the raw
-          # OpenMP_CXX_FLAGS instead of linking OpenMP::OpenMP_CXX, so the
-          # libomp include path never reaches the compiler ("omp.h not found").
           - name: Apple clang, no OpenMP
             compiler: clang
             openmp: "OFF"
+          # Apple clang has no OpenMP runtime of its own. Homebrew's libomp is
+          # keg-only, so CMake needs OpenMP_ROOT to find it.
+          - name: Apple clang, OpenMP from Homebrew libomp
+            compiler: clang
+            openmp: "ON"
           # Homebrew GCC is what upstream's quickstart recommends on macOS.
           - name: Homebrew GCC, OpenMP
             compiler: gcc
@@ -350,6 +330,10 @@ jobs:
           else
             echo "CC=clang" >> "$GITHUB_ENV"
             echo "CXX=clang++" >> "$GITHUB_ENV"
+            if [ "${{ matrix.openmp }}" = ON ]; then
+              brew install libomp
+              echo "OpenMP_ROOT=$(brew --prefix libomp)" >> "$GITHUB_ENV"
+            fi
           fi
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q numpy pytest
@@ -358,8 +342,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .ccache
-          key: ccache-macos-${{ matrix.compiler }}-${{ github.run_id }}
-          restore-keys: ccache-macos-${{ matrix.compiler }}-
+          key: ccache-macos-${{ matrix.compiler }}-omp${{ matrix.openmp }}-${{ github.run_id }}
+          restore-keys: ccache-macos-${{ matrix.compiler }}-omp${{ matrix.openmp }}-
 
       - name: Configure
         run: |
@@ -386,13 +370,3 @@ jobs:
         env:
           OMP_NUM_THREADS: 4
         run: ctest --output-on-failure --timeout 900
-
-      - name: Python tests through pytest
-        working-directory: build/tests/python_interface
-        run: |
-          source ../../cRacklet_environement.sh
-          for t in test_*.py; do
-            echo "::group::$t"
-            python3 -m pytest -q "$t"
-            echo "::endgroup::"
-          done

@@ -123,8 +123,10 @@ if(CRACKLET_HAVE_OPENMP_SIMD)
 endif()
 
 if(CRACKLET_MULTI_THREADED)
-  add_definitions(${OpenMP_CXX_FLAGS})
-  target_link_libraries(cRacklet PUBLIC ${FFTW_OPENMP_LIBRARY} ${OpenMP_CXX_FLAGS})
+  # PUBLIC so that everything including the cRacklet headers (tests, examples,
+  # the Python module and downstream projects) is compiled with OpenMP as well
+  target_link_libraries(cRacklet PUBLIC ${FFTW_OPENMP_LIBRARY} OpenMP::OpenMP_CXX)
+  target_compile_definitions(cRacklet PUBLIC CRACKLET_USE_OPENMP)
 endif()
 
 #target_include_directories(cRacklet
