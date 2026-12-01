@@ -127,7 +127,9 @@ int main(int argc, char *argv[]){
   std::string outfolder;
 
 #if defined (_OPENMP)
-  // The 2d phase below runs on one thread, the 3d phase on all of them
+  // The 2d phase below runs on one thread, the 3d phase on all of them.
+  // With a toughness ratio of 1 there is only the 2d phase, so the whole run
+  // then uses one thread whatever OMP_NUM_THREADS says.
   int max_num_threads = omp_get_max_threads();
 #endif
 
