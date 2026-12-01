@@ -33,6 +33,7 @@
 /* -------------------------------------------------------------------------- */
 #include "rate_and_state_law.hh"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -168,7 +169,7 @@ void RateAndStateLaw::computeSteadyStateSliding() {
     Real delta_v = 0.0;
     Real delta_cf, K;
     Real n = 0;
-    std::vector<Real> shear_ratio = {tau_x[i] / stress, tau_z[i] / stress};
+    std::array<Real, 2> shear_ratio = {tau_x[i] / stress, tau_z[i] / stress};
 
     while ((!cRacklet::has_converged(converg))) {
 
@@ -219,11 +220,9 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 
   UInt n_ele = D.size();
 
-  CrackProfile tau_x = stresses->getStridedPart(3, 0);
-  CrackProfile tau_z = stresses->getStridedPart(3, 2);
-
-  CrackProfile shear_stress = tau_x * tau_x + tau_z * tau_z;
-  shear_stress.squareRoot();
+  // Loop invariants of the Newton iterations
+  const Real impedance_jacobian = accoust / (2 * sigma_0);
+  const Real two_sigma_0 = 2 * sigma_0;
 
   for (UInt i = 0; i < n_ele; ++i) {
 
@@ -235,15 +234,21 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
     bool is_good = false;
     Real stress, rate;
     Real new_phi = phi[i];
-    std::vector<Real> shear_ratio = {tau_x[i] / shear_stress[i],
-                                     tau_z[i] / shear_stress[i]};
+    const Real shear_stress = shearStressMagnitude(i);
+    std::array<Real, 2> shear_ratio = {(*stresses)[i * 3 + 0] / shear_stress,
+                                       (*stresses)[i * 3 + 2] / shear_stress};
+    const Real normalized_stress = shear_stress / sigma_0;
+    const Real a_i = a[i], b_i = b[i], D_i = D[i], f_0_i = f_0[i];
+    const Real v_star_i = v_star[i], phi_star_i = phi_star[i];
 
     while (!is_good) {
 
-      stress = shear_stress[i];
+      stress = shear_stress;
       rate = (*shear_velo_jump)[i] + V0;
       new_phi = phi[i];
       bool substep_failed = false;
+
+      const Real sub_delta_t = delta_t / (Real)(nb_t_stp);
 
       for (UInt t = 0; t < nb_t_stp; ++t) {
 
@@ -257,10 +262,10 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 
           rate += delta_v;
 
-          cf[i] = (*formulation)(rate, new_phi, a[i], b[i], D[i], f_0[i],
-                                 v_star[i], phi_star[i]);
+          cf[i] = (*formulation)(rate, new_phi, a_i, b_i, D_i, f_0_i,
+                                 v_star_i, phi_star_i);
           delta_cf =
-              stress / sigma_0 - cf[i] - accoust * (rate - V0) / (2 * sigma_0);
+              normalized_stress - cf[i] - accoust * (rate - V0) / two_sigma_0;
 
           if (!std::isfinite(delta_cf) || !std::isfinite(rate)) {
             std::stringstream msg;
@@ -270,9 +275,9 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
             cRacklet::error(msg);
           }
 
-          K = accoust / (2 * sigma_0) +
-              formulation->getTangent(rate, new_phi, a[i], b[i], D[i], f_0[i],
-                                      v_star[i], phi_star[i]);
+          K = impedance_jacobian +
+              formulation->getTangent(rate, new_phi, a_i, b_i, D_i, f_0_i,
+                                      v_star_i, phi_star_i);
           delta_v = delta_cf / K;
           if ((delta_v > 0))
             delta_v = std::min(std::abs(delta_v),
@@ -294,8 +299,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
             cRacklet::error(msg);
           }
         }
-        new_phi +=
-            (*state_evol)(rate, new_phi, D[i], delta_t / (Real)(nb_t_stp));
+        new_phi += (*state_evol)(rate, new_phi, D_i, sub_delta_t);
 
         if (!std::isfinite(new_phi)) {
           std::stringstream msg;
@@ -356,19 +360,21 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
   UInt n_ele = D.size();
 
-  CrackProfile tau_x = stresses->getStridedPart(3, 0);
-  CrackProfile tau_z = stresses->getStridedPart(3, 2);
-
-  CrackProfile shear_stress = tau_x * tau_x + tau_z * tau_z;
-  shear_stress.squareRoot();
   bool is_good = false;
   bool reset_flag = false;
 
-  // Save initial state before entering refinement loop
-  std::vector<Real> initial_phi = phi;
-  std::vector<Real> initial_cf = cf;
-  std::vector<Real> initial_fric_strength = fric_strength;
+  // phi_at_step_start[i] keeps the state variable of element i from before
+  // this time step once element i has been updated, so that a retry with a
+  // refined internal time step starts again from it. Only phi needs to be
+  // restored: cf and fric_strength of an element are overwritten every time
+  // the element is processed, and a successful pass processes all elements.
+  phi_at_step_start.resize(n_ele);
+  UInt nb_updated_elements = 0;
   UInt nb_t_stp = 1;
+
+  // Loop invariants of the Newton iterations
+  const Real impedance_jacobian = accoust / (2 * sigma_0);
+  const Real two_sigma_0 = 2 * sigma_0;
 
   // Outer loop: Detect negative state variables (phi) at any node and refine
   // the internal time step over the entire interface until physically valid
@@ -377,9 +383,11 @@ void RateAndStateLaw::updateInterfaceConditions() {
     reset_flag = false;
     // Reset to initial conditions for retry with larger nb_t_stp
     // (if previous iteration triggered refinement)
-    phi = initial_phi;
-    cf = initial_cf;
-    fric_strength = initial_fric_strength;
+    for (UInt element_idx = 0; element_idx < nb_updated_elements; ++element_idx)
+      phi[element_idx] = phi_at_step_start[element_idx];
+    nb_updated_elements = 0;
+
+    const Real sub_delta_t = delta_t / (Real)(nb_t_stp);
 
     for (UInt element_idx = 0; element_idx < n_ele; ++element_idx) {
       // Compute nodal velocity magnitude from 2D components
@@ -391,14 +399,21 @@ void RateAndStateLaw::updateInterfaceConditions() {
       Real stress, slip_rate;
 
       // Compute shear stress direction (normalized components)
-      Real shear_stress_magnitude = shear_stress[element_idx];
-      std::vector<Real> shear_stress_direction = {
-          tau_x[element_idx] / shear_stress_magnitude,
-          tau_z[element_idx] / shear_stress_magnitude};
+      Real shear_stress_magnitude = shearStressMagnitude(element_idx);
+      std::array<Real, 2> shear_stress_direction = {
+          (*stresses)[element_idx * 3 + 0] / shear_stress_magnitude,
+          (*stresses)[element_idx * 3 + 2] / shear_stress_magnitude};
 
       stress = shear_stress_magnitude;
       slip_rate = (*shear_velo_jump)[element_idx] + nodal_velocity_magnitude;
       long double updated_state_variable = phi[element_idx];
+
+      // Per-element values that do not change during the Newton iterations
+      const Real normalized_stress = stress / sigma_0;
+      const Real a_e = a[element_idx], b_e = b[element_idx];
+      const Real D_e = D[element_idx], f_0_e = f_0[element_idx];
+      const Real v_star_e = v_star[element_idx];
+      const Real phi_star_e = phi_star[element_idx];
 
       for (UInt sub_timestep = 0; sub_timestep < nb_t_stp; ++sub_timestep) {
         Real velocity_convergence = 1.0;
@@ -415,14 +430,12 @@ void RateAndStateLaw::updateInterfaceConditions() {
           slip_rate += velocity_step;
 
           cf[element_idx] =
-              (*formulation)(slip_rate, updated_state_variable, a[element_idx],
-                             b[element_idx], D[element_idx], f_0[element_idx],
-                             v_star[element_idx], phi_star[element_idx]);
+              (*formulation)(slip_rate, updated_state_variable, a_e, b_e, D_e,
+                             f_0_e, v_star_e, phi_star_e);
 
           // Compute normalized stress deficit and elastic coupling damping
-          Real normalized_stress = stress / sigma_0;
           Real impedance_damping =
-              accoust * (slip_rate - nodal_velocity_magnitude) / (2 * sigma_0);
+              accoust * (slip_rate - nodal_velocity_magnitude) / two_sigma_0;
           friction_residual =
               normalized_stress - cf[element_idx] - impedance_damping;
 
@@ -437,11 +450,9 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
           // Compute friction law Jacobian (slope) for Newton linearization
           friction_jacobian =
-              accoust / (2 * sigma_0) +
-              formulation->getTangent(
-                  slip_rate, updated_state_variable, a[element_idx],
-                  b[element_idx], D[element_idx], f_0[element_idx],
-                  v_star[element_idx], phi_star[element_idx]);
+              impedance_jacobian +
+              formulation->getTangent(slip_rate, updated_state_variable, a_e,
+                                      b_e, D_e, f_0_e, v_star_e, phi_star_e);
 
           // Newton step with damping to prevent overshooting
           velocity_step = friction_residual / friction_jacobian;
@@ -472,8 +483,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
         }
         // Explicit time integration of state evolution law
         updated_state_variable +=
-            (*state_evol)(slip_rate, updated_state_variable, D[element_idx],
-                          delta_t / (Real)(nb_t_stp));
+            (*state_evol)(slip_rate, updated_state_variable, D_e, sub_delta_t);
 
         if (!std::isfinite(updated_state_variable)) {
           std::stringstream msg;
@@ -512,6 +522,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
       }
 
       // Accept converged state if physically valid
+      phi_at_step_start[element_idx] = phi[element_idx];
+      nb_updated_elements = element_idx + 1;
       if (updated_state_variable > 0) {
         phi[element_idx] = updated_state_variable;
       }

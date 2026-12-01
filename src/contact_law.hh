@@ -59,6 +59,9 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
   /// Compute the frictionnal strength with the normal compressive stress
+  /// Called at most once per time step for each interface point i in contact.
+  /// The order in which points are visited is not specified: history must be
+  /// stored per point (indexed by i), as RegularizedCoulombLaw does.
   virtual void computeFricStrength(Real & norm_comp_stress, Real & strength, UInt i, UInt it) = 0;
   /// Method used in restart framework in case of history dependant contact law
   /// pausing=true->generate restart files | pausing=false->restart simulation from existing files

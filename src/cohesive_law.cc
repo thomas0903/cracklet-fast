@@ -176,25 +176,21 @@ void CohesiveLaw::updateCohesiveLaw() {
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
   
-  UInt n_ele = max_nor_strength.size();
+  CohesiveFields fields;
+  fields.n_points = max_nor_strength.size();
+  fields.nor_op = &(*nor_opening)[0];
+  fields.shr_op = &(*shr_opening)[0];
+  fields.nor_str = nor_strength.data();
+  fields.shr_str = shr_strength.data();
+  fields.ind_crack = ind_crack.data();
+  fields.crit_nor_op = crit_nor_opening.data();
+  fields.crit_shr_op = crit_shr_opening.data();
+  fields.max_nor_str = max_nor_strength.data();
+  fields.max_shr_str = max_shr_strength.data();
+  fields.res_nor_str = res_nor_strength.data();
+  fields.res_shr_str = res_shr_strength.data();
   
-  for (UInt i = 0; i < n_ele; ++i) {
-    
-    if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
-      
-      nor_strength[i] = max_nor_strength[i];
-      shr_strength[i] = max_shr_strength[i];
-    }
-    
-    else {
-      formulation->updateStrengthAndIdCrack(nor_strength[i], shr_strength[i],
-					    (*nor_opening)[i], (*shr_opening)[i],
-					    ind_crack[i],
-					    crit_nor_opening[i], crit_shr_opening[i], 
-					    max_nor_strength[i], max_shr_strength[i], 
-					    res_nor_strength[i], res_shr_strength[i]);
-    }
-  }
+  formulation->updateInterfaceStrength(fields);
   
   
   /*
@@ -245,34 +241,40 @@ void CohesiveLaw::updateCohesiveLaw() {
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocities(){
 
-  CrackProfile deltaStresses(n_ele,dim);
-  std::vector<Real> temp_veloc(dim);
-  Real trac;
-   
-  deltaStresses = (*stresses[0]) - (*stresses[1]);
-  
-  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]); 
-  
-  (*velocities[0]) =  deltaStresses * cste;
+  CrackProfile & top_stress = *stresses[0];
+  CrackProfile & bot_stress = *stresses[1];
+  CrackProfile & top_velo = *velocities[0];
+  CrackProfile & bot_velo = *velocities[1];
 
-  // Correction for the normal velocity
-  for (UInt i = 0; i < n_ele[0]; ++i) {
-    for (UInt j = 0; j < n_ele[1]; ++j) {
-      (*velocities[0])[(i*dim+1)+j*n_ele[0]*dim] *= 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste); 
-    }
-  }
-  (*velocities[1])=(*velocities[0]); 
-  
-  for (UInt i = 0; i < n_ele[0]; ++i) {
-    for (UInt j = 0; j < n_ele[1]; ++j) {
+  // Impedance factors of the elastic response, hoisted out of the point loop
+  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]); 
+  Real normal_correction = 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste);
+  Real top_normal_impedance = mu[0]*eta[0];
+  Real top_cs = cs[0];
+
+  // Each point only reads and writes its own entries (and the per-point
+  // history of the contact law), so the points are visited in memory order.
+  for (UInt iz = 0; iz < n_ele[1]; ++iz) {
+    for (UInt ix = 0; ix < n_ele[0]; ++ix) {
+
+      UInt i = ix + iz*n_ele[0];
+
+      // Velocities when the interface is fully stuck, same on both sides
+      for (UInt d = 0; d < dim; ++d) {
+	Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
+	if (d == 1)
+	  velo *= normal_correction;
+	top_velo[i*dim+d] = velo;
+	bot_velo[i*dim+d] = velo;
+      }
+
+      Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1] / top_cs;
       
-      trac = (*stresses[0])[(i*dim+1)+j*n_ele[0]*dim] - mu[0]*eta[0]* (*velocities[0])[(i*dim+1)+j*n_ele[0]*dim] / cs[0];
-      
-      if ((nor_strength[i+n_ele[0]*j] < trac)||(nor_strength[i+n_ele[0]*j]==0))
-	computeIndepNormalVelocities(i,j);
+      if ((nor_strength[i] < trac)||(nor_strength[i]==0))
+	computeIndepNormalVelocities(ix,iz);
       else {
-	(*intfc_trac)[(i*dim+1)+j*n_ele[0]*dim] = trac;
-	computeShearVelocities(shr_strength[i+n_ele[0]*j], i+j*n_ele[0]);
+	(*intfc_trac)[i*dim+1] = trac;
+	computeShearVelocities(shr_strength[i], i);
       }
     }
   }
