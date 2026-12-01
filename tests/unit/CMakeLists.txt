@@ -31,6 +31,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_L
 endif()
 
 copy_kernel_files(33 FALSE)
+copy_kernel_files(35 TRUE)
 
 include(GoogleTest)
 gtest_discover_tests(unit_tests
