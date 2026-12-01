@@ -221,6 +221,43 @@ private:
   void computeSteadyStateSliding();
   /** magnitude of the shear part of the top dynamic stress at element i */
   inline Real shearStressMagnitude(UInt i) const;
+  /** The element loops run on several threads from this many elements on.
+      An element costs much more than a point of a cohesive law (Newton
+      iterations), so threads pay off on smaller interfaces: measured faster
+      than one thread on 2 to 16 threads down to 256 elements. */
+  static constexpr UInt min_elements_for_threads = 256;
+  /** Loop invariants of the Newton iterations, computed once per time step
+      and passed by value, so that they stay in registers */
+  struct NewtonConstants {
+    Real impedance_jacobian; // radiation damping part of the jacobian
+    Real two_sigma_0;
+  };
+  /** Outcome of the update of one element over one time step */
+  enum class ElementUpdate { converged, negative_state, solver_failure };
+  /** Update element i over a time step split into nb_t_stp internal sub-steps,
+      starting from phi[i]. If it converges, write the velocities, the
+      traction, cf and the frictional strength of element i and its new state
+      variable into phi_after_step[i]. Only the fields of element i are read
+      and written, so different elements can be updated at the same time.
+      A non-positive state variable stops the update and returns
+      negative_state, with that state and the slip rate in failed_state and
+      failed_slip_rate. A solver failure raises cRacklet::error if report is
+      true and returns solver_failure silently otherwise. report is a template
+      parameter so that the silent version, used in the parallel loop, holds
+      none of the code that builds error messages: with it, the loop ran
+      about 4% slower on one thread. */
+  template <bool report>
+  ElementUpdate updateElement(UInt i, UInt nb_t_stp, Real sub_delta_t,
+                              NewtonConstants newton,
+                              long double & failed_state, Real & failed_slip_rate);
+  /** Slip rate of element i at the end of the next time step, refining the
+      internal time step of this element alone until its state variable stays
+      positive (used by computeNextAverageVelocity). If report is true, warn
+      about each refinement and raise cRacklet::error on a solver failure. If
+      report is false, stop at the first refinement or failure, set
+      needs_report and return 0. */
+  template <bool report>
+  Real computeNextSlipRate(UInt i, NewtonConstants newton, bool & needs_report);
 
 
   /* ------------------------------------------------------------------------ */
@@ -252,8 +289,9 @@ private:
   std::vector<Real> fric_strength;
   // Vector of the initial steady-state sliding velocity
   std::vector<Real> V_0;
-  // State variable before the current time step, used by updateInterfaceConditions
-  std::vector<Real> phi_at_step_start;
+  // State variable at the end of the time step being computed by
+  // updateInterfaceConditions, copied into phi once every element succeeded
+  std::vector<Real> phi_after_step;
   
   CrackProfile * shear_velo_jump;
   CrackProfile * dot_u_top;
