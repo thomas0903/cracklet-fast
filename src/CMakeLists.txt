@@ -44,6 +44,7 @@ set(cRacklet_SRC
   interfacer.cc
   convolution_manager.cc
   spectral_convolution_manager.cc
+  preintegrated_kernels.cc
   modal_convolution_engine.cc
   cohesive_law.cc
   cohesive_law_viscoelastic.cc
@@ -75,6 +76,7 @@ set(CRACKLET_LIBRARY_PUBLIC_HDRS
   interfacer.hh
   interfacer_inline_impl.hh
   modal_convolution_engine.hh
+  preintegrated_kernels.hh
   rate_and_state_law.hh
   rate_and_state_formulations.hh
   regularized_coulomb_law.hh
