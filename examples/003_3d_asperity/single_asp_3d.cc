@@ -126,6 +126,11 @@ int main(int argc, char *argv[]){
 
   std::string outfolder;
 
+#if defined (_OPENMP)
+  // The 2d phase below runs on one thread, the 3d phase on all of them
+  int max_num_threads = omp_get_max_threads();
+#endif
+
   UInt nb_simulation_phases;
   if(ratio==1)
     nb_simulation_phases=1;
