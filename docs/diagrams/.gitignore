@@ -1,0 +1,2 @@
+# The top-level .gitignore ignores *html; the diagram pages are sources and belong in the repository.
+!*.html
