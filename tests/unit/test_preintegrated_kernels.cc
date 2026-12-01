@@ -18,6 +18,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 /* -------------------------------------------------------------------------- */
@@ -400,6 +401,8 @@ TEST(PreintegratedKernels, EachSampleEvaluatedOnceAndSerialForUserFunctors) {
   PreintegratedKernels builtin(modes.dx, modal_numbers, cuts, 1, 8);
   builtin.setFunctor(0, std::make_unique<ConvolutionManager::H_33>());
   EXPECT_TRUE(builtin.canFillInParallel());
+  const KernelFunctor & functor = builtin.getFunctor(0);
+  EXPECT_TRUE(typeid(functor) == typeid(ConvolutionManager::H_33));
   builtin.extendTo(max_cut + 100);
   EXPECT_TRUE(sameBytes(dumpRows(counted), dumpRows(builtin)));
 
@@ -453,10 +456,11 @@ TEST(PreintegratedKernels, PaddingIsZeroAndRowsAreAligned) {
         for (UInt k = 0; k < nb_kernels; ++k) {
           const Real * row = table.row(k, m);
           EXPECT_EQ(reinterpret_cast<std::uintptr_t>(row) % 64, 0u);
-          // Valid entries are non-zero for these kernels; everything after is +0
+          // Valid entries are non-zero for these kernels; everything from the cut on is +0.
+          // Entries between the filled part and the cut are unspecified.
           for (UInt n = 0; n < std::min(cuts[m], filled); ++n)
             EXPECT_NE(row[n], 0.);
-          for (UInt n = std::min(cuts[m], filled); n < table.rowStride(m); ++n)
+          for (UInt n = cuts[m]; n < table.rowStride(m); ++n)
             EXPECT_EQ(bitsOf(row[n]), 0u) << "mode " << m << " kernel " << k << " entry " << n;
         }
       }
@@ -492,4 +496,42 @@ TEST(PreintegratedKernels, MemoryEstimateMatches) {
     EXPECT_GE(estimate, rows_bytes);
     EXPECT_LE(estimate, rows_bytes + distinct.size() * nb_kernels * 64 + 64 * cuts.size());
   }
+}
+
+TEST(PreintegratedKernels, RowsNumberedInOrderOfFirstMode) {
+  // The layout does not depend on how the grouping sorts the modes
+  std::vector<Real> modal_numbers = {3.0, 1.0, 3.0, 2.0, 1.0, 0.5};
+  std::vector<UInt> cuts = {4, 4, 4, 4, 4, 9};
+  PreintegratedKernels table(0.01, modal_numbers, cuts, 2, 8);
+  EXPECT_EQ(table.nbDistinctRows(), 4u);
+  EXPECT_EQ(table.row(0, 0), table.row(0, 2));
+  EXPECT_EQ(table.row(0, 1), table.row(0, 4));
+  EXPECT_LT(table.row(0, 0), table.row(0, 1));
+  EXPECT_LT(table.row(0, 1), table.row(0, 3));
+  EXPECT_LT(table.row(0, 3), table.row(0, 5));
+  EXPECT_EQ(table.row(0, 0), table.row(1, 0) - table.rowStride(0));
+}
+
+TEST(PreintegratedKernels, MemoryEstimateBeyondFourGigaEntries) {
+  // Computed without allocating: 2 rows of 3e9 + 8 entries (a multiple of 8) for 4 kernels
+  std::vector<Real> modal_numbers = {1., 2.};
+  std::vector<UInt> cuts = {3000000000u, 3000000000u};
+  Idx estimate = PreintegratedKernels::memoryInBytes(modal_numbers, cuts, nb_kernels, 8);
+  Idx rows_bytes = (Idx)2 * nb_kernels * 3000000008ull * sizeof(Real);
+  EXPECT_GE(estimate, rows_bytes);
+  EXPECT_LT(estimate, rows_bytes + 1024);
+}
+
+TEST(PreintegratedKernels, WrappedAroundCutIsRejected) {
+  // SpectralConvolutionManager::init gives a cut of UINT_MAX when cut/(dx*alpha) < 1
+  // and the number of time steps is unknown
+  std::vector<Real> modal_numbers = {1., 2.};
+  std::vector<UInt> cuts = {5, std::numeric_limits<UInt>::max()};
+  // The estimate is still computed, without allocating
+  EXPECT_GT(PreintegratedKernels::memoryInBytes(modal_numbers, cuts, nb_kernels, 8),
+            (Idx)nb_kernels * std::numeric_limits<UInt>::max() * sizeof(Real));
+  // Building the table stops with an error before allocating anything
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(PreintegratedKernels(0.01, modal_numbers, cuts, nb_kernels, 8),
+               "cut of UINT_MAX");
 }

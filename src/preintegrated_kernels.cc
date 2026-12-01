@@ -31,21 +31,26 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <map>
+#include <limits>
 #include <new>
 #include <typeinfo>
 #include <utility>
 /* -------------------------------------------------------------------------- */
 
 namespace {
+#if defined (_OPENMP)
   // Below this number of kernel evaluations a fill runs on one thread: starting
   // the threads would cost more than the work (one GSL Bessel J1 evaluation
   // takes tens of nanoseconds, a file kernel interpolation a few)
   const Idx min_evaluations_for_threads = 2048;
+  // Below this number of rows the zero tails are written by one thread
+  const Idx min_rows_for_threads = 4096;
+#endif
 
   // Bit pattern of a double, used to compare modal numbers exactly. For
-  // positive finite numbers this is the same as ==, but it also keeps +0 and -0
-  // apart (they give entries of different sign) and never merges NaNs.
+  // positive finite numbers this is the same as ==. It also keeps +0 and -0
+  // apart, since they give entries of different sign. Two NaNs share a row only
+  // if their bit patterns are equal, in which case their entries are identical.
   std::uint64_t bitsOf(Real value) {
     std::uint64_t bits;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -60,14 +65,40 @@ PreintegratedKernels::PreintegratedKernels(Real dx, const std::vector<Real> & mo
   : dx(dx), nb_kernels(nb_kernels), padding(padding), nb_filled(0),
     functors(nb_kernels), table(nullptr), table_size(0) {
 
+  // A cut of UINT_MAX is what SpectralConvolutionManager::init computes when
+  // cut/(dx*alpha) < 1 and the number of time steps is unknown (the unsigned
+  // subtraction wraps around). Such a row would need 32 GB per kernel, and the
+  // legacy manager cannot allocate its history either. The caller must clamp
+  // the cut, for instance to the number of time steps.
+  for (UInt cut : cuts) {
+    if (cut == std::numeric_limits<UInt>::max())
+      cRacklet::error("PreintegratedKernels: a cut of UINT_MAX (wrapped-around mod_cut) "
+                      "cannot be stored; clamp the cuts before building the table");
+  }
+
   table_size = layOutRows(modal_numbers, cuts, nb_kernels, padding,
                           distinct_rows, row_of_mode);
   last_sample.assign(distinct_rows.size() * nb_kernels, 0.);
 
-  // Zero everything: entries beyond the cut must read as zero
   table = static_cast<Real *>(::operator new(table_size * sizeof(Real),
                                              std::align_val_t(alignment)));
-  std::fill(table, table + table_size, 0.);
+
+  // Only the tail of each row (from the cut to the end of the row) is written
+  // here, so that it reads as zero. The kernel entries are written by extendTo.
+  // The operating system commits a page when it is first written, so pages of
+  // entries a run never reaches are never committed, and on a machine with
+  // several memory sockets each page lands next to the thread that fills it.
+  const UInt nb_rows = distinct_rows.size();
+#if defined (_OPENMP)
+#pragma omp parallel for schedule(static) if (nb_rows >= min_rows_for_threads)
+#endif
+  for (UInt r = 0; r < nb_rows; ++r) {
+    const DistinctRow & distinct_row = distinct_rows[r];
+    for (UInt k = 0; k < nb_kernels; ++k) {
+      Real * row = table + distinct_row.offset + k * distinct_row.stride;
+      std::fill(row + distinct_row.cut, row + distinct_row.stride, 0.);
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -85,25 +116,51 @@ Idx PreintegratedKernels::layOutRows(const std::vector<Real> & modal_numbers,
 
   if (modal_numbers.size() != cuts.size())
     cRacklet::error("PreintegratedKernels: one cut per modal number is required");
+  if (modal_numbers.size() > std::numeric_limits<UInt>::max())
+    cRacklet::error("PreintegratedKernels: too many modes");
 
   const UInt nb_modes = modal_numbers.size();
-  distinct_rows.clear();
+
+  // Group the modes with equal (modal number, cut) by sorting them on that
+  // key, with the mode number as last criterion so that the first mode of each
+  // group of equal keys is the smallest one, which we call its leader.
+  struct ModeKey {
+    std::uint64_t bits;
+    UInt cut;
+    UInt mode;
+    bool operator<(const ModeKey & other) const {
+      if (bits != other.bits) return bits < other.bits;
+      if (cut != other.cut) return cut < other.cut;
+      return mode < other.mode;
+    }
+  };
+  std::vector<ModeKey> keys(nb_modes);
+  for (UInt mode = 0; mode < nb_modes; ++mode)
+    keys[mode] = {bitsOf(modal_numbers[mode]), cuts[mode], mode};
+  std::sort(keys.begin(), keys.end());
+
+  // First pass: row_of_mode[mode] is the leader of the mode's group
   row_of_mode.resize(nb_modes);
+  for (Idx i = 0; i < keys.size(); ++i) {
+    bool starts_group = (i == 0) || keys[i].bits != keys[i-1].bits
+                                 || keys[i].cut != keys[i-1].cut;
+    row_of_mode[keys[i].mode] = starts_group ? keys[i].mode : row_of_mode[keys[i-1].mode];
+  }
+  std::vector<ModeKey>().swap(keys);
 
-  // Entries per row are rounded up to a multiple of this, so that every row
-  // starts on an aligned address
+  // Second pass, in mode order: a leader (row_of_mode[mode] == mode) opens a
+  // new distinct row, so rows are numbered in the order of the first mode using
+  // them. Every other mode comes after its leader and takes the leader's row.
+  // Entries per row are rounded up to a multiple of entries_per_alignment, so
+  // that every row starts on an aligned address.
   const Idx entries_per_alignment = alignment / sizeof(Real);
-
-  // Distinct rows are numbered in the order of the first mode using them
-  std::map<std::pair<std::uint64_t, UInt>, UInt> row_of_key;
+  distinct_rows.clear();
   Idx table_size = 0;
 
   for (UInt mode = 0; mode < nb_modes; ++mode) {
-    std::pair<std::uint64_t, UInt> key(bitsOf(modal_numbers[mode]), cuts[mode]);
-    auto found = row_of_key.find(key);
-
-    if (found != row_of_key.end()) {
-      row_of_mode[mode] = found->second;
+    UInt leader = row_of_mode[mode];
+    if (leader != mode) {
+      row_of_mode[mode] = row_of_mode[leader];
       continue;
     }
 
@@ -117,7 +174,6 @@ Idx PreintegratedKernels::layOutRows(const std::vector<Real> & modal_numbers,
     table_size += distinct_row.stride * nb_kernels;
 
     row_of_mode[mode] = distinct_rows.size();
-    row_of_key[key] = distinct_rows.size();
     distinct_rows.push_back(distinct_row);
   }
   return table_size;
@@ -161,7 +217,7 @@ void PreintegratedKernels::setFunctor(UInt kernel_id, std::unique_ptr<KernelFunc
 }
 
 /* -------------------------------------------------------------------------- */
-ConvolutionManager::KernelFunctor & PreintegratedKernels::getFunctor(UInt kernel_id) {
+const ConvolutionManager::KernelFunctor & PreintegratedKernels::getFunctor(UInt kernel_id) const {
 
   if (!functors[kernel_id])
     cRacklet::error("PreintegratedKernels: no functor set for this kernel");
@@ -201,7 +257,7 @@ void PreintegratedKernels::extendTo(UInt nb_entries) {
     UInt from = std::min(cut, previous);
     UInt to = std::min(cut, nb_entries);
     if (from < to)
-      nb_evaluations += (Idx)(to - from + (from == 0)) * nb_kernels;
+      nb_evaluations += ((Idx)to - from + (from == 0)) * nb_kernels;
   }
 
   if (nb_evaluations > 0) {
@@ -238,7 +294,7 @@ void PreintegratedKernels::fillRow(UInt r, UInt from, UInt to) {
   for (UInt k = 0; k < nb_kernels; ++k) {
     KernelFunctor & kernel = *functors[k];
     Real * K = table + distinct_row.offset + k * distinct_row.stride;
-    Real & saved_sample = last_sample[r * nb_kernels + k];
+    Real & saved_sample = last_sample[(Idx)r * nb_kernels + k];
 
     // Same expressions as ConvolutionManager::preintegrateKernel. The end point
     // ((Real)i+1)*dx*alpha of entry i is the same double as the start point
