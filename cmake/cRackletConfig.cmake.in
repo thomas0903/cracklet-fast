@@ -56,10 +56,11 @@ endif()
 
 # The exported cRacklet target links to OpenMP::OpenMP_CXX when cRacklet was
 # built with CRACKLET_MULTI_THREADED, so that target has to exist here too
-set(CRACKLET_MULTI_THREADED @CRACKLET_MULTI_THREADED@)
-if(CRACKLET_MULTI_THREADED)
+# Only the C++ component is needed: without COMPONENTS, FindOpenMP requires
+# OpenMP for every language the including project enables.
+if(@CRACKLET_MULTI_THREADED@)
   include(CMakeFindDependencyMacro)
-  find_dependency(OpenMP)
+  find_dependency(OpenMP COMPONENTS CXX)
 endif()
 
 include("${CRACKLET_CMAKE_DIR}/cRackletTargets.cmake")
