@@ -68,35 +68,6 @@ inline UInt entryAtLag(UInt newest, UInt d, UInt N) {
   return newest >= d ? newest - d : newest + N - d;
 }
 
-// One pass of the block sweep over a tile of nb consecutive lags, for one
-// component and one kernel. first points to the entry of the first lag of the
-// tile; entries of larger lags lie below it in memory. kernel points to the
-// kernel entry of lane 0 at the first lag. Lane l of the sums receives
-// kernel[e + l] * value(e) for every lag e of the tile, in order of lag.
-template <Component component>
-inline void sweepTile(const Real * first, UInt nb, const Real * kernel, Real c, Real s,
-                      Real * sum_re, Real * sum_im) {
-  Real re[B], im[B];
-  for (UInt l = 0; l < B; ++l) {
-    re[l] = sum_re[l];
-    im[l] = sum_im[l];
-  }
-  for (UInt e = 0; e < nb; ++e) {
-    Real value_re, value_im;
-    project<component>(first - (Idx)entry_size * e, c, s, value_re, value_im);
-    const Real * k = kernel + e;
-    // B independent sums: this loop is the one the compiler vectorises
-    for (UInt l = 0; l < B; ++l) {
-      re[l] += k[l] * value_re;
-      im[l] += k[l] * value_im;
-    }
-  }
-  for (UInt l = 0; l < B; ++l) {
-    sum_re[l] = re[l];
-    sum_im[l] = im[l];
-  }
-}
-
 } // namespace
 
 /* -------------------------------------------------------------------------- */
@@ -104,31 +75,77 @@ inline void sweepTile(const Real * first, UInt nb, const Real * kernel, Real c, 
 // entry newest of the ring, which are within the history length for every lane.
 // kernel_rows are indexed by ModalConvolutionEngine::Kernel. The sums
 // ([real or imaginary part of a convolution][lane]) are accumulated into.
+//
 // This function takes most of the run time, hence the per-instruction-set clones.
+// It calls no other function on purpose: compilers do not inline a function
+// compiled for the baseline instruction set into a clone compiled for another.
 CRACKLET_TARGET_CLONES
 void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_lags,
                            const Real * const * kernel_rows, Real c, Real s, Real * sums) {
 
   using Engine = ModalConvolutionEngine;
+
+  // The five passes over a tile: which displacement component, which kernel,
+  // and where its sums are. In-plane components are w1*u1 + w3*u3.
+  struct Pass {
+    bool normal; // u2 instead of an in-plane component
+    Real w1, w3;
+    Engine::Kernel kernel;
+    Engine::Convolution convolution;
+  };
+  const Pass passes[Engine::nb_convolutions] = {
+    {false, c, s, Engine::_h11, Engine::_h11_uL},    // uL = c*u1 + s*u3
+    {false, c, s, Engine::_h12, Engine::_h12_uL},
+    {true, 0., 0., Engine::_h12, Engine::_h12_u2},
+    {true, 0., 0., Engine::_h22, Engine::_h22_u2},
+    {false, -s, c, Engine::_h33, Engine::_h33_uT}};  // uT = -s*u1 + c*u3
+
   UInt d = 0;
   while (d < nb_lags) {
     // A tile ends at the end of the sweep, at the start of the ring
-    // (entry 0, the next lag wraps around to entry N-1) or after lag_tile lags
-    const UInt first_entry = entryAtLag(newest, d, N);
-    const UInt nb = std::min(std::min(nb_lags - d, first_entry + 1), Engine::lag_tile);
+    // (entry 0, the next lag wraps around to entry N-1) or after lag_tile lags,
+    // so that its entries stay in cache during the five passes
+    const UInt first_entry = (newest >= d) ? newest - d : newest + N - d;
+    UInt nb = nb_lags - d;
+    if (nb > first_entry + 1)
+      nb = first_entry + 1;
+    if (nb > Engine::lag_tile)
+      nb = Engine::lag_tile;
+    // The entry at lag d+e is e entries below the first one
     const Real * first = history + (Idx)entry_size * first_entry;
-    // The lane l of output p0+1+l sees the sample at lag d with kernel entry l+1+d
-    const UInt k0 = d + 1;
-    sweepTile<Component::along>(first, nb, kernel_rows[Engine::_h11] + k0, c, s,
-                                sums + (2 * Engine::_h11_uL) * B, sums + (2 * Engine::_h11_uL + 1) * B);
-    sweepTile<Component::along>(first, nb, kernel_rows[Engine::_h12] + k0, c, s,
-                                sums + (2 * Engine::_h12_uL) * B, sums + (2 * Engine::_h12_uL + 1) * B);
-    sweepTile<Component::normal>(first, nb, kernel_rows[Engine::_h12] + k0, c, s,
-                                 sums + (2 * Engine::_h12_u2) * B, sums + (2 * Engine::_h12_u2 + 1) * B);
-    sweepTile<Component::normal>(first, nb, kernel_rows[Engine::_h22] + k0, c, s,
-                                 sums + (2 * Engine::_h22_u2) * B, sums + (2 * Engine::_h22_u2 + 1) * B);
-    sweepTile<Component::across>(first, nb, kernel_rows[Engine::_h33] + k0, c, s,
-                                 sums + (2 * Engine::_h33_uT) * B, sums + (2 * Engine::_h33_uT + 1) * B);
+
+    for (const Pass & pass : passes) {
+      Real * sum_re = sums + (2 * pass.convolution) * B;
+      Real * sum_im = sums + (2 * pass.convolution + 1) * B;
+      // Lane l of output p0+1+l sees the sample at lag d+e with kernel entry l+1+d+e
+      const Real * kernel = kernel_rows[pass.kernel] + d + 1;
+      Real re[B], im[B];
+      for (UInt l = 0; l < B; ++l) {
+        re[l] = sum_re[l];
+        im[l] = sum_im[l];
+      }
+      for (UInt e = 0; e < nb; ++e) {
+        const Real * entry = first - (Idx)entry_size * e;
+        Real value_re, value_im;
+        if (pass.normal) {
+          value_re = entry[2];
+          value_im = entry[3];
+        } else {
+          value_re = pass.w1 * entry[0] + pass.w3 * entry[4];
+          value_im = pass.w1 * entry[1] + pass.w3 * entry[5];
+        }
+        // B independent sums, one kernel entry each: the loop that is vectorised
+        const Real * k = kernel + e;
+        for (UInt l = 0; l < B; ++l) {
+          re[l] += k[l] * value_re;
+          im[l] += k[l] * value_im;
+        }
+      }
+      for (UInt l = 0; l < B; ++l) {
+        sum_re[l] = re[l];
+        sum_im[l] = im[l];
+      }
+    }
     d += nb;
   }
 }
