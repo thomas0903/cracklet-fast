@@ -103,6 +103,7 @@ jobs:
             -DCRACKLET_TESTS=ON \
             -DCRACKLET_MULTI_THREADED=ON \
             -DCRACKLET_PYTHON_INTERFACE=ON \
+            -DCRACKLET_BENCHMARKS=ON \
             $EXAMPLE_FLAGS
 
       - name: Build
@@ -119,12 +120,24 @@ jobs:
           echo "$(getconf _NPROCESSORS_ONLN) CPUs, $jobs test(s) at a time"
           ctest --output-on-failure --parallel "$jobs" --timeout 900
 
+      # Builds upstream 64520a3 with the same benchmark cases, runs the smoke
+      # tier of benchmarks/ on both builds at this job's thread count and
+      # compares the final fields and observable time series. Shared runners
+      # give no meaningful timing, so only correctness is checked here.
       - name: Smoke benchmark and correctness comparison
-        if: false
-        working-directory: build
         run: |
-          echo "TODO: run the smoke benchmark tier and compare against references"
-          exit 1
+          CMAKE_ARGS="-DCMAKE_CXX_COMPILER_LAUNCHER=ccache" \
+            benchmarks/build_baseline.sh "$RUNNER_TEMP/baseline"
+          smoke="--tier smoke --threads $OMP_NUM_THREADS --reps 1 --dump-threads all"
+          python3 benchmarks/run.py --build "$RUNNER_TEMP/baseline/bench-build" \
+            --out "$RUNNER_TEMP/smoke-upstream" --label upstream $smoke
+          python3 benchmarks/run.py --build build \
+            --out "$RUNNER_TEMP/smoke-candidate" --label candidate $smoke
+          status=0
+          python3 benchmarks/compare.py "$RUNNER_TEMP/smoke-upstream" "$RUNNER_TEMP/smoke-candidate" \
+            --correctness-only --markdown "$RUNNER_TEMP/smoke.md" > /dev/null || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/smoke.md"
+          exit $status
 
       - name: ccache statistics
         if: always()
