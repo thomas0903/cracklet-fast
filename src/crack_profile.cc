@@ -123,5 +123,8 @@ void CrackProfile::backwardFFT(Real * input, UInt dim) {
 /* -------------------------------------------------------------------------- */
 void CrackProfile::backwardFFT() {
 
+  if(data_fft==NULL)
+    cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
+
   fftw_execute(this->plan);
 }

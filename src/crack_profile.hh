@@ -83,9 +83,11 @@ public:
   void backwardFFT(Real * input, UInt stride);
   // same as above, but from the half spectrum already written to getSpectrum().
   // The buffer content is destroyed by the transform.
+  // The profile must have been initialized with initFFT(false, dim).
   void backwardFFT();
   // complex buffer of the FFT (output of the forward FFT, input of the backward FFT),
-  // stored as {re,im} pairs, component by component: [component][mode][re,im]
+  // stored as {re,im} pairs, component by component: [component][mode][re,im].
+  // NULL until initFFT has been called.
   Real * getSpectrum() {return reinterpret_cast<Real *>(data_fft);}
   // return the array of values
   std::vector<Real> & getValues(){return heights;}

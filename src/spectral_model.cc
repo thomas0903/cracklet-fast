@@ -78,7 +78,8 @@ void InterfaceFields::computeJumpFields() {
   // The storage is allocated once and then reused: the delta fields are
   // registered in the DataRegister and may be viewed from Python, so their
   // arrays have to stay where they are.
-  if (fields_jump.size() != n_values) {
+  if (fields_jump.size() != n_values || delta_fields[0].size() != n_points ||
+      delta_fields[1].size() != n_points) {
     fields_jump = CrackProfile(fields[0]->shape(), n_values);
     delta_fields[0] = CrackProfile(fields[0]->shape(), n_points);
     delta_fields[1] = CrackProfile(fields[0]->shape(), n_points);
