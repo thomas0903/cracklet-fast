@@ -4,8 +4,9 @@
 // Each test runs the same small simulation with one thread and with several
 // threads, one after the other in one child process, and compares every
 // registered field byte for byte.
-// The models are larger than InterfaceLaw::min_points_for_threads, so that the
-// laws really run their loops on several threads. The FFTW plans are made
+// The models are larger than the thresholds of the laws and the teams large
+// enough (see InterfaceLaw::min_points_for_threads), so that the laws really
+// run their loops on several threads. The FFTW plans are made
 // with the same number of threads in every run, so that only the thread count
 // of the time stepping changes.
 #include "cohesive_law.hh"
@@ -17,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -34,9 +36,16 @@
 namespace {
 
 /* -------------------------------------------------------------------------- */
-// Gives access to the protected threshold of the interface laws
-struct ThreadThreshold : public InterfaceLaw {
-  static constexpr UInt value = InterfaceLaw::min_points_for_threads;
+// Give access to the protected thresholds of the laws
+struct CohesiveThreshold : public InterfaceLaw {
+  // the cohesive laws use threads on teams of four threads or more only
+  static constexpr UInt points = InterfaceLaw::min_points_for_threads;
+  static constexpr int min_team = 4;
+};
+struct RateAndStateThreshold : public RateAndStateLaw {
+  static constexpr UInt elements = std::max(
+      RateAndStateLaw::min_elements_for_threads,
+      RateAndStateLaw::min_elements_for_small_teams);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -71,17 +80,30 @@ struct RunResult {
   Snapshot fields;
   std::string warnings; // what the run wrote to std::cerr
   std::vector<Real> predictor; // output of computeNextAverageVelocity
+  int team_size = 0;           // threads of the parallel regions of the run
   std::vector<UInt> id_crack_count = std::vector<UInt>(4, 0);
 };
 
 /* -------------------------------------------------------------------------- */
 const int fftw_threads = 4;
 
-void setThreads(int nb_threads) {
+// Sets the number of threads of the next parallel regions and returns the
+// number of threads a parallel region really gets, which OMP_THREAD_LIMIT or a
+// dynamic adjustment could make smaller
+int setThreads(int nb_threads) {
 #if defined(_OPENMP)
+  omp_set_dynamic(0);
   omp_set_num_threads(nb_threads);
+  int team_size = 0;
+#pragma omp parallel
+  {
+#pragma omp single
+    team_size = omp_get_num_threads();
+  }
+  return team_size;
 #else
   (void)nb_threads;
+  return 1;
 #endif
 }
 
@@ -128,7 +150,7 @@ RunResult runCohesiveWithContact(int nb_threads, UInt nex, UInt nez,
     law.preventSurfaceOverlapping(contact_law);
     law.initRegularFormulation();
 
-    setThreads(nb_threads);
+    result.team_size = setThreads(nb_threads);
     model.updateLoads();
     model.initInterfaceFields();
     for (UInt t = 0; t < nb_steps; ++t)
@@ -171,7 +193,7 @@ RunResult runViscoelastic(int nb_threads, UInt nb_elements, UInt nb_steps) {
     law.initLinearFormulation();
     interfacer.createThroughCrack(0, dom_size / 8);
 
-    setThreads(nb_threads);
+    result.team_size = setThreads(nb_threads);
     model.updateLoads();
     model.initInterfaceFields();
     for (UInt t = 0; t < nb_steps; ++t) {
@@ -217,7 +239,7 @@ RunResult runRateAndState(int nb_threads, UInt nb_elements, UInt nb_steps) {
     interfacer.createUniformInterface();
     law.setVelocityPredictor({0., 0., 3e-4});
 
-    setThreads(nb_threads);
+    result.team_size = setThreads(nb_threads);
     std::streambuf *old_cerr = std::cerr.rdbuf(warnings.rdbuf());
 
     model.setLoadingCase(0.36e6, 90, 90);
@@ -266,13 +288,12 @@ std::string firstDifference(const Snapshot &a, const Snapshot &b) {
 }
 
 /* -------------------------------------------------------------------------- */
-std::vector<int> threadCounts() {
-#if defined(_OPENMP)
-  return {3, 4};
-#else
-  return {};
-#endif
+// Teams compared with one thread: they must be large enough for the law to
+// use its threads (4 and 5 for the cohesive laws, 3 and 4 for rate and state)
+std::vector<int> cohesiveThreadCounts() {
+  return {CohesiveThreshold::min_team, CohesiveThreshold::min_team + 1};
 }
+std::vector<int> rateAndStateThreadCounts() { return {3, 4}; }
 
 /* -------------------------------------------------------------------------- */
 // Problems found by a check, written to std::cerr by runInChild
@@ -285,6 +306,9 @@ void expect(Failures &failures, bool condition, const std::string &what) {
 
 void expectSameFields(Failures &failures, const RunResult &serial,
                       const RunResult &threaded, int nb_threads) {
+  expect(failures, threaded.team_size == nb_threads,
+         "asked for " + std::to_string(nb_threads) + " threads, got " +
+             std::to_string(threaded.team_size));
   std::string difference = firstDifference(serial.fields, threaded.fields);
   expect(failures, difference.empty(),
          "with " + std::to_string(nb_threads) + " threads: " + difference);
@@ -307,12 +331,12 @@ void runInChild(Failures (*check)()) {
 Failures checkCohesiveWithContact() {
   Failures failures;
   const UInt nex = 128, nez = 64, nb_steps = 60;
-  expect(failures, nex * nez >= ThreadThreshold::value, "model below the threshold");
+  expect(failures, nex * nez >= CohesiveThreshold::points, "model below the threshold");
   RunResult serial = runCohesiveWithContact(1, nex, nez, nb_steps);
   // The run must reach the contact law and the cohesive zone
   expect(failures, serial.id_crack_count[3] > 0, "no point in contact");
   expect(failures, serial.id_crack_count[1] > 0, "no point in the cohesive zone");
-  for (int nb_threads : threadCounts())
+  for (int nb_threads : cohesiveThreadCounts())
     expectSameFields(failures, serial,
                      runCohesiveWithContact(nb_threads, nex, nez, nb_steps),
                      nb_threads);
@@ -323,11 +347,11 @@ Failures checkCohesiveWithContact() {
 Failures checkViscoelastic() {
   Failures failures;
   const UInt nb_elements = 8192, nb_steps = 180;
-  expect(failures, nb_elements >= ThreadThreshold::value, "model below the threshold");
+  expect(failures, nb_elements >= CohesiveThreshold::points, "model below the threshold");
   RunResult serial = runViscoelastic(1, nb_elements, nb_steps);
   // The run must reach the Newton solvers of the cohesive zone
   expect(failures, serial.id_crack_count[1] > 0, "no point in the cohesive zone");
-  for (int nb_threads : threadCounts())
+  for (int nb_threads : cohesiveThreadCounts())
     expectSameFields(failures, serial,
                      runViscoelastic(nb_threads, nb_elements, nb_steps),
                      nb_threads);
@@ -338,7 +362,8 @@ Failures checkViscoelastic() {
 Failures checkRateAndState() {
   Failures failures;
   const UInt nb_elements = 8192, nb_steps = 20;
-  expect(failures, nb_elements >= ThreadThreshold::value, "model below the threshold");
+  expect(failures, nb_elements >= RateAndStateThreshold::elements,
+         "model below the threshold");
   RunResult serial = runRateAndState(1, nb_elements, nb_steps);
   // Both kinds of internal time-step refinement must have happened
   expect(failures, serial.warnings.find("locally refined") != std::string::npos,
@@ -347,7 +372,7 @@ Failures checkRateAndState() {
          serial.warnings.find("Internal time-step refinement triggered") !=
              std::string::npos,
          "the interface update did not refine its time step");
-  for (int nb_threads : threadCounts()) {
+  for (int nb_threads : rateAndStateThreadCounts()) {
     RunResult threaded = runRateAndState(nb_threads, nb_elements, nb_steps);
     expectSameFields(failures, serial, threaded, nb_threads);
     std::string with = "with " + std::to_string(nb_threads) + " threads: ";
@@ -366,18 +391,27 @@ Failures checkRateAndState() {
 
 /* -------------------------------------------------------------------------- */
 TEST(InterfaceLawThreads, CohesiveWithRegularizedCoulombContact) {
+#if !defined(_OPENMP)
+  GTEST_SKIP() << "built without OpenMP: nothing to compare";
+#endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkCohesiveWithContact), ::testing::ExitedWithCode(0), "");
 }
 
 /* -------------------------------------------------------------------------- */
 TEST(InterfaceLawThreads, Viscoelastic) {
+#if !defined(_OPENMP)
+  GTEST_SKIP() << "built without OpenMP: nothing to compare";
+#endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkViscoelastic), ::testing::ExitedWithCode(0), "");
 }
 
 /* -------------------------------------------------------------------------- */
 TEST(InterfaceLawThreads, RateAndStateWithRefinement) {
+#if !defined(_OPENMP)
+  GTEST_SKIP() << "built without OpenMP: nothing to compare";
+#endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkRateAndState), ::testing::ExitedWithCode(0), "");
 }
