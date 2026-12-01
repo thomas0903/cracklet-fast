@@ -90,10 +90,10 @@ class PreintegratedKernels;
  *    loop runs over the lanes: one history value times B consecutive kernel
  *    entries, added to B independent sums, which compilers vectorise without
  *    any change to the floating-point semantics.
- *  - Lane completion, at every push: after sample U^{p0+1+h} is stored, lane
- *    h receives the second part, the samples U^{p0+1} (lag h) to U^{p0+1+h}
- *    (lag 0) read back from the history, oldest first. These samples were
- *    stored during the last few pushes and are usually still in cache.
+ *  - In-block update, at every push: after sample U^{p0+1+h} is stored, its
+ *    term is added to the lanes r = h..B-1 (lag 0 included, so lane h is then
+ *    complete). The partial sums of all modes are read and written in memory
+ *    order, which the hardware prefetches well.
  *
  * The output of push p0+1+h is then pending[h]. Reading it (convolution())
  * changes nothing, so SpectralModel::computeStress can be called any number of
@@ -112,9 +112,9 @@ class PreintegratedKernels;
  *
  * Nothing about blocks is written to disk: restart files hold the history in
  * upstream's layout (see writeRestart). After reading a file at push count
- * p = p0+1+h, the engine runs the same block sweep that the uninterrupted run
- * executed for the current block, limited to the lanes h..B-1 that are still
- * to be read, and completes lane h as the last push did. Those lanes only need
+ * p = p0+1+h, the engine runs the same block sweep and the same in-block
+ * updates that the uninterrupted run executed for the current block, limited
+ * to the lanes h..B-1 that are still to be read. Those lanes only need
  * samples newer than p-N, which are all still in the history, and they are
  * built from the same terms in the same order. Continuing after a restart is
  * therefore bitwise identical to an uninterrupted run.
@@ -205,8 +205,9 @@ private:
   // Block sweep: set the lanes first_lane..B-1 of the mode to the contribution of the
   // samples pushed up to block_start (the other lanes are set to zero)
   void sweepPastSamples(UInt mode, UInt block_start, UInt first_lane);
-  // Add to lane h the terms of the samples pushed since block_start (lags 0..h)
-  void completeLane(UInt mode, UInt block_start, UInt h);
+  // In-block update: add the terms of the sample at lane h of the block (stored in
+  // entry) to the lanes max(h, first_lane)..min(B-1, h+N-1)
+  void addSampleToBlock(UInt mode, UInt h, const Real * entry, UInt first_lane);
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
 
@@ -229,9 +230,8 @@ public:
   /* Class Members                                                            */
   /* ------------------------------------------------------------------------ */
 private:
-  // Partial sums per mode: [lane][real or imaginary part of a convolution]
-  static constexpr UInt nb_streams = 2 * nb_convolutions;
-  static constexpr UInt pending_size = nb_streams * block_length;
+  // Partial sums per mode: [real or imaginary part of a convolution][lane]
+  static constexpr UInt pending_size = 2 * nb_convolutions * block_length;
 
   std::shared_ptr<PreintegratedKernels> kernels;
   // N of each mode
@@ -257,8 +257,8 @@ ModalConvolutionEngine::convolution(UInt mode, Convolution which) const {
 
   // Lane of the last push; before the first push every lane is zero
   const UInt lane = nb_pushes == 0 ? 0 : (nb_pushes - 1) % block_length;
-  const Real * sums = pending.get() + (Idx)mode * pending_size + lane * nb_streams;
-  return {sums[2 * which], sums[2 * which + 1]};
+  const Real * sums = pending.get() + (Idx)mode * pending_size;
+  return {sums[(2 * which) * block_length + lane], sums[(2 * which + 1) * block_length + lane]};
 }
 
 #endif /* __MODAL_CONVOLUTION_ENGINE__ */
