@@ -658,7 +658,11 @@ void SpectralModel::fftOnDisplacements() {
 
   Real * const spectra[2] = {U_top, U_bot};
   if (transformSidesConcurrently(displacements[0], displacements[1], total_n_ele)) {
-#pragma omp parallel for schedule(static) num_threads(2)
+    // A full team, although only two threads work: GCC's OpenMP runtime ends
+    // the threads that a smaller team leaves out and starts new ones for the
+    // next full team (num_threads(2) here made the convolution push after it
+    // 0.6 ms slower per step on 16 threads).
+#pragma omp parallel for schedule(static)
     for (UInt side = 0; side < 2; ++side)
       displacements[side].stridedFFT(spectra[side], dim);
   }
