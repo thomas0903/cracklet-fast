@@ -451,11 +451,18 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
   const KernelRows rows = kernelRows(mode);
-  Real * lane = pendingOf(mode) + h * nb_streams;
-  // Samples block_start+1+i of the block, oldest first, with lag h-i at most N-1
+  // Samples block_start+1+i of the block, oldest first, with lag h-i at most N-1.
+  // Sample block_start+1+i is in entry (block_start+i) mod N.
   const UInt first = (h + 1 > N) ? h + 1 - N : 0;
-  for (UInt i = first; i <= h; ++i)
-    addTerms(rotate(ring + (Idx)entry_size * ((block_start + i) % N), c, s), rows.k, h - i, lane);
+  UInt entry = (block_start + first) % N;
+  Real * lane = pendingOf(mode) + h * nb_streams;
+  Real sums[nb_streams];
+  std::copy_n(lane, nb_streams, sums);
+  for (UInt i = first; i <= h; ++i) {
+    addTerms(rotate(ring + (Idx)entry_size * entry, c, s), rows.k, h - i, sums);
+    entry = (entry + 1 == N) ? 0 : entry + 1;
+  }
+  std::copy_n(sums, nb_streams, lane);
 }
 
 /* -------------------------------------------------------------------------- */
