@@ -68,8 +68,8 @@ UInt fftw_profiles_alive = 0;
 //    transforms, first along x on every row (real to complex), then along z
 //    on every column of modes (complex to complex), in our own OpenMP loop;
 //    the backward transform runs the same steps in reverse order. The rows
-//    are cut into blocks of rows_per_block rows and the columns into blocks
-//    of columns_per_block columns, the same blocks for any number of
+//    are cut into blocks of 4 or 8 rows and the columns into blocks of 8
+//    columns (see rowsPerBlock), the same blocks for any number of
 //    threads, and each block is transformed by a serial FFTW plan made for
 //    it. Threads only share out whole blocks, so each value goes through
 //    exactly the same operations whatever the number of threads and the
@@ -108,13 +108,16 @@ const std::uint64_t min_points_for_rows_then_columns = 1u << 16;
 
 // The blocks of the rows_then_columns method. A plan made on one block runs
 // on the others with fftw_execute_dft_r2c and its siblings, which requires
-// the same memory alignment as the block it was made on. Blocks start at
-// multiples of 8 rows and 8 columns, so all of them sit at the same address
-// modulo 64 bytes as the first, which covers every SIMD alignment FFTW uses.
-// The components of each row of a block are transformed together, while the
-// row is in cache. On one thread these sizes make the method as fast as
-// FFTW's plan for the whole grid.
-const UInt rows_per_block = 8;
+// the same memory alignment as the block it was made on. Every block must
+// therefore start at the same address modulo 64 bytes as the first, which
+// covers every SIMD alignment FFTW uses. A row of values takes 3*8*nex
+// bytes, so blocks of 4 rows keep that alignment when nex is even and
+// blocks of 8 rows in any case; a row of modes takes 16*(nex/2+1) bytes and
+// a column 16 bytes, both fine with these block sizes. The components of
+// each row of a block are transformed together, while the row is in cache.
+// On one thread these sizes make the method as fast as FFTW's plan for the
+// whole grid.
+UInt rowsPerBlock(UInt nex) { return nex % 2 == 0 ? 4 : 8; }
 const UInt columns_per_block = 8;
 
 // Where the plans of the rows_then_columns method are in CrackProfile::plans:
@@ -198,6 +201,7 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
     plans.assign(4*dim, NULL);
     int length_x = nex;
     int length_z = nez;
+    const UInt rows_per_block = rowsPerBlock(nex);
     const UInt n_full_row_blocks = nez/rows_per_block;
     const UInt n_full_column_blocks = n_modes_x/columns_per_block;
     for (UInt d = 0; d < dim; ++d) {
@@ -309,6 +313,7 @@ void CrackProfile::transformRowsThenColumns(bool forward_fft) {
   const UInt dim = heights.size()/(nex*nez);
   const UInt n_modes_x = nex/2+1;
   const UInt n_fft_per_dim = nez*n_modes_x;
+  const UInt rows_per_block = rowsPerBlock(nex);
   const UInt n_row_blocks = (nez + rows_per_block - 1)/rows_per_block;
   const UInt n_column_blocks = (n_modes_x + columns_per_block - 1)/columns_per_block;
   Real * values = heights.data();
