@@ -17,10 +17,17 @@ Output directory layout:
 Python 3.8+ standard library only (numpy is needed by compare.py, not here).
 """
 
+import os
+
+# The CPUs this process may use when it starts, before anything can change it.
+# Loading an OpenMP runtime with OMP_PROC_BIND set pins the loading thread to
+# one CPU, and every process started afterwards inherits that mask; the cases
+# are started with this mask instead (see start_affinity()).
+START_AFFINITY = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+
 import argparse
 import datetime
 import json
-import os
 import platform
 import re
 import shlex
@@ -255,6 +262,40 @@ def git_info(directory):
     return {"commit": commit, "dirty": bool(status) if status is not None else None}
 
 
+def start_affinity():
+    """Give this process back the CPUs it started with, so that the cases it starts inherit them."""
+    if START_AFFINITY is not None:
+        os.sched_setaffinity(0, START_AFFINITY)
+
+
+# Version strings are read in a short-lived child: loading a library here
+# could pull in an OpenMP runtime, which with OMP_PROC_BIND set would pin this
+# process (and so every case it starts) to one CPU.
+VERSION_PROBE = """
+import ctypes, sys
+lib = ctypes.CDLL(sys.argv[1])
+symbol = {"fftw3": "fftw_version", "gsl": "gsl_version"}[sys.argv[2]]
+if sys.argv[2] == "fftw3":
+    print((ctypes.c_char * 64).in_dll(lib, symbol).value.decode())
+else:
+    print(ctypes.c_char_p.in_dll(lib, symbol).value.decode())
+"""
+
+
+def library_version(path, name):
+    if name not in ("fftw3", "gsl"):
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OMP_", "GOMP_", "KMP_"))}
+    try:
+        out = subprocess.run([sys.executable, "-c", VERSION_PROBE, path, name], capture_output=True,
+                             text=True, timeout=30, env=env)
+        if out.returncode != 0:
+            return None
+        return out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def library_versions(executable):
     """Path and version of the FFTW, GSL and OpenMP runtime libraries the cases load."""
     if sys.platform == "darwin":
@@ -268,16 +309,7 @@ def library_versions(executable):
         for path in paths:
             if re.search(rf"/lib{name}[.-]", path):
                 entry = {"file": Path(os.path.realpath(path)).name}
-                version = None
-                try:
-                    import ctypes
-                    lib = ctypes.CDLL(path)
-                    if name == "fftw3":
-                        version = (ctypes.c_char * 64).in_dll(lib, "fftw_version").value.decode()
-                    elif name == "gsl":
-                        version = ctypes.c_char_p.in_dll(lib, "gsl_version").value.decode()
-                except (OSError, ValueError):
-                    pass
+                version = library_version(path, name)
                 owner = command_output(["dpkg-query", "-S", os.path.realpath(path)])
                 if owner:
                     package = owner.split(":")[0]
@@ -359,6 +391,7 @@ def measure(cmd, cwd, env, log_path, timeout):
         load = os.getloadavg()[0]
         started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         steal_before = steal_jiffies()
+        start_affinity()
         start = time.perf_counter()
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
         timer = threading.Timer(timeout, proc.kill) if timeout else None
@@ -400,6 +433,7 @@ def run_process(cmd, cwd, threads, log_path, timeout, prefix):
         result_path = Path(f"{log_path}.measure.json")
         wrapper = [*shlex.split(prefix), sys.executable, str(Path(__file__).resolve()), "--measure",
                    str(result_path), str(log_path), str(timeout), "--", *cmd]
+        start_affinity()
         status = subprocess.run(wrapper, cwd=cwd, env=env).returncode
         if result_path.exists():
             rec = json.loads(result_path.read_text())
@@ -513,6 +547,11 @@ def summarise(runs):
                 "wall_max_s": max(walls),
                 "max_rss_mib": max(rss),
                 "max_rss_median_mib": statistics.median(rss),
+                # CPU seconds (user + system) per wall second; about the thread
+                # count when every thread had a core of its own
+                "cpu_per_wall_median": statistics.median(
+                    (r["user_s"] + r["sys_s"]) / r["wall_s"] if r["wall_s"] > 0 else 0.0 for r in ok),
+                "cpu_check_flags": sorted({r["cpu_check"] for r in ok if r.get("cpu_check")}),
             })
             for key in ok[0]["phases"]:
                 values = [r["phases"].get(key) for r in ok if key in r["phases"]]

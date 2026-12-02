@@ -158,7 +158,9 @@ jobs:
       # this job's thread count and compares the final fields and observable
       # time series with the default tolerances. Shared runners give no
       # meaningful timing, so only correctness is checked here. Then checks
-      # that compare.py catches a 1e-8 perturbation, NaN and missing cases.
+      # that compare.py catches a 1e-8 perturbation, NaN and missing cases,
+      # and that run.py starts the cases with all CPUs when OMP_PROC_BIND is
+      # set in its own environment (selftest_run.py).
       - name: Smoke benchmark and correctness comparison
         run: |
           CMAKE_ARGS="-DCMAKE_CXX_COMPILER_LAUNCHER=ccache" benchmarks/build_baseline.sh .baseline
@@ -172,6 +174,7 @@ jobs:
             --correctness-only --markdown "$RUNNER_TEMP/smoke.md" > /dev/null || status=$?
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/smoke.md"
           python3 benchmarks/selftest_compare.py "$RUNNER_TEMP/smoke-upstream" || status=1
+          python3 benchmarks/selftest_run.py build || status=1
           exit $status
 
       - name: ccache statistics
