@@ -952,7 +952,8 @@ void SpectralModel::computeStress() {
   else
     computeSpectra();
 
-  // Multi-threaded transforms must be called from outside a parallel region
+  // Called outside a parallel region, so that multi-threaded transforms get
+  // their threads
   for (UInt side = 0; side < 2; ++side)
     transformSide(side);
 
