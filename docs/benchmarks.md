@@ -1,84 +1,129 @@
 # Benchmarks
 
-How the speed and correctness numbers of the fork are produced, what they mean, and the results against upstream cRacklet `64520a3`. The mechanics (building, running, file formats, every option) are in [../benchmarks/README.md](../benchmarks/README.md) and are not repeated here.
+How the speed and correctness numbers of the fork were produced, what they mean, and the results against upstream cRacklet `64520a3`. The mechanics (building, running, file formats, every option) are in [../benchmarks/README.md](../benchmarks/README.md) and are not repeated here.
 
-Status, 2 December 2026. The results below are interim: they come from the first official run of the harness on `main` at `de76b0e`, which has the convolution engine (#16) but not the blocked FFTs (#18), the threads for the rest of the step ([#19](https://github.com/thomas0903/cracklet-fast/pull/19), merged since) or [#17](https://github.com/thomas0903/cracklet-fast/pull/17), still in review. The final numbers will come from one more official run after #17 merges and will replace the blocks marked `FINAL-RESULTS`. Statements that depend on #17 carry "[pending #17]".
+Status, 2 December 2026, 18:30 UTC. All code work is merged; `main` is at `23fa345`. The final official harness run of that commit started at 18:18 UTC on the benchmark machine with no other job on it. The blocks marked `FINAL-RESULTS` hold its numbers. Everything else on this page comes from measurements made before it, each named with its code state and source.
 
-## Where the targets stand
+## Contents
 
-The goal is at least 10x shorter end-to-end wall time than upstream at every thread count from 1 to 16.
+1. [What the maintainers run, and the cases that stand for it](#what-the-maintainers-run-and-the-cases-that-stand-for-it)
+2. [Where the targets stand](#where-the-targets-stand)
+3. [Method](#method)
+4. [Results, standard tier](#results-standard-tier)
+5. [Results, large and xlarge tiers](#results-large-and-xlarge-tiers)
+6. [Upstream timed again in the final session](#upstream-timed-again-in-the-final-session)
+7. [The production cases, measured in #26](#the-production-cases-measured-in-26)
+8. [Intel Ice Lake](#intel-ice-lake)
+9. [16 to 64 threads on a 96-core server](#16-to-64-threads-on-a-96-core-server)
+10. [Memory, and the core request at 4096x4096](#memory-and-the-core-request-at-4096x4096)
+11. [The 2D cases above four threads](#the-2d-cases-above-four-threads)
+12. [What is not measured](#what-is-not-measured)
+13. [Earlier official runs](#earlier-official-runs)
+14. [Reproducing the numbers](#reproducing-the-numbers)
 
-- Interim official run (`main` at `de76b0e`): 8.5x to 10.3x at one thread and 4.5x to 9.8x at 16 threads. The target is met only by `asperity_restart_3d` and its output variant at one thread (10.1x and 10.3x). It is not met by any case at 2, 4, 8 or 16 threads.
-- With #17 [pending #17], measured by its author with the harness against the same upstream baseline: at one thread every 3D case passes 10x (10.05x to 12.1x), and the three 2D cases stay below it (8.8x to 9.7x).
-- With #19 (merged), measured by its author against `main` with #18 in one session: 0.80 s for `asperity_3d` at 16 threads, against 9.41 s for upstream in the committed baseline (11.8x, computed here across sessions, so not a harness verdict). #17 and #19 have not been measured together.
-- The small 2D cases at 16 threads are the furthest from 10x and may not reach it: upstream itself scales there (`viscoelastic_2d` 24.0 s at one thread, 4.9 s at 16), and the fork's runs there already take about a second. #19 does not change them; [#23](https://github.com/thomas0903/cracklet-fast/pull/23) profiled them and stops there, see the next section.
+## What the maintainers run, and the cases that stand for it
 
-## The 2D cases at 16 threads
+The maintainers told the owner on 2 December what their production runs look like ([questions-for-maintainers.md](questions-for-maintainers.md#answered)): the rate-and-state and the slip-weakening (cohesive) law, in 3D, with the same material on both sides, on power-of-two grids of 4096x4096 (larger if they could), for at least 20 000 steps, with a cut-off of `tcut = 100` and `beta = 0.2`. They run on cluster nodes with two Intel Ice Lake sockets (Xeon Platinum 8360Y, 36 cores each), one job per node with 16, 32 or 64 OpenMP threads and at most 7 GB of memory per requested core. They accept differences at roundoff level when the verification outputs stay the same, and they confirmed that frictionless contact without a contact law is the intended behaviour.
 
-Measured on the branch of [#23](https://github.com/thomas0903/cracklet-fast/pull/23), which becomes `main` with that PR, and on `main` just before it; profiles with `perf` at 4000 samples per second, 16 threads, default wait policy, benchmark machine below. The PR's reviewer repeated the profile and came to the same conclusion.
+They named two programs as representative: `examples/005_friction/mode_II_slip_weakening.cc` and `examples/005_friction/mode_II_rate_and_state.cc`, the second with its open-ended loop replaced by a step limit. Both are 2D programs with the single-material constructor and no step count given to the model. [#26](https://github.com/thomas0903/cracklet-fast/pull/26) made them benchmark cases in 2D and in 3D, and these production cases lead every table on this page:
 
-| case | points | step at 16 threads | CPU samples idle in libgomp | what the main thread does |
-|---|---|---|---|---|
-| `viscoelastic_2d` | 512 | 228 µs before #23, about 150 µs after | 84% before, 74% after | before: the viscoelastic law, serial, 62%, and the engine's in-block pushes 20%; #23 puts the law on threads (solve 1.06 to 0.75 s with #17), what remains is mostly the in-block pushes |
-| `rate_state_2d` | 256 | 70 µs | 77% | the engine's in-block pushes 44%, the bookkeeping of the law's parallel region (`single`, barriers) about 15%, jump fields 6% |
-| `bimaterial_2d` | 2048 | 280 µs | 72% | the cohesive law, serial at this size, 26%, jump fields 9%, traction assembly 6%, energy integrators 3% |
+| case | from | what it is | standard tier | large | xlarge |
+|---|---|---|---|---|---|
+| `mode2_slip_weakening_3d` | `mode_II_slip_weakening.cc` | 3D construction of this project: single material, full histories (`nb_time_steps = 0`), tcut 100, beta 0.2, the example's law set-up, a broken circular patch that grows by itself as mode II along x and mode III along z | 256x256, 1000 steps | 512x512, 500 steps, 4 and 16 threads | 1024x1024, 400 steps, 16 threads |
+| `mode2_rate_state_3d` | `mode_II_rate_and_state.cc` | 3D construction of this project: the same settings, standard rate-and-state law with aging, a Gaussian dip of the state variable in the centre from which the slip rate grows over a widening region | 256x256, 1000 steps | 512x512, 500 steps, 4 and 16 threads | 1024x1024, 400 steps, 16 threads |
+| `rough_surface_3d` | `examples/007_rough_surfaces/onset_of_sliding.cc` | Homogeneous cohesive interface over a microcontact map, full histories, tcut 100, beta 0.2, binary output during the run; the program the JOSS paper ran at 4096x4096 | 256x256, 2000 steps | 512x512, 2000 steps, 4 and 16 threads | 1024x1024, 1000 steps, 16 threads |
+| `mode2_slip_weakening_2d` | `mode_II_slip_weakening.cc` | The named program in 2D | 1024 elements, 5000 steps | | |
+| `mode2_rate_state_2d` | `mode_II_rate_and_state.cc` | The named program in 2D | 512 elements, 20 000 steps | | |
 
-The reviewer's profiles found 72 to 82% of the samples idle. The engine's in-block push runs serially because its work (a few hundred modes, about 160 multiply-adds each) is below the engine's work threshold for a parallel loop.
+How they differ from the named programs ([../benchmarks/README.md](../benchmarks/README.md#differences-from-the-upstream-programs) has every detail):
 
-What was tried, all bitwise, on 4, 8 and 16 threads under both wait policies: the point loops and the cohesive law on threads at 256 to 2048 points lost under both policies; lowering the engine's work threshold so that the in-block pushes run on threads (an experiment, not a proposed change) gained only on `rate_state_2d` with spinning threads (1.41 to 1.22 s) and lost on the other two cases and with sleeping threads. A step of 70 to 230 µs over a few hundred modes leaves a few microseconds of work per thread and per parallel region, about what starting the region and the barriers at its end cost, so each further region loses.
+- The 2D cases are the named programs with a fixed number of steps and a stronger start. The review of #26 checked the constructor, material, load, law set-up and per-step sequence against the examples. Slip weakening launches its seed crack to 1.75 Griffith lengths instead of the example's 0.875: at the example's load 0.875 is below the critical length, and with upstream at 1024 elements the crack stopped once the launch ended. Rate and state lowers the state by 99% of its mean at step 5 instead of the example's relative change of about 1e-4, which would need far more steps than a benchmark can afford to leave the quasi-static phase.
+- The 3D cases are this project's constructions. They run the same per-step code as the 2D programs, with the law set up the same way, but the nucleation had to change: `launchCrack` would grow a crack uniform in z, and `perturbState` runs along the flattened element index. Upstream has one maintainer-written 3D rate-and-state program, `examples/python/003-mode-III-RAS-3D`; it uses mode III, the regularised law, beta 0.1, capped histories and a perturbation of the slip rate, so it is the source of the older case `rate_state_3d` but not of the production case.
+- The rate-and-state parameters are a guess. `mode_II_rate_and_state.cc` reads `input_PMMA.dat`, which is not in the upstream repository. The cases use the PMMA values of `input_pulse_PMMA.dat` from the same directory and k = 1; `tests/friction/test_rate_and_state_PMMA.cc` uses the same D, a, b, v*, phi* and k, with f0 0.285 instead of 0.28. The question is open with the maintainers.
+- At the end of every 3D run the rupture is still active: slip weakening has 55%, 6.5% and 2% of the interface broken at 256x256, 512x512 and 1024x1024 with a process zone still moving; rate and state has 54%, 26% and 20% of the interface slipping faster than 2 mm/s, a slow acceleration rather than a dynamic front. In 2D the rate-and-state interface slides uniformly from about step 6000 of 20 000 on.
 
-Against the committed upstream baseline (same machine type, other session), these cases are at about 6.5x, 6.3x and 9.6x at 16 threads and 8.7x to 9.8x at one thread with #17 and #23. Upstream scales well there (`viscoelastic_2d` 24.0 s on one thread, 4.9 s on 16) because its per-step convolution was expensive enough to share; the fork's is not. Getting closer would take the whole step in one parallel region (convolution push, traction assembly, transforms, law and point loops), with the stages separated by barriers instead of regions. The staged public calls (`updateDisplacements`, `fftOnDisplacements`, `computeStress`, `computeInterfaceFields`, `increaseTimeStep`) cannot share a region, so that needs a new entry point for a whole step, which existing programs do not call; the reviewer estimates the gain at 20 to 30% on these cases, not enough for 10x on `viscoelastic_2d` and `rate_state_2d`. The project stops here for these cases.
+With the rate-and-state law the normal displacement stays exactly zero on both sides for the whole run, so since [#24](https://github.com/thomas0903/cracklet-fast/pull/24) the sweep skips two of its five convolutions there; with slip weakening it skips nothing ([design/convolution-engine.md](design/convolution-engine.md#inputs-that-are-exactly-zero)).
 
-## The machine
+### The last fifth of the steps
 
-One virtual machine, used for every timing: AMD EPYC Milan, 16 vCPUs (one thread per core, one socket), 30 GiB, AVX2 and FMA (no AVX-512, so the fork runs its `x86-64-v3` sweep clone), Ubuntu 24.04, Linux 6.8, GCC 13.3, FFTW 3.3.10, GSL 2.7.1, transparent huge pages in `madvise` mode. Release builds with OpenMP, upstream's flags (`-O3 -DNDEBUG -DAKANTU_NDEBUG`), plus `-fno-math-errno` for the fork since #15. Timing runs held the machine alone through an exclusive lock; other jobs ran in between. One exception is recorded below.
+A production run is 20 000 steps or more, and every mode keeps its full history. The history fills one entry per step, so the convolution, which dominates a step, costs less early in a run than in the bulk of a long one. In the last fifth of a 20 000-step run the histories are 99.6% full; in the last fifth of the benchmark runs they are 92% (256x256, 1000 steps), 84% (512x512, 500 steps) and 80% full (1024x1024, 400 steps). The production cases therefore print the wall time of their last fifth of steps (`tail_s`), and `compare.py` gives a second speedup for it and fails a row when either speedup is below `--min-speedup`. The last-fifth speedup is the better estimate of what a long run gains; the whole-run speedup includes set-up and the cheap early steps.
 
-Measured memory read bandwidth on this machine: 33 GB/s on one thread, 94 GB/s on four, 110 GB/s on 16.
+### The other cases
 
-## The cases
-
-Nine cases from eight programs, each a copy of an upstream test or example that takes its grid size and step count from the command line and uses only upstream's public API, so the same source builds against upstream and the fork. [../benchmarks/README.md](../benchmarks/README.md) lists every difference from the upstream programs.
+The other benchmark cases cover the rest of the library: bimaterial interfaces, contact, restarts, output, the viscoelastic law, the regularised rate-and-state law and long 2D runs. Each is a copy of an upstream test or example that takes its grid and step count from the command line.
 
 | case | from upstream | stands for | standard tier |
 |---|---|---|---|
 | `asperity_3d` | `tests/asperity_3d/test_asperity.cc` | The case the project started from: 3D bimaterial interface, cohesive law, an asperity, regularized Coulomb contact. The 10x target was first stated on it. | 256x64, 600 steps |
-| `rough_surface_3d` | `examples/007_rough_surfaces/onset_of_sliding.cc` | The production-like case (below) | 256x256, 2000 steps |
 | `asperity_restart_3d` | `single_asp_3d.cc`, `test_asperity_restart.cc` | Restart files: a 2D launch, a 2D-to-3D restart, a 3D pause and a 3D-to-3D restart | 256x64, 400 steps |
 | `asperity_restart_3d_output` | as above | The same with the example's output files and per-step crack tip search | 256x64, 400 steps |
 | `bimaterial_3d` | `tests/bima_fract_3d/test_alu_homa3d.cc` | 3D mixed-mode fracture between aluminium and Homalite | 128x128, 400 steps |
-| `rate_state_3d` | `examples/python/003-mode-III-RAS-3D` (ported to C++) | 3D rate and state friction | 128x128, 400 steps |
+| `rate_state_3d` | `examples/python/003-mode-III-RAS-3D` (ported to C++) | 3D regularized rate and state friction | 128x128, 400 steps |
 | `bimaterial_2d` | `tests/bima_fract/test_bima_fract.cc` | 2D bimaterial fracture with contact | 2048 points, 3500 steps |
 | `rate_state_2d` | `tests/friction/test_rate_and_state_PMMA.cc` | 2D rate and state friction, a long run | 256 points, 20001 steps |
 | `viscoelastic_2d` | `tests/cohesive_law_viscoelastic/test_cohesive_viscoelastic.cc` | 2D viscoelastic cohesive law | 512 points, 5000 steps |
 
-`rough_surface_3d` is the production-like case. The owner said the long runs they rent a cluster node for matter most, and `onset_of_sliding.cc` is the closest program in the repository: homogeneous material, no step count given to the model (so every mode keeps its full cut-off history, the regime where the convolution dominates and memory limits the problem size), $\beta = 0.2$, a cut-off of 100, binary output during the run. The JOSS paper ran it at 4096x4096. Its histories are 96% full at the end of the standard run and the convolution costs 85% of what it costs with full histories, against 64% for `asperity_3d`, whose step count caps the histories. The large and xlarge tiers run it at 512x512 and 1024x1024.
+Four of these pass their step count to the model, as their upstream programs do, which caps every history at that length. Their histories never fill the way a production run's do (`asperity_3d` reaches 87% full at the end and averages 64% of the full convolution cost over the run; [../benchmarks/README.md](../benchmarks/README.md#how-full-the-convolution-histories-get) has the table for every case).
 
-## What the numbers mean
+## Where the targets stand
 
-- Speedup is the wall time of the whole process, from start to exit (set-up, kernel loading, the time loop and output included), of upstream divided by that of the fork, both medians over the repetitions: three, and five at 16 threads. `compare.py` also reports a speedup from the fastest repetitions.
-- Upstream was timed on the same machine with the same compiler and settings, from the same benchmark sources. The committed upstream baseline (`benchmarks/results/`) was measured in sessions on 1 December; the interim fork run was measured on 2 December, so `compare.py` labels its timing verdict "different sessions". A verdict from one session would mean timing upstream again next to the fork; upstream's `rough_surface_3d` runs take 2 to 15 minutes each.
-- Two sources give slightly different upstream times for the headline case: the project baseline measured with a timing script on 1 December (256x64, 600 steps: 37.6 s at one thread, 9.33 s at 16) and the harness baseline (38.86 s and 9.41 s). Pull request texts that quote 37.6 s use the first; this page uses the second.
+The owner's targets: at least 10x shorter end-to-end wall time than upstream at every thread count from 1 to 16, 3D first and 2D too, never slower anywhere; memory at or below upstream; results the same up to roundoff. The maintainers' answers added 32 and 64 threads on two sockets. The table gives the outcome per target from the latest measurement of each kind before the final run; the final run's tables below confirm or correct each row for the benchmark machine.
+
+| target | outcome | source |
+|---|---|---|
+| 10x, 3D production cases, 1 to 16 threads | Met in every row measured. Standard tier: slip weakening 12.2x to 23.8x, rate and state 11.2x to 20.3x; large tier 10.1x to 18.7x; xlarge 15.7x and 14.4x. Last fifth: 10.7x to 23.0x. The lowest row is `mode2_rate_state_3d` at 512x512 on 4 threads, 10.1x. | #26, upstream and fork in one session |
+| the same on Intel | Met on a 4-core Ice Lake cloud machine at 1, 4 and 8 threads: 10.3x to 14.7x, last fifth 11.3x to 14.5x | Intel check, below |
+| 32 and 64 threads | `rough_surface_3d` 1024x1024: 12.2x at 32 threads, 11.8x at 64 with bound threads (two repetitions), on one socket of a shared server. Not measured on two sockets. | [#28](https://github.com/thomas0903/cracklet-fast/pull/28) |
+| 10x, other 3D cases | `asperity_3d` and `rough_surface_3d` at or above 10x at every thread count since the second official run (10.5x to 16.1x). Five rows of the other 3D cases were between 9.35x and 9.99x in that run, before #23 and #24: `rate_state_3d` at 1 and 2 threads, `bimaterial_3d` at 2, `asperity_restart_3d` at 8 and 16 and its output variant at 16. #24 then measured `rate_state_3d` at 11.3x and `bimaterial_3d` at 11.6x on one thread, and #23 shortened both at 2 threads. The restart rows at 8 and 16 threads had no later measurement before the final run. | second official run, #23, #24 |
+| 10x, 2D, 1 thread | Met by four of the five 2D cases: `bimaterial_2d` 11.5x, `rate_state_2d` 12.0x, `mode2_slip_weakening_2d` 13.3x, `mode2_rate_state_2d` 16.3x. Missed by `viscoelastic_2d`, 9.4x: its viscoelastic law takes 0.64 s of a 2.55 s run and is only 1.4x faster than upstream's, while the rest of the step is 12.1x faster. | #24, #26 |
+| 10x, 2D, 2 threads | The two production 2D cases passed (10.8x, 11.8x). The three older 2D cases were at 7.8x to 9.4x in the second official run, before #24 shortened their one-thread time. | #26, second official run |
+| 10x, 2D, 4 to 16 threads | Missed, and the project stopped there. Production 2D: slip weakening 8.7x, 8.2x and 6.7x at 4, 8 and 16 threads, rate and state 10.7x at 4 and 7.4x and 6.2x at 8 and 16. Older 2D cases at 16 threads after #23: about 6.5x (`viscoelastic_2d`), 6.3x (`rate_state_2d`) and 9.6x (`bimaterial_2d`). The reasons are in [The 2D cases above four threads](#the-2d-cases-above-four-threads). | #26, #23 |
+| never slower | Every case was faster than upstream at every thread count measured; the smallest factor in the second official run was 4.6x (`viscoelastic_2d` at 16 threads, before #23). | second official run |
+| memory at or below upstream | Peak RSS 0.72 to 0.88 of upstream on every case but `bimaterial_2d` (1.02, 101 against 99 MiB). Production 3D cases 0.74 to 0.75 at every grid. At 4096x4096 both codes need the 64-core request on the maintainers' nodes, so the fork lowers the memory but not the request. | second official run, #26 |
+| same results | Every field and observable of every case within the tolerances at every thread count, worst 4.2e-12 of the field maximum (`mode2_rate_state_2d` velocities after 20 000 steps); crack states (`id_crack`) identical everywhere, including the 1024x1024 slip-weakening run. Results do not depend on the thread count. They depend on the x86 instruction set at roundoff level, which upstream's did not. | #26, second official run |
+| 32 and 64 threads on two sockets | Not measured. `benchmarks/cluster/bench_node.sh` measures it on one of the maintainers' nodes. | [What is not measured](#what-is-not-measured) |
+
+## Method
+
+### The machine
+
+Every timing in the official tables comes from one virtual machine: AMD EPYC Milan, 16 vCPUs (one thread per core, one socket), 30 GiB, AVX2 and FMA (no AVX-512), Ubuntu 24.04, Linux 6.8, GCC 13.3, FFTW 3.3.10, GSL 2.7.1, transparent huge pages in `madvise` mode. Release builds with OpenMP and upstream's flags (`-O3 -DNDEBUG -DAKANTU_NDEBUG`), plus `-fno-math-errno` for the fork since #15; no `-march=native`. The fork runs its AVX2 sweep there. Timing runs held the machine alone through an exclusive lock; builds and correctness runs of other agents ran in between, and nothing else ran during the final run. Measured memory read bandwidth: 33 GB/s on one thread, 94 GB/s on four, 110 GB/s on 16.
+
+### Tiers and repetitions
+
+The standard tier runs every case at 1, 2, 4, 8 and 16 threads (`rough_surface_3d` and `asperity_restart_3d_output` at 1, 4 and 16), with three repetitions and five at 16 threads, and field dumps at every thread count (`--dump-threads all`). The large tier runs the 3D cases at four times the grid points, with three repetitions and field dumps at the lowest and highest thread count. The xlarge tier runs the three production-type cases at 1024x1024 on 16 threads once. [../benchmarks/README.md](../benchmarks/README.md#size-tiers) lists every size and how the step counts were chosen: the upstream baseline of the production cases alone took 3.3 hours.
+
+### What the numbers mean
+
+- Speedup is the wall time of the whole process, from start to exit (set-up, kernel loading, the time loop and output included), of upstream divided by that of the fork, both medians over the repetitions. `compare.py` also reports a speedup from the fastest repetitions and, for the production cases, the speedup of the last fifth of the steps.
+- Upstream was timed on the same machine with the same compiler and settings, from the same benchmark sources. The committed upstream baseline (`benchmarks/results/`) was measured in sessions on 1 and 2 December. A verdict from one session would mean timing upstream next to the fork, which takes more than a day of machine time for all tiers; `compare.py` labels a verdict across sessions "different sessions". The production cases of #26 were timed for upstream and the fork in one session. The final session also re-timed upstream on the headline rows, to measure how far the machine drifted since the baseline (below).
+- Two sources give slightly different upstream times for the 256x64 asperity case: the project baseline measured with a timing script on 1 December (37.6 s at one thread, 9.33 s at 16) and the harness baseline (38.86 s and 9.41 s). Pull request texts that quote 37.6 s use the first; this page uses the second.
 - Peak RSS is the largest resident set of the process over the repetitions, from `os.wait4`.
+- `run.py` checks the CPU time of every run against its thread count, so a run whose threads did not get a core each is flagged and fails the comparison.
 
-## Correctness tolerances and measured differences
+### Correctness tolerances and measured differences
 
 For every case `compare.py` compares the final fields (displacements, velocities, tractions, strengths, crack state, state variable), the binary output files of the cases that write them, and a time series of observables (crack tip position, energies, probe values, maximum velocity jumps) with upstream's. A field passes when its largest difference is at most 1e-9 of the field's largest magnitude and its relative L2 difference at most 1e-10; an observable column passes at 1e-9 of its largest magnitude. Any NaN or infinity fails. The tolerances are about three orders of magnitude above the differences measured between upstream runs at different thread counts on small grids (up to 6e-13), and a 1e-8 change in every value fails them (`selftest_compare.py`, in CI).
 
-Interim measured differences, `main` at `de76b0e` against upstream, same at one and at 16 threads:
+Measured differences of `main` against upstream on the benchmark machine, identical at every thread count of a case. Every pull request merged after `1381ccb` (#23, #24, #27, #29, #30) gave results bitwise identical to the `main` it started from, so these are also the differences of `main` at `23fa345`:
 
-| case | worst field | largest difference / field maximum | relative L2 | worst observable |
-|---|---|---:|---:|---:|
-| `asperity_3d` | top velocities | 8.06e-14 | 8.11e-14 | 2.03e-14 |
-| `asperity_restart_3d` | bottom velocities | 4.79e-14 | 6.41e-14 | 1.84e-14 |
-| `asperity_restart_3d_output` | normal velocity jump output file | 5.73e-14 | 5.43e-14 | 1.84e-14 |
-| `bimaterial_3d` | top velocities | 1.07e-13 | 7.13e-14 | 4.56e-15 |
-| `rate_state_3d` | bottom velocities | 5.98e-14 | 9.53e-15 | 1.61e-14 |
-| `rough_surface_3d` | top velocities | 2.61e-13 | 1.12e-13 | 1.62e-14 |
-| `bimaterial_2d` | top velocities | 4.63e-13 | 4.05e-13 | 3.93e-14 |
-| `rate_state_2d` | bottom velocities | 1.31e-12 | 3.96e-13 | 7.03e-13 |
-| `viscoelastic_2d` | bottom velocities | 5.34e-13 | 1.46e-13 | 9.48e-14 |
+| case | worst field | largest difference / field maximum | relative L2 | worst observable | source |
+|---|---|---:|---:|---:|---|
+| `mode2_slip_weakening_3d` | interface tractions | 2.3e-14 at 256x256; 2e-14 to 4e-14 at every size | 4.7e-15 | 1.9e-14 | #26, Intel check |
+| `mode2_rate_state_3d` | velocities | 4.8e-13 at 256x256, 1e-13 at 512x512 and 1024x1024 | 2.9e-14 | 5.8e-14 | #26, Intel check |
+| `rough_surface_3d` | top velocities | 2.61e-13 at 256x256, 1.64e-13 at 512x512 | 1.12e-13 | 1.62e-14 | second official run, preliminary large tier |
+| `mode2_slip_weakening_2d` | | 2e-14 to 4e-14 | | | #26 |
+| `mode2_rate_state_2d` | velocities | 4.2e-12 | | | #26 |
+| `asperity_3d` | top velocities | 8.06e-14 at 256x64, 4.85e-13 at 512x128 | 8.11e-14 | 2.03e-14 | second official run, preliminary large tier |
+| `asperity_restart_3d` | bottom velocities | 4.79e-14 | 6.41e-14 | 1.84e-14 | second official run |
+| `asperity_restart_3d_output` | normal velocity jump output file | 5.73e-14 | 5.43e-14 | 1.84e-14 | second official run |
+| `bimaterial_3d` | top velocities | 1.07e-13 at 128x128, 4.72e-14 at 256x256 | 7.13e-14 | 4.56e-15 | second official run, preliminary large tier |
+| `rate_state_3d` | bottom velocities | 5.98e-14 at 128x128, 8.8e-14 at 256x256 | 9.53e-15 | 1.61e-14 | second official run, preliminary large tier |
+| `bimaterial_2d` | top velocities | 4.63e-13 | 4.05e-13 | 3.93e-14 | second official run |
+| `rate_state_2d` | bottom velocities | 1.31e-12 | 3.96e-13 | 7.03e-13 | second official run |
+| `viscoelastic_2d` | bottom velocities | 5.34e-13 | 1.46e-13 | 9.48e-14 | second official run |
 
-Every field and observable passes. The crack state (`id_crack`) is identical in every case. The verdict line of that comparison reads "correctness: FAIL" for a reason unrelated to the values: the upstream baseline has field dumps at 2, 4 and 8 threads and the fork run dumped only at 1 and 16, and `compare.py` counts a missing dump as a failure. The final run has to dump at every thread count (`--dump-threads all`) or compare with `--threads 1,16`. #17 and #19 are each bitwise identical on every harness field to the `main` they started from [pending #17].
+Blank cells: #26 gives only the largest field difference for these cases. The crack state is identical in every case. The final run compares every dump again; its verdict is in the standard-tier block.
 
 ## Results, standard tier
 
@@ -86,77 +131,208 @@ Upstream baseline (committed, `benchmarks/results/upstream-standard.md`), median
 
 | case | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads | peak RSS |
 |---|---:|---:|---:|---:|---:|---:|
-| `asperity_3d` | 38.86 s | 23.54 s | 15.15 s | 10.78 s | 9.41 s | 309 MiB |
-| `asperity_restart_3d` | 46.23 s | 28.36 s | 18.11 s | 13.00 s | 10.80 s | 376 MiB |
-| `asperity_restart_3d_output` | 46.92 s | | 18.32 s | | 10.69 s | 376 MiB |
-| `bimaterial_3d` | 23.57 s | 14.59 s | 9.79 s | 7.43 s | 6.68 s | 289 MiB |
-| `rate_state_3d` | 34.60 s | 21.82 s | 14.31 s | 11.09 s | 9.97 s | 481 MiB |
-| `rough_surface_3d` | 687.48 s | | 238.53 s | | 133.97 s | 1458 MiB |
-| `bimaterial_2d` | 37.78 s | 22.21 s | 13.58 s | 9.77 s | 9.63 s | 99 MiB |
-| `rate_state_2d` | 33.59 s | 23.73 s | 15.29 s | 10.85 s | 8.88 s | 25 MiB |
-| `viscoelastic_2d` | 23.97 s | 14.76 s | 9.75 s | 6.21 s | 4.89 s | 73 MiB |
+| `mode2_slip_weakening_3d` 256x256, 1000 steps | 318.80 s | 183.65 s | 112.79 s | 79.47 s | 69.37 s | 1448 MiB |
+| `mode2_rate_state_3d` 256x256, 1000 steps | 331.25 s | 189.82 s | 118.69 s | 85.73 s | 73.32 s | 1448 MiB |
+| `rough_surface_3d` 256x256, 2000 steps | 687.48 s | | 238.53 s | | 133.97 s | 1458 MiB |
+| `mode2_slip_weakening_2d` 1024, 5000 steps | 31.10 s | 18.69 s | 11.92 s | 8.81 s | 6.92 s | 82 MiB |
+| `mode2_rate_state_2d` 512, 20 000 steps | 75.27 s | 45.74 s | 31.44 s | 19.94 s | 15.59 s | 45 MiB |
+| `asperity_3d` 256x64, 600 steps | 38.86 s | 23.54 s | 15.15 s | 10.78 s | 9.41 s | 309 MiB |
+| `asperity_restart_3d` 256x64, 400 steps | 46.23 s | 28.36 s | 18.11 s | 13.00 s | 10.80 s | 376 MiB |
+| `asperity_restart_3d_output` 256x64, 400 steps | 46.92 s | | 18.32 s | | 10.69 s | 376 MiB |
+| `bimaterial_3d` 128x128, 400 steps | 23.57 s | 14.59 s | 9.79 s | 7.43 s | 6.68 s | 289 MiB |
+| `rate_state_3d` 128x128, 400 steps | 34.60 s | 21.82 s | 14.31 s | 11.09 s | 9.97 s | 481 MiB |
+| `bimaterial_2d` 2048, 3500 steps | 37.78 s | 22.21 s | 13.58 s | 9.77 s | 9.63 s | 99 MiB |
+| `rate_state_2d` 256, 20001 steps | 33.59 s | 23.73 s | 15.29 s | 10.85 s | 8.88 s | 25 MiB |
+| `viscoelastic_2d` 512, 5000 steps | 23.97 s | 14.76 s | 9.75 s | 6.21 s | 4.89 s | 73 MiB |
 
 <!-- FINAL-RESULTS:standard -->
-Fork, median wall time and speedup over the upstream baseline above. Interim: `main` at `de76b0e`, before #17, #18 and #19; official harness run of 2 December 2026, 02:24 to 03:23 UTC; a different session from the baseline.
-
-| case | size | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads | peak RSS MiB, upstream / fork |
-|---|---|---|---|---|---|---|---|
-| `asperity_3d` | 256x64, 600 steps | 4.26 s, 9.1x | 2.51 s, 9.4x | 2.18 s, 7.0x | 1.72 s, 6.3x | 1.54 s, 6.1x | 309 / 249 |
-| `asperity_restart_3d` | 256x64, 400 steps | 4.57 s, 10.1x | 3.02 s, 9.4x | 2.34 s, 7.8x | 1.87 s, 7.0x | 1.70 s, 6.4x | 376 / 274 |
-| `asperity_restart_3d_output` | 256x64, 400 steps | 4.58 s, 10.3x | | 2.38 s, 7.7x | | 1.70 s, 6.3x | 376 / 274 |
-| `bimaterial_3d` | 128x128, 400 steps | 2.57 s, 9.2x | 1.73 s, 8.4x | 1.53 s, 6.4x | 1.28 s, 5.8x | 1.12 s, 6.0x | 289 / 220 |
-| `rate_state_3d` | 128x128, 400 steps | 4.01 s, 8.6x | 2.51 s, 8.7x | 1.68 s, 8.5x | 1.26 s, 8.8x | 1.01 s, 9.8x | 481 / 332 |
-| `rough_surface_3d` | 256x256, 2000 steps | 73.10 s, 9.4x | | 31.57 s, 7.6x | | 22.96 s, 5.8x | 1458 / 1027 |
-| `bimaterial_2d` | 2048, 3500 steps | 4.06 s, 9.3x | 2.64 s, 8.4x | 1.67 s, 8.1x | 1.25 s, 7.8x | 1.01 s, 9.6x | 99 / 101 |
-| `rate_state_2d` | 256, 20001 steps | 3.95 s, 8.5x | 2.75 s, 8.6x | 2.11 s, 7.2x | 1.65 s, 6.6x | 1.53 s, 5.8x | 25 / 22 |
-| `viscoelastic_2d` | 512, 5000 steps | 2.76 s, 8.7x | 1.89 s, 7.8x | 1.43 s, 6.8x | 1.20 s, 5.2x | 1.09 s, 4.5x | 73 / 64 |
-
-Targets in this run: 10x is met at one thread by `asperity_restart_3d` (10.1x) and `asperity_restart_3d_output` (10.3x) only, and at no other thread count by any case.
-
-Two jobs of another agent ran outside the lock at about 02:50 to 02:54 UTC and slowed some repetitions: `rough_surface_3d` at 16 threads (one repetition 56.7 s) and `bimaterial_2d` at 8 and 16 threads. Those 16-thread numbers are therefore pessimistic. For `rough_surface_3d` at 16 threads, #19's same-session run of `main` with #18 took 15.8 s; part of the difference to 22.96 s is #18 (a 256x256 plane is large enough for the blocked FFTs), part the disturbance, and the split was not measured.
+Fork, final official run of `main` at `23fa345` (2 December 2026, from 18:18 UTC), median wall time and speedup over the upstream baseline above.
 <!-- /FINAL-RESULTS:standard -->
 
-## Results, large tier
+## Results, large and xlarge tiers
 
-Upstream baseline (committed, `benchmarks/results/upstream-large.md`, three repetitions; xlarge measured once):
+Upstream baseline (committed, `benchmarks/results/upstream-large.md` and `upstream-xlarge.md`; three repetitions, xlarge once):
 
 | case | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads | peak RSS |
 |---|---:|---:|---:|---:|---:|---:|
+| `mode2_slip_weakening_3d` 512x512, 500 steps | | | 194.00 s | | 129.04 s | 5688 MiB |
+| `mode2_rate_state_3d` 512x512, 500 steps | | | 206.08 s | | 140.72 s | 5687 MiB |
+| `rough_surface_3d` 512x512, 2000 steps | | | 897.98 s | | 468.54 s | 5780 MiB |
 | `asperity_3d` 512x128, 600 steps | 154.29 s | 91.54 s | 58.64 s | 42.57 s | 38.70 s | 1205 MiB |
 | `bimaterial_3d` 256x256, 400 steps | 94.07 s | 56.81 s | 37.34 s | 28.16 s | 25.69 s | 1124 MiB |
 | `rate_state_3d` 256x256, 400 steps | 138.44 s | 82.48 s | 54.68 s | 41.74 s | 38.66 s | 1886 MiB |
-| `rough_surface_3d` 512x512, 2000 steps | | | 897.98 s | | 468.54 s | 5780 MiB |
-| `rough_surface_3d` 1024x1024, 1000 steps (xlarge) | | | | | 938.22 s | 22871 MiB |
+| xlarge: `mode2_slip_weakening_3d` 1024x1024, 400 steps | | | | | 404.26 s | 22609 MiB |
+| xlarge: `mode2_rate_state_3d` 1024x1024, 400 steps | | | | | 442.18 s | 22605 MiB |
+| xlarge: `rough_surface_3d` 1024x1024, 1000 steps | | | | | 938.22 s | 22871 MiB |
 
 <!-- FINAL-RESULTS:large -->
-Fork: not measured with the harness yet. Interim, no official large-tier run of the fork exists.
+Fork, large tier of the final official run of `main` at `23fa345`.
 <!-- /FINAL-RESULTS:large -->
 
-## Other measurements, not from an official run
+<!-- FINAL-RESULTS:xlarge -->
+Fork, xlarge tier of the final official run of `main` at `23fa345`, one run per case.
+<!-- /FINAL-RESULTS:xlarge -->
 
-These come from pull request texts. They used other sessions, other code states or other programs, and they are listed here only as orientation until the final run.
+The 3D speedup at 16 threads fell as the grid grew in #26 (slip weakening 23.8x, 18.7x and 15.7x at 256x256, 512x512 and 1024x1024; last fifth 23.0x, 16.6x, 14.6x). Upstream's time per point and step stayed flat (1.18, 1.12 and 1.13 µs over the last fifth), the fork's grew (0.051, 0.068 and 0.077 µs). At 1024x1024 the fork spent 29% of its samples in the engine's lane completion and 22% in the sweep, the work that touches every mode on every step. The speedup at 4096x4096 is therefore likely below the 1024x1024 figure; only a run on a large node can say by how much.
 
-| what | upstream | fork | code state | source |
+## Upstream timed again in the final session
+
+The committed upstream baseline is from 1 and 2 December. A virtual machine can drift between sessions (other tenants, host changes), so the final session timed upstream once more on the headline rows: `asperity_3d`, `rough_surface_3d`, `mode2_slip_weakening_3d` and `mode2_rate_state_3d` at the standard size, at 1 and 16 threads, one repetition each. A ratio near 1 means the speedups above, computed against the committed baseline, hold for the final session.
+
+<!-- FINAL-RESULTS:drift -->
+Upstream in the final session against the committed baseline.
+<!-- /FINAL-RESULTS:drift -->
+
+## The production cases, measured in #26
+
+#26 timed upstream and the fork in one session (`production-cases`) on the benchmark machine, every run holding the machine alone: upstream `64520a3` against the fork at `c075251`, which is `main` at `b0c427e` (with #24 and #27) plus the branch. `main` at `23fa345` differs from it in the source only by #30, which gives the same bits with the same default. Median wall time over 3 repetitions (5 at 16 threads in the standard tier, one in the xlarge tier); "last fifth" is the wall time of the last fifth of the steps.
+
+| case | size | threads | upstream | fork | speedup | speedup, last fifth | peak RSS MiB, upstream / fork |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `mode2_slip_weakening_3d` | 256x256, 1000 steps | 1 | 318.8 s | 26.10 s | 12.2x | 12.7x | 1447 / 1076 |
+| | | 2 | 183.6 s | 14.06 s | 13.1x | 13.5x | 1447 / 1075 |
+| | | 4 | 112.8 s | 7.66 s | 14.7x | 14.6x | 1447 / 1075 |
+| | | 8 | 79.5 s | 4.54 s | 17.5x | 16.3x | 1448 / 1075 |
+| | | 16 | 69.4 s | 2.91 s | 23.8x | 23.0x | 1448 / 1075 |
+| `mode2_rate_state_3d` | 256x256, 1000 steps | 1 | 331.3 s | 29.48 s | 11.2x | 12.2x | 1447 / 1076 |
+| | | 2 | 189.8 s | 15.91 s | 11.9x | 12.7x | 1447 / 1076 |
+| | | 4 | 118.7 s | 8.80 s | 13.5x | 13.9x | 1448 / 1076 |
+| | | 8 | 85.7 s | 5.35 s | 16.0x | 16.4x | 1447 / 1076 |
+| | | 16 | 73.3 s | 3.61 s | 20.3x | 20.3x | 1447 / 1076 |
+| `mode2_slip_weakening_3d` | 512x512, 500 steps | 4 | 194.0 s | 16.80 s | 11.5x | 11.4x | 5688 / 4241 |
+| | | 16 | 129.0 s | 6.91 s | 18.7x | 16.6x | 5688 / 4240 |
+| `mode2_rate_state_3d` | 512x512, 500 steps | 4 | 206.1 s | 20.33 s | 10.1x | 10.7x | 5687 / 4247 |
+| | | 16 | 140.7 s | 8.55 s | 16.5x | 16.8x | 5687 / 4247 |
+| `mode2_slip_weakening_3d` | 1024x1024, 400 steps | 16 | 404.3 s | 25.81 s | 15.7x | 14.6x | 22609 / 16855 |
+| `mode2_rate_state_3d` | 1024x1024, 400 steps | 16 | 442.2 s | 30.61 s | 14.4x | 15.7x | 22605 / 16881 |
+| `mode2_slip_weakening_2d` | 1024, 5000 steps | 1 | 31.1 s | 2.34 s | 13.3x | 13.8x | 82 / 72 |
+| | | 2 | 18.7 s | 1.74 s | 10.8x | 11.8x | 82 / 72 |
+| | | 4 | 11.9 s | 1.38 s | 8.7x | 9.2x | 82 / 72 |
+| | | 8 | 8.8 s | 1.08 s | 8.2x | 8.3x | 82 / 72 |
+| | | 16 | 6.9 s | 1.04 s | 6.7x | 7.0x | 82 / 71 |
+| `mode2_rate_state_2d` | 512, 20 000 steps | 1 | 75.3 s | 4.62 s | 16.3x | 19.0x | 45 / 39 |
+| | | 2 | 45.7 s | 3.89 s | 11.8x | 13.7x | 45 / 39 |
+| | | 4 | 31.4 s | 2.95 s | 10.7x | 11.0x | 45 / 39 |
+| | | 8 | 19.9 s | 2.69 s | 7.4x | 7.9x | 45 / 38 |
+| | | 16 | 15.6 s | 2.50 s | 6.2x | 6.3x | 45 / 38 |
+
+Every 3D row passes 10x, whole run and last fifth. The 2D rows below 10x are slip weakening at 4, 8 and 16 threads and rate and state at 8 and 16. Before #24 the rate-and-state rows at one thread were below 10x as well (9.8x in 3D, 9.5x in 2D): the law took about 7.5 s of a 33.9 s fork run against about 10 s of a 332 s upstream run, so it was only 1.3x faster while the convolution was about 15x faster. Skipping the two convolutions of the normal displacement lifted them to 11.2x and 16.3x. The review of #26 re-timed upstream in its own session and found 12.3x and 21.0x for 3D slip weakening at 1 and 16 threads, 11.1x and 19.7x for rate and state, and 6.5x for 2D slip weakening at 16 threads.
+
+## Intel Ice Lake
+
+The maintainers' nodes have Intel Xeon Platinum 8360Y (Ice Lake server, AVX-512). The benchmark machine is an AMD EPYC Milan without AVX-512, so on 2 December the project rented a 4-core Intel Ice Lake cloud machine (Xeon Platinum 8375C, 8 hardware threads, 32 GB, Ubuntu 24.04, GCC 13.3) for about 6.4 hours.
+
+The AVX-512 clone. Until [#27](https://github.com/thomas0903/cracklet-fast/pull/27) the sweep was compiled three times, for baseline x86-64, AVX2 (`x86-64-v3`) and AVX-512 (`x86-64-v4`), and the Ice Lake nodes would have run the AVX-512 clone, which no machine of the project had executed. On that machine and under Intel SDE it gave the same bits as the AVX2 clone on every test program (256 files), on field dumps of five cases and across restarts in both directions. It was slower: median solve time over six runs, builds interleaved, AVX2 clone against AVX-512 clone, `asperity_3d` 256x64 4.43 against 4.80 s at one thread, 1.24 against 1.35 s at 4 threads, 1.14 against 1.24 s at 8; `rough_surface_3d` 256x256 73.36 against 80.42 s at one thread and 16.68 against 18.39 s at 8, 7 to 10% at 1 to 8 threads with ranges that never overlapped. The clock measured 3.17 GHz right after 512-bit multiply-adds against 3.36 GHz after 256-bit ones, and the AVX-512 clone limited to 256-bit vectors tied the AVX2 clone. #27 removed the AVX-512 clone, so AVX-512 machines run the AVX2 clone; a CI job runs the library under SDE as a Haswell and as an Ice Lake server and requires the same bits ([design/convolution-engine.md](design/convolution-engine.md#known-limits)).
+
+Upstream against the fork on that machine, standard tier, same session, 2 repetitions, fork with the AVX2 clone (`main` at `5ae6f6c` built without the AVX-512 clone, for the older cases; `c075251` for the production cases):
+
+| case | threads | upstream | fork | speedup | speedup, last fifth |
+|---|---:|---:|---:|---:|---:|
+| `mode2_slip_weakening_3d` 256x256, 1000 steps | 1 | 393.9 s | 33.9 s | 11.6x | 12.3x |
+| | 4 | 132.8 s | 9.03 s | 14.7x | 14.5x |
+| | 8 | 99.7 s | 7.85 s | 12.7x | 11.7x |
+| `mode2_rate_state_3d` 256x256, 1000 steps | 1 | 396.6 s | 38.4 s | 10.3x | 11.3x |
+| | 4 | 133.3 s | 10.2 s | 13.1x | 13.7x |
+| | 8 | 102.3 s | 8.45 s | 12.1x | 12.1x |
+| `rough_surface_3d` 256x256, 2000 steps | 1 | 878.54 s | 74.59 s | 11.8x | |
+| | 4 | 287.35 s | 19.90 s | 14.4x | |
+| `asperity_3d` 256x64, 600 steps | 1 | 48.31 s | 4.64 s | 10.4x | |
+| | 4 | 17.14 s | 1.30 s | 13.2x | |
+| | 8 | 14.09 s | 1.23 s | 11.4x | |
+| `rate_state_3d` 128x128, 400 steps | 1 | 43.85 s | 4.29 s | 10.2x | |
+| | 4 | 16.31 s | 1.21 s | 13.5x | |
+| | 8 | 14.14 s | 1.05 s | 13.4x | |
+
+8 threads means 4 cores with two hardware threads each. Fields passed `compare.py` in every row (worst 4.8e-13, `mode2_rate_state_3d` velocities); peak RSS was 0.74 of upstream on the production cases. Upstream ran 24 to 28% slower at one thread on that machine than on the AMD benchmark machine. With the AVX-512 clone, `main` had been at 9.67x (`asperity_3d`) and 9.61x (`rate_state_3d`) on one thread there.
+
+## 16 to 64 threads on a 96-core server
+
+The benchmark machine has 16 cores. With its owner's permission the project used a shared server with one 96-core AMD EPYC 9654 (Zen 4, AVX-512, four NUMA nodes of 24 cores, 755 GB) for the thread counts the maintainers run. Other users kept 25 to 60 hardware threads busy throughout, and its memory was fragmented. [../benchmarks/results/many-threads-epyc9654.md](../benchmarks/results/many-threads-epyc9654.md) is the full record ([#28](https://github.com/thomas0903/cracklet-fast/pull/28), `main` at `5ae6f6c`); the scripts are in `benchmarks/many_threads/`. Each series ran in a container pinned to cores that were idle when it started, with upstream and the fork alternating.
+
+- Speedup, `rough_surface_3d` 1024x1024, 600 steps, whole process: 11.3x at 16 threads (upstream 626.5 s, fork 55.5 s), 12.2x at 32 (548.0 against 45.0 s) and 11.8x at 64 with bound threads (596.2 against 50.7 s, two repetitions). Upstream got no faster beyond 16 threads. `rate_state_3d` 512x512 at 16 threads: 12.0x. Fields agreed with upstream to 3.4e-14, and the fork's fields at 32 and 64 threads were bitwise those at 16.
+- Scaling of the fork's time loop: 326, 183, 98, 60.4, 37.2 and 27.9 s at 1, 2, 4, 8, 16 and 32 threads; 24.5 s at 32 and 22.9 s at 48 with bound threads; 17.7 to 35.8 s at 64, depending on what the other users did.
+- Where the time goes at 16, 32 and 64 threads (perf, whole run): sweep 19.6, 16.6 and 14.5%, in-block pushes 18.6, 17.5 and 18.0%, interface law and point loops 10.3, 8.9 and 5.0%, OpenMP waiting 2.2, 4.7 and 9.9%, kernel page faults 18.2, 25.7 and 28.9%. The sweep and the pushes needed about twice the CPU time at 64 threads as at 16 for the same work while waiting stayed small, which points at memory bandwidth or latency, not at serial code.
+- Huge pages. From 32 threads on, set-up took 13 to 16 s of a 40 to 50 s run, nearly all page faults: the engine's `madvise(MADV_HUGEPAGE)` hint made every first write try memory compaction, which failed on that machine. With huge pages disabled for the process the run took 39.6 s instead of 55.1 s at 16 threads and 22.4 s instead of 40.2 s at 64, set-up 1.3 s instead of 16.0 s, and the time loop at 16 threads was the same (37.2 against 37.5 s). On the benchmark machine, where huge pages are available, turning the hint off cost 4 to 22% of the whole run instead, nearly all of it in the time loop. [#30](https://github.com/thomas0903/cracklet-fast/pull/30) kept the hint on by default for long runs and added `CRACKLET_HUGE_PAGES=0` to turn it off ([design/convolution-engine.md](design/convolution-engine.md#known-limits) gives both measurements and how to tell which case a machine is in).
+- NUMA placement, `rough_surface_3d` 512x512 for 2000 steps, time loop:
+
+  | placement | 32 threads over 2 nodes | 64 threads over 3 nodes |
+  |---|---:|---:|
+  | bound threads (`OMP_PROC_BIND=close OMP_PLACES=cores`), first touch | 17.74 s | 11.92 s |
+  | unbound threads | 19.43 s (+10%) | 151.0 s (cores shared with other jobs) |
+  | all memory on one node | 24.26 s (+37%) | 21.17 s (+78%) |
+  | `numactl --interleave` over the threads' nodes | 15.64 s (-12%) | 10.23 s (-14%) |
+  | first touch matching the sweep's split (local change) | 17.30 s (-2.5%) | 11.90 s (0%) |
+  | the same, and in-block pushes on that split | 18.60 s (+5%) | 12.61 s (+6%) |
+
+  The local first-touch change put each engine's history on the nodes of the threads that sweep it, as an instrumented build had predicted, but gained too little to be committed. The advice for many-core nodes, in [compatibility.md](compatibility.md#environment-variables-and-run-time-settings): bind the threads one per core, and try interleaving per machine.
+- Compilers. On Zen 4 the AVX-512 clone, still present in that build, gave the AVX2 clone's bits and speed (57.3 against 57.5 s at 16 threads). GCC 11.4 built and passed all tests but could not dispatch the `arch=x86-64-v3` clone, so its builds ran the baseline sweep, 7 to 8% slower in the time loop at 16 threads. Since #30 GCC 11 builds the AVX2 sweep as well, with the bits of GCC 13's.
+
+Not done there: the 2048x2048 pair (no NUMA node had enough free memory), `rate_state_3d` at 32 and 64 threads, and anything on two sockets.
+
+## Memory, and the core request at 4096x4096
+
+Peak RSS per grid point is nearly constant at fixed tcut and beta. Measured in #26 on both production laws: upstream 22.6, 22.2 and 22.1 KiB per point at 256x256, 512x512 and 1024x1024, the fork 16.8, 16.6 and 16.5 KiB, 0.75 of upstream. Extrapolated linearly from 1024x1024:
+
+| grid | upstream | fork | smallest request on the maintainers' nodes (7 GB per core) |
+|---|---:|---:|---|
+| 1024x1024 (measured) | 22.1 GiB | 16.5 GiB | 16 cores (112 GB), both |
+| 2048x2048 | 88 GiB (95 GB) | 66 GiB (71 GB) | 16 cores (112 GB), both |
+| 4096x4096 | 354 GiB (380 GB) | 264 GiB (283 GB) | 64 cores (448 GB), both |
+
+At 4096x4096 neither code fits the 32-core request (224 GB). The fork would need about a fifth less memory to fit it, so the fork does not change the request there: a 4096x4096 run takes the 64-core request with either code, and the fork leaves about 165 GB of it unused instead of about 68 GB. The engines' own memory estimates (`initModel(beta, true)`) agree within a few percent: 349 GiB for upstream and 254 GiB for the fork, about 262 GiB with the fork's interface fields (review of #26). [design/convolution-engine.md](design/convolution-engine.md#memory) explains where the fork's memory goes: the history is the same size as upstream's, the kernel table is shared between modes and between the two sides of a homogeneous model, and the block buffer and partial sums add 4.7%.
+
+`bimaterial_2d` is the one case where the fork uses more memory than upstream (101 against 99 MiB, 2%); the cause was not investigated.
+
+## The 2D cases above four threads
+
+A 2D step of the fork takes 70 to 230 µs at 16 threads over a few hundred modes. Each parallel region leaves a few microseconds of work per thread, about what starting the region and its closing barrier cost, so every further region loses time instead of saving it. Profiles at 16 threads found 72 to 84% of the CPU samples in threads waiting in the OpenMP runtime; on the production 2D cases 51% (slip weakening, 4 threads), 69% (rate and state, 8 threads) and 81 to 83% (both, 16 threads), against 16 to 42% for upstream, whose steps are six to nine times longer. Upstream scales well there (`viscoelastic_2d` 24.0 s on one thread, 4.9 s on 16) because its per-step convolution was expensive enough to share; the fork's is not.
+
+Measured on the branch of [#23](https://github.com/thomas0903/cracklet-fast/pull/23) and on `main` just before it, `perf` at 4000 samples per second, 16 threads, default wait policy; the reviewer of #23 repeated the profiles and came to the same conclusion:
+
+| case | points | step at 16 threads | CPU samples idle in libgomp | what the main thread does |
 |---|---|---|---|---|
-| `asperity_3d` 256x64, 1 thread, harness | 38.86 s | 3.44 s (11.3x) | #17 head `c437ef2` | #17 [pending #17] |
-| `rough_surface_3d` 256x256, 1 thread, harness | 687.48 s | 58.74 s (11.7x) | #17 head | #17 [pending #17] |
-| `asperity_restart_3d` 256x64, 1 thread, harness | 46.23 s | 3.85 s (12.0x) | #17 head | #17 [pending #17] |
-| `bimaterial_3d` 128x128, 1 thread, harness | 23.57 s | 2.08 s (11.3x) | #17 head | #17 [pending #17] |
-| `rate_state_3d` 128x128, 1 thread, harness | 34.60 s | 3.44 s (10.05x) | #17 head | #17 [pending #17] |
-| `bimaterial_2d`, `rate_state_2d`, `viscoelastic_2d`, 1 thread, harness | 37.78 s, 33.59 s, 23.97 s | 3.89 s (9.7x), 3.84 s (8.8x), 2.65 s (9.1x) | #17 head | #17 [pending #17] |
-| `asperity_3d` 256x64, 16 threads, harness | 9.41 s (baseline) | 0.80 s | #19 head with #18, without #17 | #19 |
-| `bimaterial_3d` 128x128, 16 threads, harness | 6.68 s (baseline) | 0.55 s | #19 head | #19 |
-| `rough_surface_3d` 256x256, 16 threads, harness | 133.97 s (baseline) | 9.6 s | #19 head | #19 |
-| `onset_of_sliding` 512x512, 800 requested steps (400 solver steps), 16 threads | 101.2 s | 12.6 s (8.0x) | #16 as merged | #16 |
-| same, 16 threads | 101.2 s | 11.8 s | #17 with $B = 16$, before the fused sweep | #17 [pending #17] |
-| same, peak RSS | 5.80 GB | 4.14 GB (#16), 4.34 GB (#17) | | #16, #17 |
+| `viscoelastic_2d` | 512 | 228 µs before #23, about 150 µs after | 84% before, 74% after | before: the viscoelastic law, serial, 62%, and the engine's in-block pushes 20%; #23 put the law on threads (solve 1.06 to 0.75 s), what remains is mostly the in-block pushes |
+| `rate_state_2d` | 256 | 70 µs | 77% | the engine's in-block pushes 44%, the bookkeeping of the law's parallel region about 15%, jump fields 6% |
+| `bimaterial_2d` | 2048 | 280 µs | 72% | the cohesive law, serial at this size, 26%, jump fields 9%, traction assembly 6%, energy integrators 3% |
 
-The 16-thread speedups for #19 are not given in the table because the upstream baseline and the fork were timed in different sessions; dividing the numbers gives 11.8x (`asperity_3d`), 12.1x (`bimaterial_3d`) and 14.0x (`rough_surface_3d`).
+What was tried, all bitwise, on 4, 8 and 16 threads under both wait policies: the point loops and the cohesive law on threads at 256 to 2048 points lost under both policies; lowering the engine's work threshold so that the in-block pushes ran on threads gained only on `rate_state_2d` with spinning threads (1.41 to 1.22 s) and lost elsewhere.
+
+What would be needed: the whole step in one parallel region (convolution push, traction assembly, transforms, law and point loops), with the stages separated by barriers instead of regions. The staged public calls (`updateDisplacements`, `fftOnDisplacements`, `computeStress`, `computeInterfaceFields`, `increaseTimeStep`) cannot share a region, so that needs a new entry point for a whole step, which existing programs do not call. The reviewer of #23 estimated the gain at 20 to 30%, not enough for 10x on `viscoelastic_2d` and `rate_state_2d`. The owner's stop rule says to stop at 10x and to go further only with changes that cost no readability. A second way of running a step costs some, for a gain the reviewer put at 20 to 30%, so the orchestrator stopped there. The 2D cases are faster than upstream at every thread count, and the maintainers' production runs are 3D.
+
+## What is not measured
+
+- A two-socket node. Every measurement so far is from single-socket machines. On two sockets a remote memory access costs more and the link between the sockets has less bandwidth than between the NUMA nodes of one EPYC socket. #27 found by instrumentation that the engine's first touch puts half of each engine's memory on the other half of the thread team, which on two sockets with bound threads means the other socket.
+- 4096x4096. The largest grid run is 1024x1024; the memory at 4096x4096 is extrapolated, and the speedup there is likely lower than at 1024x1024 (see the large tiers).
+- More than 16 threads on the project's own machine. The 32 and 64-thread numbers come from one socket of a shared server whose other users moved the 64-thread results by a factor of two between series.
+- A long run on a machine with fragmented memory. The huge-page default was chosen on the argument that a 20 000-step run amortises a set-up cost paid once; the runs on the fragmented server were 600 steps long.
+
+`benchmarks/cluster/bench_node.sh` measures the first three on one of the maintainers' nodes ([../benchmarks/cluster/README.md](../benchmarks/cluster/README.md)). It clones and builds both codes on the node, runs the two 3D production cases at 16, 32 and 64 threads (default 1024x1024 for 1000 steps, about 4.5 hours; the grid is a setting, and 4096x4096 needs the 64-core request), and writes one report: a status line, the field comparison verdict, `lscpu`, the NUMA layout, the cores the job got and the NUMA nodes that 16, 32 and 64 bound threads sit on, the transparent huge page settings, compiler and modules, which sweep versions were built, and for each case and thread count one row per code and variant (site binding, bound threads, bound with `numactl --interleave=all`, bound with `CRACKLET_HUGE_PAGES=0`) with whole-run time, set-up, time loop, last fifth, peak RSS, CPU seconds per wall second and the speedups. The script has never run under SLURM; it was tested on the benchmark machine with stand-ins for `sbatch`, `srun` and `module`.
+
+## Earlier official runs
+
+Two earlier official runs of `main` against the committed baseline, standard tier, different sessions:
+
+- `de76b0e` (engine #16, before #17, #18, #19), started on 2 December at 02:24 UTC and compared at 03:46: 8.5x to 10.3x at one thread, 4.5x to 9.8x at 16. Two jobs of an agent ran outside the lock during it and slowed some 16-thread repetitions.
+- `1381ccb` (with #17, #18, #19; before #23, #24, #27, #30), compared at 07:51 UTC, field dumps at every thread count, correctness passed everywhere:
+
+| case | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads | peak RSS, fork / upstream |
+|---|---|---|---|---|---|---:|
+| `asperity_3d` | 3.48 s, 11.2x | 2.15 s, 11.0x | 1.38 s, 11.0x | 1.02 s, 10.5x | 0.79 s, 11.9x | 0.85 |
+| `rough_surface_3d` | 59.23 s, 11.6x | | 19.06 s, 12.5x | | 8.32 s, 16.1x | 0.74 |
+| `asperity_restart_3d` | 3.95 s, 11.7x | 2.66 s, 10.7x | 1.76 s, 10.3x | 1.33 s, 9.8x | 1.13 s, 9.6x | 0.76 |
+| `asperity_restart_3d_output` | 3.91 s, 12.0x | | 1.74 s, 10.5x | | 1.14 s, 9.4x | 0.76 |
+| `bimaterial_3d` | 2.07 s, 11.4x | 1.46 s, 10.0x | 0.94 s, 10.4x | 0.69 s, 10.8x | 0.54 s, 12.3x | 0.80 |
+| `rate_state_3d` | 3.52 s, 9.8x | 2.27 s, 9.6x | 1.24 s, 11.6x | 0.78 s, 14.2x | 0.59 s, 16.8x | 0.72 |
+| `bimaterial_2d` | 3.89 s, 9.7x | 2.36 s, 9.4x | 1.64 s, 8.3x | 1.25 s, 7.8x | 1.05 s, 9.2x | 1.02 |
+| `rate_state_2d` | 3.88 s, 8.7x | 2.70 s, 8.8x | 2.05 s, 7.5x | 1.55 s, 7.0x | 1.44 s, 6.2x | 0.87 |
+| `viscoelastic_2d` | 2.64 s, 9.1x | 1.88 s, 7.8x | 1.40 s, 7.0x | 1.20 s, 5.2x | 1.07 s, 4.6x | 0.88 |
+
+A preliminary large-tier run of `1381ccb` at 09:49 UTC, on a machine shared with agents through the lock wrappers and so indicative only, gave 9.1x to 9.7x at one and two threads and 10x to 19x from four threads up on `asperity_3d`, `bimaterial_3d` and `rate_state_3d`, and 11.1x and 12.0x on `rough_surface_3d` 512x512 at 4 and 16 threads; peak RSS 0.71 to 0.84 of upstream.
 
 ## Reproducing the numbers
 
 1. Build the fork with `-DCRACKLET_BENCHMARKS=ON` and upstream with `benchmarks/build_baseline.sh` (Release, OpenMP, the same compiler).
-2. Time both with `benchmarks/run.py --tier standard` (and `--tier large`) on an otherwise idle machine, ideally in one session (`--session`), with an exclusive lock in front of each run if the machine is shared (`--exclusive-prefix`).
-3. Compare with `benchmarks/compare.py <upstream results> <fork results> --min-speedup 10`.
+2. Time both with `benchmarks/run.py --tier standard` (then `--tier large` and `--tier xlarge`) on an otherwise idle machine, ideally in one session (`--session`), with an exclusive lock in front of each run if the machine is shared (`--exclusive-prefix`). The final run used `--dump-threads all --reps 3 --reps-top 5` for the standard tier, `--dump-threads minmax --reps 3 --reps-top 3` for the large tier and `--reps 1 --reps-top 1` for the xlarge tier.
+3. Compare with `benchmarks/compare.py <upstream results> <fork results> --min-speedup 10`. On the production cases it also prints the last-fifth speedup.
 
-On a different machine the absolute times will differ; the speedups are what the comparison is about, and they hold only for upstream and the fork timed on the same machine.
+On another machine the absolute times differ; the speedups are what the comparison is about, and they hold only for upstream and the fork timed on the same machine. On a cluster node, `benchmarks/cluster/bench_node.sh` does all three steps.
