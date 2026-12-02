@@ -154,39 +154,39 @@ prepare() {
 }
 
 # --------------------------------------------------------------------------
-# Memory and time per grid point and step, measured with benchmarks/run.py on
-# a 16-core AMD EPYC Milan (GCC 13.3) at 16 threads, histories full (README).
+# Memory per grid point and time per grid point and step, measured with
+# benchmarks/run.py on a 16-core AMD EPYC Milan (GCC 13.3), see README.md.
 estimate() {
-  python3 - "$NX" "$NZ" "$STEPS" "$CASES" "$THREADS" << 'EOF'
-import math, sys
+  python3 - "$NX" "$NZ" "$STEPS" "$CASES" "$THREADS" "$BINDINGS" "$REPS" << 'EOF'
+import sys
 nx, nz, steps = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
-cases, threads = sys.argv[4].split(), sys.argv[5].split()
-# per case: (upstream KiB per point, fork KiB per point,
-#            upstream and fork microseconds per point and step at 16 threads)
+cases, threads, bindings, reps = sys.argv[4].split(), sys.argv[5].split(), sys.argv[6].split(), int(sys.argv[7])
+# per case: peak RSS in KiB per grid point (upstream, cracklet-fast), and
+# microseconds per grid point and step with full histories at 16 threads
+# (upstream, cracklet-fast)
 MEASURED = {
-    "mode2_slip_weakening_3d": (22.0, 22.0, 1.15, 0.115),
-    "mode2_rate_state_3d": (22.0, 22.0, 1.30, 0.130),
+    "mode2_slip_weakening_3d": (UP_KIB_SW, 16.5, UP_US_SW, 0.071),
+    "mode2_rate_state_3d": (UP_KIB_RS, 16.5, UP_US_RS, 0.078),
 }
 points = nx * nz
-# Convolution cost of step t relative to full histories (tcut 100, beta 0.2).
-mean_fill = sum(t / 318 if t < 159 else 1 - 79.6 / t for t in range(1, steps + 1)) / steps
-print(f"grid {nx}x{nz} ({points} points), {steps} steps, mean history fill {mean_fill:.2f}")
+# Mean convolution cost relative to full histories over the run (tcut 100,
+# beta 0.2; about 1 - 80/t at step t, independent of the grid).
+fill = sum(t / 318 if t < 159 else 1 - 79.6 / t for t in range(1, steps + 1)) / steps
+runs = len(threads) * len(bindings) * reps + 1  # timed runs plus the field dump run
+print(f"grid {nx}x{nz} ({points} points), {steps} steps, convolution histories {fill:.0%} full on average")
 total = 0.0
 for c in cases:
     if c not in MEASURED:
-        print(f"  {c}: no measurement")
+        print(f"  {c}: no measurement to estimate from")
         continue
     up_kib, fork_kib, up_us, fork_us = MEASURED[c]
-    up_s = points * steps * mean_fill * up_us * 1e-6
-    fork_s = points * steps * mean_fill * fork_us * 1e-6
+    up_s, fork_s = (points * steps * fill * us * 1e-6 for us in (up_us, fork_us))
     print(f"  {c}: peak memory upstream {points * up_kib / 2**20:.1f} GiB, cracklet-fast "
-          f"{points * fork_kib / 2**20:.1f} GiB; at 16 threads on the reference machine upstream "
-          f"{up_s / 3600:.2f} h, cracklet-fast {fork_s / 3600:.2f} h per run")
-    total += up_s + fork_s
-print(f"one run of each code per case at 16 threads: {total / 3600:.1f} h on the reference machine; "
-      f"the job makes one such run per thread count, binding and repetition, plus one field dump "
-      f"run per code and case, so budget about {len(threads)} x bindings x reps + 1 times that, "
-      f"less at 32 and 64 threads if the codes scale")
+          f"{points * fork_kib / 2**20:.1f} GiB; one run at 16 threads on the reference machine: "
+          f"upstream {up_s / 3600:.2f} h, cracklet-fast {fork_s / 3600:.2f} h")
+    total += runs * (up_s + fork_s)
+print(f"whole job, if every run took as long as at 16 threads ({runs} runs per code and case): "
+      f"{total / 3600:.1f} h on the reference machine; runs at 32 and 64 threads are shorter")
 EOF
 }
 
@@ -288,7 +288,7 @@ measure() {
       --json "$RESULTS/compare-$binding.json" > "$LOGS/compare-$binding.log" 2>&1
     case $? in
       0) ;;
-      1) failed "compare.py for binding $binding: a check failed, see $RESULTS/compare-$binding.md" ;;
+      1) failed "compare.py for binding $binding: a row is below $MIN_SPEEDUP x or a check failed, see $RESULTS/compare-$binding.md" ;;
       *) failed "compare.py for binding $binding could not compare, see $LOGS/compare-$binding.log" ;;
     esac
     first=0
