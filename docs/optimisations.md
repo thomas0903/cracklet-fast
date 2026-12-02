@@ -1,0 +1,191 @@
+# Changes, in the order they were merged
+
+One section per pull request: what it does, what it measurably changed, what it did to the results, and the files it touched. "Bitwise" means every output file of the 20 upstream test programs is byte-identical to the previous `main` (the comparison script on the Linux machines), at the thread counts given. Unless stated otherwise, timings are from the benchmark machine (16-core AMD EPYC Milan, GCC 13.3, Release with OpenMP). The convolution engine has its own page, [design/convolution-engine.md](design/convolution-engine.md); the FFTs have [design/fft.md](design/fft.md); end-to-end results are in [benchmarks.md](benchmarks.md).
+
+Two pull requests are in review and described here as if merged: [#17](https://github.com/thomas0903/cracklet-fast/pull/17) and [#19](https://github.com/thomas0903/cracklet-fast/pull/19). Their sections and every number that depends on them carry "[pending #17]" or "[pending #19]".
+
+Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/cracklet-fast/pull/1) imported upstream `64520a3` with its history; [#11](https://github.com/thomas0903/cracklet-fast/pull/11) added the process documents; neither changes code.
+
+## Summary
+
+| PR | merged | change | kind | effect on results |
+|---|---|---|---|---|
+| [#2](https://github.com/thomas0903/cracklet-fast/pull/2) | 12:53 | GitHub Actions CI | trust | none |
+| [#3](https://github.com/thomas0903/cracklet-fast/pull/3) | 12:53 | Escape quotes in the release-info string | fix | none |
+| [#4](https://github.com/thomas0903/cracklet-fast/pull/4) | 13:38 | Shared kernel table | speed, memory | none until #16 |
+| [#5](https://github.com/thomas0903/cracklet-fast/pull/5) | 14:08 | Test harness able to fail; OpenMP linked publicly | trust | bitwise; OpenMP now reaches user code |
+| [#8](https://github.com/thomas0903/cracklet-fast/pull/8) | 14:19 | Follow-ups to #5 | trust | none |
+| [#6](https://github.com/thomas0903/cracklet-fast/pull/6) | 14:21 | No per-step temporaries in the spatial-field code | speed | bitwise |
+| [#7](https://github.com/thomas0903/cracklet-fast/pull/7) | 14:32 | No per-point overhead in the interface laws | speed | bitwise, one uninitialised value now zero |
+| [#9](https://github.com/thomas0903/cracklet-fast/pull/9) | 14:32 | Buffered dumpers | speed | byte-identical files |
+| [#10](https://github.com/thomas0903/cracklet-fast/pull/10) | 16:10 | Dumper files tested against upstream bytes | trust | none |
+| [#13](https://github.com/thomas0903/cracklet-fast/pull/13) | 17:57 | Compatibility audit and guards | trust | none |
+| [#12](https://github.com/thomas0903/cracklet-fast/pull/12) | 22:27 | Interface laws on threads | speed at 4+ threads | bitwise at any thread count |
+| [#15](https://github.com/thomas0903/cracklet-fast/pull/15) | 22:51 | FFT threads by grid size, `-fno-math-errno`, host-CPU option | speed at 16 threads | bitwise; no longer depends on the thread count |
+| [#14](https://github.com/thomas0903/cracklet-fast/pull/14) | 23:56 | Benchmark and validation harness | trust | none |
+| [#21](https://github.com/thomas0903/cracklet-fast/pull/21) | 01:56 | macOS jobs on every pull request | trust | none |
+| [#16](https://github.com/thomas0903/cracklet-fast/pull/16) | 02:22 | Block convolution engine | speed, memory | roundoff (largest 1.3e-12 relative) |
+| [#18](https://github.com/thomas0903/cracklet-fast/pull/18) | 03:05 | Blocked row and column FFTs on large planes | speed at 2+ threads | bitwise on most grids, at most 3e-16 on four |
+| [#17](https://github.com/thomas0903/cracklet-fast/pull/17) | [pending #17] | Engine: block buffer, three-pass sweep, huge pages | speed at 1 thread | bitwise |
+| [#19](https://github.com/thomas0903/cracklet-fast/pull/19) | [pending #19] | Threads for the rest of the time step | speed at 4+ threads | bitwise at any thread count |
+
+## #2 GitHub Actions CI
+
+Four Linux jobs on every pull request: GCC with OpenMP at 1 and at 4 threads (with the Python interface and all examples), clang 18 without OpenMP with `-Wall -Wextra`, and GCC with ASan and UBSan; macOS weekly and on demand (on every pull request since #21). The CI agent's review of upstream's harness found that it could not fail in several ways, which led to #5, and its clang warnings flagged the uninitialised `strength` that #7 later fixed. Also links `stdc++fs` only for GCC older than 9 so the unit tests link on macOS.
+
+Files: `.github/workflows/ci.yml`, `tests/unit/CMakeLists.txt`.
+
+## #3 Quotes in the release-info string
+
+`get_release_info.sh` pasted the message of the checked-out commit into a C++ string literal without escaping it, so a commit message containing `"` broke the build of that commit. The two `git log` lines now escape quotes, as the `git status` and `git diff` lines already did. Backslashes are still replaced by the letters `bed`, as upstream does.
+
+Files: `get_release_info.sh`.
+
+## #4 Shared kernel table
+
+`PreintegratedKernels`: one row per kernel and distinct (modal number, history length), filled lazily in blocks, each kernel sample evaluated once, filled in parallel over rows for the built-in kernel functors, memory committed when first written. Every entry is bit for bit upstream's. Nothing used it until #16. Details in [design/convolution-engine.md](design/convolution-engine.md#idea-3-the-shared-kernel-table).
+
+Measured (256x64 bimaterial asperity distribution, 600 steps, both sides, standalone program): table fill 0.195 s at 1 thread and 0.037 s at 16, against 1.25 s for upstream's pre-integration inside `storeFields`; kernel memory 43.8 MB against 119.7 MB.
+
+Files: `src/preintegrated_kernels.{hh,cc}`, `src/CMakeLists.txt`, `tests/unit/test_preintegrated_kernels.cc`.
+
+## #5 A test harness that can fail; OpenMP linked publicly
+
+- `cmake/diff.sh` fails a test when the program exits non-zero, aborts or crashes, not only when its stdout differs from the `.verified` file.
+- A test without a `.verified` file runs and must exit 0. `test_rate_and_state_refinement` ran for the first time (and passes).
+- The three Python test scripts exit with pytest's status.
+- `cRacklet` links `OpenMP::OpenMP_CXX` with PUBLIC visibility, so tests, examples, the Python module and downstream projects are compiled with OpenMP. This fixed the Apple clang with libomp build, and it is the one source incompatibility with upstream: code under `#ifdef _OPENMP` in user programs now compiles. Upstream's `single_asp_3d.cc` had an undeclared variable there, fixed in the fork's copy (see [questions-for-maintainers.md](questions-for-maintainers.md)).
+
+Four injected failures that upstream's harness passed (a test returning 1 after correct output, an abort after correct output, a failing unreferenced test, a failing Python assertion) now fail. Results: bitwise at 1 thread.
+
+Files: `cmake/diff.sh`, `cmake/cRackletTests.cmake`, `cmake/cRackletConfig.cmake.in`, `CMakeLists.txt`, `src/CMakeLists.txt`, `tests/python_interface/*.py`, `examples/003_3d_asperity/single_asp_3d.cc`.
+
+## #8 Follow-ups to #5
+
+`find_dependency(OpenMP COMPONENTS CXX)` in the package config, so a downstream project with a C or Fortran compiler without OpenMP can still find cRacklet; duplicate pytest steps removed from CI; an Apple clang with libomp CI entry; a comment in `single_asp_3d.cc`.
+
+Files: `.github/workflows/ci.yml`, `cmake/cRackletConfig.cmake.in`, `examples/003_3d_asperity/single_asp_3d.cc`.
+
+## #6 Spatial fields without per-step temporaries
+
+- `InterfaceFields::computeJumpFields`, called four times per step, built about eight temporary arrays per call; it is now one loop over the points, with arrays allocated once.
+- `updateDisplacements` adds `velocities*dt` in place; `fftOnDisplacements` no longer allocates the unused `U_t`.
+- The traction spectrum is written straight into the input buffer of the backward FFT (new `CrackProfile::getSpectrum()` and `backwardFFT()`), which removes one copy of the spectrum per side and step; normalisation and load addition are one pass.
+- The load setters walk the arrays in memory order.
+
+Measured (`perf`, 256x64 asperity, 600 steps, 1 thread): the code touched went from about 0.59 s to 0.29 s per run; end to end within noise (38.40 to 38.59 s upstream against 38.00 to 38.64 s), because the convolution still took about 90% of a step. Results: bitwise at 1 and 4 threads. Products and sums stay in separate statements so that no compiler contracts them into multiply-adds.
+
+Files: `src/spectral_model.cc`, `src/crack_profile.{hh,cc}`.
+
+## #7 Interface laws without per-point overhead
+
+Small `std::vector` temporaries per point became `std::array` or scalars; the cohesive and viscoelastic velocity computations make one pass over the points in memory order; a new virtual `CohesiveFormulation::updateInterfaceStrength` lets the built-in formulations inline their per-point method (user subclasses still get theirs called per point); loop invariants are computed once; the rate and state law no longer copies three arrays per step for a possible retry.
+
+Measured: cohesive law functions from about 0.39 s to 0.19 s per 256x64 run (1 thread, `perf`); `RateAndStateLaw::updateInterfaceConditions` from about 0.31 s to 0.20 s in the hybrid rate and state test. End to end within noise. Results: bitwise at 1 and 4 threads, with two behaviour changes:
+
+- With `preventSurfaceOverlapping(nullptr)`, a closed crack point now has a shear strength of 0 (frictionless contact). Upstream read an uninitialised variable there. The upstream tests give identical output, so none of them depends on it; six `005_friction` examples, `single_asp_3d` and five Python examples take this path. This is open question 1 in [questions-for-maintainers.md](questions-for-maintainers.md).
+- `CohesiveLawViscoelastic` with overlap prevention and no contact law dereferenced a null pointer; it now behaves like `CohesiveLaw`.
+- In 3D a user `ContactLaw` is called in memory order (x fastest) instead of z fastest; `contact_law.hh` now says the order is unspecified.
+
+Files: `src/cohesive_law*`, `src/cohesive_law_formulations.hh`, `src/cohesive_law_viscoelastic*`, `src/contact_law.hh`, `src/rate_and_state_law.{hh,cc}`.
+
+## #9 Buffered dumpers
+
+Text values are formatted into a 64 KiB buffer per dumper with `std::to_chars` (or `snprintf` where the standard library lacks it), with a fallback to the stream when the user changed its flags or locale; contiguous binary ranges are written with one call; `PointsDumper` reads each field once.
+
+Measured (512x128 fields, 300 dumps, 1 thread): a 65536-value text field 18.4 ms to 5.10 ms per dump, crack ids in text 2.32 ms to 0.38 ms, a binary field 1.08 ms to 0.29 ms; the whole driver 30.1 s to 8.3 s. Every output file is byte-identical (the review fuzzed the formatter against `ostringstream` with 300 million values on GCC 13, 0 differences). Behaviour changes: binary files are flushed after every dump, like text files; `DataDumper::dump(name)` with an unknown name stops with an error message where upstream crashed with a segmentation fault.
+
+Files: `src/data_dumper*`, `src/data_register.cc`, `tests/unit/test_text_output_format.cc`.
+
+## #10 Dumper files tested against upstream bytes
+
+Ten unit tests build their expected bytes with upstream's dumper code copied into the test and compare every file the dumpers write, including buffer boundaries, stream state fallbacks and locales. 24 deliberate mutations of the dumper code were each caught. The tests run each case in a re-executed child process: a child forked after the parent had run an OpenMP parallel region hung in GCC's runtime, which also affected upstream's own nucleation test when the whole test binary ran in one process.
+
+Files: `tests/unit/test_data_dumper_output.cc`.
+
+## #13 Compatibility audit and guards
+
+Six ctest guards (`compat_*`): every public C++ entity of the upstream headers (523) is present with its signature and defaults, no new pure virtual function appears in a class users subclass, a program written against upstream compiles and runs, and the Python module matches upstream's 282 entries. `tools/compat/` checks restart and output files across versions in both directions. The audit is [compatibility.md](compatibility.md).
+
+Files: `tests/compat/*`, `tools/compat/*`, `docs/compatibility.md`, `.github/workflows/ci.yml`.
+
+## #12 Interface laws on threads
+
+The cohesive and viscoelastic laws update their points in one parallel region per step, each thread on a contiguous block; the rate and state law solves its elements in parallel, writes new states to a scratch array and commits them only after a pass succeeded everywhere, and handles a failed pass on one thread so the warning, the error and the element it names are the same as with the serial loop. The average velocity is summed serially in element order. Threads are used only on teams of four or more from 4096 points (cohesive laws) or from 256 elements (rate and state, 1024 on teams of two or three), and never when user code is involved (a user formulation, contact law or law subclass).
+
+Measured, law update per step inside real time steps, `main` against the PR, 16 threads: asperity 16384 points 0.338 to 0.131 ms, rate and state 16384 elements 1.561 to 0.468 ms, viscoelastic 8192 points 1.106 to 0.161 ms; within about 2% of `main` where it stays serial. End to end the convolution still dominated at that point. Results: bitwise at every thread count.
+
+Files: `src/cohesive_law*`, `src/cohesive_law_viscoelastic*`, `src/rate_and_state_law.{hh,cc}`, `src/interface_law.hh`, `src/interfacer_inline_impl.hh` (a header specialisation that broke linking from two source files), `tests/unit/test_interface_law_threads.cc`.
+
+## #15 FFT threads by grid size, compiler flags
+
+Upstream planned every FFT with all OpenMP threads. FFTW split its interleaved three-component plan over the components only (at most 3 threads), the threaded plans were slower than serial on small grids, and on grids whose sides are not powers of two they gave other bits, so upstream's results depended on the thread count there. The PR keeps upstream's serial plan except on power-of-two planes of at least 512x512, where one multi-threaded plan per component gives upstream's bits. FFTW set-up and clean-up moved into `CrackProfile`, which fixed an upstream bug: destroying one model called `fftw_cleanup` and invalidated the plans of any other live model (a Python script that replaces a model). `-fno-math-errno` was added to the Release flags (no result changes, a small gain in the kernel functors). The new option `CRACKLET_OPTIMIZE_FOR_HOST_CPU` (default off) adds `-march=native`; it changes results at roundoff level (3.7e-13 in restart files).
+
+Measured, the four FFTs per step inside real time steps, `main` against the PR, 16 threads: 128x32 231 to 115 µs, 256x64 716 to 452 µs, 1024x1024 37.8 to 10.3 ms; unchanged at 1 thread. Large non-power-of-two grids got slower than `main` (640x160 at 16 threads 3.3 to 4.7 ms), accepted because `main` got that speed with results that depended on the thread count; #18 recovered it. Results: bitwise against `main` at 1 and 4 threads; the nine restart files of `test_asperity_restart` that differed between 1 and 16 threads on `main` no longer do.
+
+Files: `src/crack_profile.{hh,cc}`, `src/data_register.cc`, `CMakeLists.txt`, `cmake/cRackletTools.cmake`, `cmake/cRackletExtraCompilationProfiles.cmake`, `README.md`, `tests/unit/test_crack_profile_fft.cc`.
+
+## #14 Benchmark and validation harness
+
+Eight benchmark programs written against the upstream public API (so the same source builds against both), `run.py` to time them, `compare.py` to compare speed, memory and full fields, the upstream baseline of the benchmark machine, and a smoke comparison in CI. See [benchmarks.md](benchmarks.md) and [../benchmarks/README.md](../benchmarks/README.md).
+
+Files: `benchmarks/*`, `CMakeLists.txt`, `.github/workflows/ci.yml`.
+
+## #21 macOS jobs on every pull request
+
+Apple clang without OpenMP, Apple clang with Homebrew libomp and Homebrew GCC with OpenMP, all on ARM, on every pull request. Seven CI jobs in total since then.
+
+Files: `.github/workflows/ci.yml`.
+
+## #16 Block convolution engine
+
+`SpectralModel` computes its history convolutions with `ModalConvolutionEngine`: five convolutions per mode in a rotated basis, evaluated in blocks of 16 steps with one vectorised sweep over the history per block, on the shared table of #4, one balanced parallel loop per push. Described in [design/convolution-engine.md](design/convolution-engine.md).
+
+Measured, harness standard tier, `main` at `de76b0e` (this PR on top of #4 to #15) against upstream: 8.5x to 10.3x at 1 thread and 4.5x to 9.8x at 16 threads over the eight cases; peak RSS 0.69 to 0.88 of upstream on every case except `bimaterial_2d` (1.02). This was the first end-to-end gain; the changes before it were within noise end to end. Results: roundoff-level differences from upstream, largest 1.31e-12 of the field maximum over the harness cases and 4.1e-13 on the upstream tests; printed test output unchanged; restart files keep their format and load in both directions; results depend on the x86 instruction set at roundoff level.
+
+Files: `src/modal_convolution_engine.{hh,cc}`, `src/spectral_model.{hh,cc}`, `src/spectral_model_inline_impl.hh`, `src/CMakeLists.txt`, `tests/unit/test_modal_convolution_engine.cc`, `tests/unit/test_spectral_model_convolutions.cc`, `docs/compatibility.md`.
+
+## #18 Blocked row and column FFTs
+
+On planes of at least $2^{16}$ points the 2D transforms are computed as 1D FFTW transforms over fixed blocks of 4 rows (8 when `nex` is odd) and then 8 columns, in the fork's own OpenMP loop. The blocks depend on the grid size only, so results cannot depend on the thread count. Lines and smaller grids, which include every upstream test, keep upstream's plan. FFTW's multi-threaded plans and `libfftw3_omp` are no longer used. Details in [design/fft.md](design/fft.md).
+
+Measured, the four FFTs per step inside real time steps, `main` against the PR, 16 threads: 512x128 2.51 to 0.52 ms, 640x160 5.46 to 0.94 ms, 1000x1000 72.9 to 10.2 ms, 1024x1024 10.6 to 9.7 ms, 4096x4096 324 to 254 ms. At 1 thread the FFTs alone take 0.9% (1024x1024) to 2.5% (512x128) longer, 0.1 to 0.3% of a run, accepted as the price of thread-count independence. Results: bitwise identical to upstream's plan on 21 of 25 grids tested, at most 3e-16 of the largest value on 512x128, 768x128, 1024x64 and 4096x64; upstream tests bitwise.
+
+Files: `src/crack_profile.{hh,cc}`, `src/CMakeLists.txt`, `tests/unit/test_crack_profile_fft.cc`, `docs/design/fft.md`, `docs/compatibility.md`, `README.md`.
+
+## #17 Engine: block buffer, three-pass sweep, huge pages [pending #17]
+
+The samples of the current block go into a buffer laid out mode after mode, moved into the rings at the next block start; partial sums are laid out by lane; the sweep reads each tile in three passes instead of five; kernel row pointers are looked up once; `madvise(MADV_HUGEPAGE)` on the engine arrays on Linux. Described in [design/convolution-engine.md](design/convolution-engine.md#the-block-buffer-pending-17).
+
+Measured, harness standard tier against `main` at `de76b0e` (another session in the same hour): `asperity_3d` 256x64 4.26 to 3.44 s at 1 thread (1.24x) and 1.54 to 1.47 s at 16 threads; `rough_surface_3d` 256x256 73.1 to 58.7 s at 1 thread and 23.0 to 21.6 s at 16; all 3D cases 1.04x to 1.24x; the 2D cases within 4% of `main` either way (`viscoelastic_2d` 0.96x to 0.98x at 4 to 16 threads). `madvise` alone: 3.41 to 3.49 s against 3.54 to 3.65 s at 1 thread (256x64). Peak RSS about 5% above #16 on the 3D cases (262 against 249 MiB on `asperity_3d`). Results: bitwise identical to `main` on all upstream test outputs and all harness fields.
+
+Files: `src/modal_convolution_engine.{hh,cc}`, `src/spectral_model.cc`, `tests/unit/test_modal_convolution_engine.cc`.
+
+## #19 Threads for the rest of the time step [pending #19]
+
+After #12, #16 and #18 most of a step outside the convolutions still ran on one thread, and each serial loop had to fetch fields from the caches of the cores that had just written them: at 256x64 on 16 threads the serial parts took about 1.9 ms of a 2.1 ms step. The PR runs the displacement update, the jump fields, the velocity jumps, the stress normalisation with the load and the load setters on the threads, each thread on the same block of points as the interface laws; `computeStress` becomes one parallel region (traction spectra, the two backward FFTs side by side, then the points); the forward FFTs of the two sides run side by side when their plans are serial. One rule decides when a stage uses threads: four threads or more from 4096 points and 512 points per thread; on two or three threads only the transforms.
+
+Measured, harness standard tier, `main` (with #18) and the PR in the same session, 16 threads: `asperity_3d` 256x64 1.51 to 0.80 s, `bimaterial_3d` 128x128 1.06 to 0.55 s, `rough_surface_3d` 256x256 15.8 to 9.6 s; at 4 threads `asperity_3d` 2.23 to 1.55 s; at 1 thread unchanged (4.17 against 4.13 s). The 2D cases run the same code as before (0.98x to 1.10x in that session). Results: bitwise identical to `main` at 1, 4 and 16 threads.
+
+Files: `src/spectral_model.cc`, `tests/unit/test_spectral_model_threads.cc`.
+
+## Where the time goes in one step
+
+3D asperity case at 256x64. The sources differ in run length and state of the code, as noted per column; nobody has profiled the final state stage by stage yet.
+
+| stage | upstream, 1 thread (a) | fork with #16, 1 thread (b) | upstream, 16 threads (c) | fork, 16 threads (d) |
+|---|---|---|---|---|
+| history convolutions | 85.1% | block sweep 44%, pushes and lane completion 29.5% | 38.5% | engine on threads |
+| kernel pre-integration | 5.1% (Bessel $J_1$ 3.9%, `sincos` 1.2%) | 3.3% | serial | in parallel, per block |
+| storing samples (`storeFields`) | 2.0% | in the 29.5% above | serial | on threads |
+| traction assembly | 1.0% | 3.6% | serial | on threads |
+| FFTs | negligible | 6% | FFTW threaded plans | side by side [pending #19] |
+| interface law | about 0.9% | 4.6% | serial | on threads (#12) |
+| jump fields, displacement update, normalisation | about 1.9% | jump fields 2.4% | serial | on threads [pending #19] |
+| threads waiting | | | 56% (51.9% + 4.3% in libgomp) | |
+| wall time per step | 62.7 ms | 6.8 ms | 15.6 ms | 1.33 ms [pending #19] |
+
+(a) `perf`, 300 steps, upstream; law and spatial-field shares from the profiles in #7 and #6 (600 steps). Wall time per step: the project baseline, 37.6 s for 600 steps.
+(b) `perf` by the second reviewer of #16, on the engine branch with #12 and #15 merged (run length not recorded); the review also lists 3.8% "kernel time" without saying whether it means the operating system kernel or the convolution kernels. Wall time per step from its 4.09 s run. With #17, `pushMode` and `completeLane` went from 1.13 s to 0.69 s per run and the run takes 3.44 s, 5.7 ms per step (harness) [pending #17]; not profiled by stage.
+(c) `perf` at 16 threads, upstream; 9.33 s for 600 steps.
+(d) Not profiled by stage. Before #19 about 1.9 ms of a 2.1 ms step ran serially outside the engine; with #19 the median step takes 0.92 ms (the transforms of the two sides side by side) and the whole run 0.80 s, 1.33 ms per step including set-up [pending #19]. What stays serial: the energy integrators (about 40 µs per step) and the copy of the spectrum in `CrackProfile::stridedFFT`.
