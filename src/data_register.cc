@@ -310,6 +310,18 @@ void DataRegister::restartData(std::vector<T> & my_data ,const std::string data_
     restartDataFrom2d(my_data,file,nele_2d);
    
   file.close();
+
+  // A short read leaves the rest of the field as it was, and a failed write
+  // (a full disk, which may only show when close() flushes the file) leaves
+  // a truncated file that a later restart would read
+  if (!file) {
+    std::stringstream err;
+    if (pausing)
+      err << "Writing the restart file " << filename << " failed";
+    else
+      err << "The restart file " << filename << " is shorter than this model expects";
+    cRacklet::error(err);
+  }
 }
 
 template
