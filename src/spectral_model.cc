@@ -559,18 +559,36 @@ namespace cRacklet {
 }
 
 /* -------------------------------------------------------------------------- */
-template<>
-void SpectralModel::assembleTractionSpectrum<1>(Real * F_it, UInt side,
-                                                  UInt first_mode, UInt end_mode) {
+template <UInt interface_dim>
+void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
+                                             UInt first_mode, UInt end_mode) {
 
-  /* Traction spectrum of a 2D interface. For each mode with wavenumber q,
-     with sigma = +1 on top and -1 at the bottom, D = 2 - eta, U1, U2 the
-     current displacement spectrum and Cab(u) the convolution of the history
-     of u with the kernel Hab (computed by ModalConvolutionEngine):
+  /* Traction spectrum, mode by mode. With sigma = +1 on top and -1 at the
+     bottom, D = 2 - eta, U1, U2, U3 the current displacement spectrum and
+     Cab(u) the convolution of the history of u with the kernel Hab (computed
+     by ModalConvolutionEngine), a 2D interface (wavenumber q) gets
 
        F1 = mu*q * ( -sigma*C11(u1) + i*(C12(u2) + D*U2) )
        F2 = mu*q * ( -sigma*C22(u2) - i*(C12(u1) + D*U1) )
        F3 = mu*q * ( -sigma*C33(u3) )
+
+     On a 3D interface, for a mode with wavevector (k, m), q = |(k, m)|,
+     c = k/q and s = m/q, the in-plane displacement is split into its
+     components along and across the wavevector,
+
+       uL = c*u1 + s*u3,   uT = -s*u1 + c*u3,
+
+     the 2D formula is applied to (uL, u2, uT) and the result is rotated back:
+
+       FL = mu*q * ( -sigma*C11(uL) + i*(C12(u2) + D*U2) )
+       FT = mu*q * ( -sigma*C33(uT) )
+       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
+       F1 = c*FL - s*FT
+       F3 = s*FL + c*FT
+
+     Expanding F1 and F3 gives the eight convolution products of the Cartesian
+     formula (C11(u1), C11(u3), C33(u1), C33(u3), C12(u1), C12(u3), ...). The
+     2D formula is the case c = 1, s = 0, written without the rotation.
 
      F_it is laid out as [component][mode][re|im] with the mean (mode 0) first. */
 
@@ -593,66 +611,10 @@ void SpectralModel::assembleTractionSpectrum<1>(Real * F_it, UInt side,
 
   for (UInt mode = first_mode; mode < end_mode; ++mode) {
     const Real mu_q = mu[side]*q00[mode];
-    const std::complex<Real> U1 = displacement(0, mode);
     const std::complex<Real> U2 = displacement(1, mode);
-
-    const std::complex<Real> F1 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
-                                          + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
-    const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
-                                          + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*U1));
-    const std::complex<Real> F3 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
-
-    setTraction(0, mode, F1);
-    setTraction(1, mode, F2);
-    setTraction(2, mode, F3);
-  }
-}
-/* -------------------------------------------------------------------------- */
-template<>
-void SpectralModel::assembleTractionSpectrum<2>(Real * F_it, UInt side,
-                                                  UInt first_mode, UInt end_mode) {
-
-  /* Traction spectrum of a 3D interface. For each mode with wavevector (k, m),
-     q = |(k, m)|, c = k/q and s = m/q, the in-plane displacement is split into
-     its components along and across the wavevector,
-
-       uL = c*u1 + s*u3,   uT = -s*u1 + c*u3,
-
-     the 2D formula is applied to (uL, u2, uT) and the result is rotated back.
-     With the notation of assembleTractionSpectrum<1>:
-
-       FL = mu*q * ( -sigma*C11(uL) + i*(C12(u2) + D*U2) )
-       FT = mu*q * ( -sigma*C33(uT) )
-       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
-       F1 = c*FL - s*FT
-       F3 = s*FL + c*FT
-
-     Expanding F1 and F3 gives the eight convolution products of the Cartesian
-     formula (C11(u1), C11(u3), C33(u1), C33(u3), C12(u1), C12(u3), ...). */
-
-  using Engine = ModalConvolutionEngine;
-  const Engine & convolutions = (side == 0) ? *convolutions_top : *convolutions_bot;
-  const Real * U = (side == 0) ? U_top : U_bot;
-  const Real sigma = (side == 0) ? 1. : -1.;
-  const Real D = 2 - eta[side];
-  const UInt nb_modes = total_nele_fft-1;
-
-  auto displacement = [&](UInt component, UInt mode) {
-    const Real * value = U + 2*(component*nb_modes + mode);
-    return std::complex<Real>(value[0], value[1]);
-  };
-  auto setTraction = [&](UInt component, UInt mode, std::complex<Real> value) {
-    Real * traction = F_it + 2*(component*total_nele_fft + mode + 1);
-    traction[0] = value.real();
-    traction[1] = value.imag();
-  };
-
-  for (UInt mode = first_mode; mode < end_mode; ++mode) {
-    const Real mu_q = mu[side]*q00[mode];
-    const Real c = cos_angle[mode];
-    const Real s = sin_angle[mode];
-    const std::complex<Real> UL = c*displacement(0, mode) + s*displacement(2, mode);
-    const std::complex<Real> U2 = displacement(1, mode);
+    std::complex<Real> UL = displacement(0, mode);
+    if constexpr (interface_dim == 2)
+      UL = cos_angle[mode]*UL + sin_angle[mode]*displacement(2, mode);
 
     const std::complex<Real> FL = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
                                           + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
@@ -660,11 +622,19 @@ void SpectralModel::assembleTractionSpectrum<2>(Real * F_it, UInt side,
     const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
                                           + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
 
-    setTraction(0, mode, c*FL - s*FT);
+    if constexpr (interface_dim == 2) {
+      const Real c = cos_angle[mode];
+      const Real s = sin_angle[mode];
+      setTraction(0, mode, c*FL - s*FT);
+      setTraction(2, mode, s*FL + c*FT);
+    } else {
+      setTraction(0, mode, FL);
+      setTraction(2, mode, FT);
+    }
     setTraction(1, mode, F2);
-    setTraction(2, mode, s*FL + c*FT);
   }
 }
+
 /* -------------------------------------------------------------------------- */
 SpectralModel::~SpectralModel(){
 
