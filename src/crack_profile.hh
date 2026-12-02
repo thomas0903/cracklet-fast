@@ -161,7 +161,11 @@ private:
   // number of threads the transforms run on
   UInt fft_threads;
   // run the transforms of the rows_then_columns method
-  void transformRowsThenColumns(bool forward_fft);
+  // For a forward transform with spectrum_out, also copies the spectrum of
+  // each of the first n_components components without its mean to
+  // spectrum_out, as stridedFFT does, on the threads of the transform.
+  void transformRowsThenColumns(bool forward_fft, Real * spectrum_out = NULL,
+                                UInt n_components = 0);
   // take over the FFT set-up of other, leaving other without one
   void takeFFTSetUp(CrackProfile & other) noexcept;
 };
