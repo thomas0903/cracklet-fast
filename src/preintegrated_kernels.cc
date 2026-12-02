@@ -213,7 +213,41 @@ void PreintegratedKernels::setFunctor(UInt kernel_id, std::unique_ptr<KernelFunc
 
   if (nb_filled > 0)
     cRacklet::error("PreintegratedKernels: kernel functors must be set before the table is filled");
+  if (functor) {
+    const KernelFunctor & kernel = *functor;
+    if (typeid(kernel) == typeid(ConvolutionManager::KernelFunctor))
+      checkFileCoversRows(kernel);
+  }
   functors[kernel_id] = std::move(functor);
+}
+
+/* -------------------------------------------------------------------------- */
+void PreintegratedKernels::checkFileCoversRows(const KernelFunctor & kernel) const {
+
+  // KernelFunctor::operator() interpolates the samples of a kernel file and
+  // does not check that tau lies inside the file: a longer cut-off time would
+  // make fillRow read past the end of the samples. The rows are checked once
+  // here so that operator() and fillRow stay without a test. A user subclass
+  // may evaluate its kernel differently, so only the built-in type is checked.
+  //
+  // The largest tau of a row is the end point of its last entry, which fillRow
+  // computes as ((Real)(cut-1)+1)*dx*alpha, the same double as below. A row
+  // with a cut of 0 evaluates nothing and gives tau = 0, which every file covers.
+  Real largest_tau = 0.;
+  for (const DistinctRow & distinct_row : distinct_rows)
+    largest_tau = std::max(largest_tau, (Real)distinct_row.cut * dx * distinct_row.modal_number);
+
+  if (kernel.coversTau(largest_tau))
+    return;
+  if (kernel.getFileName().empty())
+    cRacklet::error("PreintegratedKernels: a KernelFunctor without a kernel file cannot be evaluated");
+
+  std::stringstream err;
+  err << "The kernel cut-off time is longer than the kernel file " << kernel.getFileName()
+      << " covers: the convolution history needs the kernel up to tau = " << largest_tau
+      << ", and the file ends at tau = " << kernel.getLastSampleTau()
+      << ". Use a cut-off time of at most " << kernel.getLastSampleTau() << ".";
+  cRacklet::error(err);
 }
 
 /* -------------------------------------------------------------------------- */

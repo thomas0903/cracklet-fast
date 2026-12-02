@@ -57,6 +57,14 @@ Real ConvolutionManager::KernelFunctor::operator()(Real tau) {
 
 }
 /* -------------------------------------------------------------------------- */
+bool ConvolutionManager::KernelFunctor::coversTau(Real tau) const {
+
+  // operator() reads kernel[i_low] and kernel[i_low+1] with i_low = (UInt)(tau/delta_smpl).
+  // For tau >= 0, i_low+1 < kernel.size() is the same as the comparison below,
+  // computed with the same quotient.
+  return (kernel.size() >= 2) && (tau/delta_smpl < (Real)(kernel.size() - 1));
+}
+/* -------------------------------------------------------------------------- */
 Real ConvolutionManager::KernelFunctor::loadKernelFromFile(std::string filename) {
   
   std::ifstream file (filename, std::ios::binary);
@@ -84,6 +92,7 @@ Real ConvolutionManager::KernelFunctor::loadKernelFromFile(std::string filename)
  
   kernel.resize(numt);
   readBinary(file, kernel);
+  this->filename = filename;
   
   for (UInt i = 0; i < numt; ++i) {
 
