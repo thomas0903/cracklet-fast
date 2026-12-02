@@ -140,6 +140,7 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
   const Real * K12 = kernel_rows[Engine::_h12];
   const Real * K22 = kernel_rows[Engine::_h22];
   const Real * K33 = kernel_rows[Engine::_h33];
+  const Real minus_s = -s;
   // sums: [lane][real or imaginary part of a convolution]; written out as
   // plain indexing (a lambda would not be inlined into the clones)
 
@@ -236,8 +237,10 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
         }
         for (UInt e = 0; e < nb; ++e) {
           const Real * entry = first - (Idx)entry_size * e;
-          const Real uT_re = c * entry[4] - s * entry[0];
-          const Real uT_im = c * entry[5] - s * entry[1];
+          // Written as (-s)*u1 + c*u3, the form the sweep of #16 used: with
+          // multiply-add contraction the two forms round differently
+          const Real uT_re = minus_s * entry[0] + c * entry[4];
+          const Real uT_im = minus_s * entry[1] + c * entry[5];
           const Real * k33 = K33 + k0 + e;
 #pragma omp simd
           for (UInt l = 0; l < G; ++l) {
