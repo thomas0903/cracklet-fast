@@ -26,9 +26,11 @@
 # /scratch/<user>: no quota, but files older than 30 days are deleted.
 : "${WORK_DIR:=${SCRATCH:-$HOME}/cracklet-bench}"
 # Modules to load before building and running (none if empty, or if there is
-# no module command). Names from the Jed documentation and software stack;
-# the versions are the stack defaults. Check with: module spider <name>
-: "${MODULES=gcc cmake fftw gsl python py-numpy}"
+# no module command). Names from the Jed documentation and software stack.
+# GCC 13.2.0 is the compiler of Jed's current stack; GCC 12 or newer is needed
+# for the AVX2 version of the fork's convolution sweep (README). The other
+# versions are the stack defaults. Check with: module spider <name>
+: "${MODULES=gcc/13.2.0 cmake fftw gsl python py-numpy}"
 # 1: run "module purge" before loading MODULES.
 : "${MODULE_PURGE:=1}"
 # SLURM partition and QOS of the full job. Jed: one-node jobs of up to 72
@@ -80,9 +82,16 @@
 : "${STEPS:=1000}"
 # Repetitions of every timed run.
 : "${REPS:=1}"
-# Thread binding variants: "site" leaves OMP_PROC_BIND and OMP_PLACES as the
-# site sets them, "close" sets OMP_PROC_BIND=close OMP_PLACES=cores.
-: "${BINDINGS:=site close}"
+# Variants, one row each in the report:
+#   site        OMP_PROC_BIND and OMP_PLACES left as the site sets them
+#   bound       OMP_PROC_BIND=close OMP_PLACES=cores
+#   interleave  bound, and memory interleaved over all NUMA nodes with
+#               numactl --interleave=all (skipped if numactl is missing)
+#   hugepages   bound, with CRACKLET_HUGE_PAGES=1 (the fork's switch for its
+#               transparent huge page hint; no effect on builds without it)
+# Each fork variant is compared with the upstream variant of the same binding.
+: "${UPSTREAM_VARIANTS:=site bound}"
+: "${FORK_VARIANTS:=site bound interleave hugepages}"
 # Required speedup for the PASS line of each row (the project's goal is 10).
 : "${MIN_SPEEDUP:=10}"
 # Seconds before a single run is killed.
@@ -97,18 +106,21 @@ FORK_BUILD=$WORK_DIR/fork-build
 RESULTS=$WORK_DIR/results
 LOGS=$WORK_DIR/logs
 FAILURES=$WORK_DIR/failures.txt
+NOTES=$WORK_DIR/notes.txt
 REPORT=$WORK_DIR/report.txt
 
 say() { echo "[$(date '+%F %T')] $*" | tee -a "$LOGS/bench_node.log"; }
 # One line per failure, collected for the report; the job goes on.
 failed() { say "FAILED: $*"; echo "$*" >> "$FAILURES"; }
 die() { failed "$*"; exit 1; }
+# Something the reader should know that is not a failure, such as a skipped variant.
+note() { say "NOTE: $*"; echo "$*" >> "$NOTES"; }
 # run WRAPPER_VARIABLE_CONTENT CMD...: CMD behind the wrapper (word-split on purpose)
 run() { local wrapper=$1; shift; ${wrapper:+$wrapper} "$@"; }
 max_threads() { local m=0 t; for t in $THREADS; do [ "$t" -gt "$m" ] && m=$t; done; echo "$m"; }
 comma() { echo "$*" | tr ' ' ','; }
 
-setup_dirs() { mkdir -p "$WORK_DIR" "$RESULTS" "$LOGS" && touch "$FAILURES"; }
+setup_dirs() { mkdir -p "$WORK_DIR" "$RESULTS" "$LOGS" && touch "$FAILURES" "$NOTES"; }
 
 load_modules() {
   [ -z "$MODULES" ] && return 0
@@ -157,10 +169,11 @@ prepare() {
 # Memory per grid point and time per grid point and step, measured with
 # benchmarks/run.py on a 16-core AMD EPYC Milan (GCC 13.3), see README.md.
 estimate() {
-  python3 - "$NX" "$NZ" "$STEPS" "$CASES" "$THREADS" "$BINDINGS" "$REPS" << 'EOF'
+  python3 - "$NX" "$NZ" "$STEPS" "$CASES" "$THREADS" "$UPSTREAM_VARIANTS" "$FORK_VARIANTS" "$REPS" << 'EOF'
 import sys
 nx, nz, steps = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
-cases, threads, bindings, reps = sys.argv[4].split(), sys.argv[5].split(), sys.argv[6].split(), int(sys.argv[7])
+cases, threads = sys.argv[4].split(), sys.argv[5].split()
+up_variants, fork_variants, reps = sys.argv[6].split(), sys.argv[7].split(), int(sys.argv[8])
 # per case: peak RSS in KiB per grid point (upstream, cracklet-fast), and
 # microseconds per grid point and step with full histories at 16 threads
 # (upstream, cracklet-fast)
@@ -172,7 +185,9 @@ points = nx * nz
 # Mean convolution cost relative to full histories over the run (tcut 100,
 # beta 0.2; about 1 - 80/t at step t, independent of the grid).
 fill = sum(t / 318 if t < 159 else 1 - 79.6 / t for t in range(1, steps + 1)) / steps
-runs = len(threads) * len(bindings) * reps + 1  # timed runs plus the field dump run
+# timed runs plus one field dump run per code and case
+up_runs = len(threads) * len(up_variants) * reps + 1
+fork_runs = len(threads) * len(fork_variants) * reps + 1
 print(f"grid {nx}x{nz} ({points} points), {steps} steps, convolution histories {fill:.0%} full on average")
 total = 0.0
 for c in cases:
@@ -184,9 +199,10 @@ for c in cases:
     print(f"  {c}: peak memory upstream {points * up_kib / 2**20:.1f} GiB, cracklet-fast "
           f"{points * fork_kib / 2**20:.1f} GiB; one run at 16 threads on the reference machine: "
           f"upstream {up_s / 3600:.2f} h, cracklet-fast {fork_s / 3600:.2f} h")
-    total += runs * (up_s + fork_s)
-print(f"whole job, if every run took as long as at 16 threads ({runs} runs per code and case): "
-      f"{total / 3600:.1f} h on the reference machine; runs at 32 and 64 threads are shorter")
+    total += up_runs * up_s + fork_runs * fork_s
+print(f"whole job, if every run took as long as at 16 threads ({up_runs} upstream and {fork_runs} "
+      f"cracklet-fast runs per case): {total / 3600:.1f} h on the reference machine. Upstream barely "
+      f"gets faster beyond 16 threads (benchmarks/results/many-threads-epyc9654.md), so most of that stays")
 EOF
 }
 
@@ -218,8 +234,8 @@ check() {
   done
   v=$(c++ -dumpfullversion 2> /dev/null || echo 0)
   say "C++ compiler: $(c++ --version 2> /dev/null | head -1)"
-  if c++ --version 2> /dev/null | grep -qi "g++\|gcc" && [ "${v%%.*}" -lt 11 ]; then
-    say "warning: GCC $v is older than 11; cracklet-fast then builds without the AVX2 clone of its convolution sweep"
+  if c++ --version 2> /dev/null | grep -qi "g++\|gcc" && [ "${v%%.*}" -lt 12 ]; then
+    note "GCC $v is older than 12: cracklet-fast may build without the AVX2 version of its convolution sweep and run baseline SSE2 code (see the sweep line of the report)"
   fi
   python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { failed "python3 is older than 3.8"; ok=0; }
   python3 -c 'import numpy' 2> /dev/null || { failed "numpy not importable (compare.py needs it)"; ok=0; }
@@ -255,90 +271,209 @@ check() {
 }
 
 # --------------------------------------------------------------------------
-measure() {
-  local first=1 binding side build dumps
-  for binding in $BINDINGS; do
-    if [ "$binding" = close ]; then
+# Set the environment of a variant; VARIANT_PREFIX is the command put in
+# front of its timed runs. Returns 1 when the variant cannot run here.
+set_variant() {
+  unset OMP_PROC_BIND OMP_PLACES CRACKLET_HUGE_PAGES
+  VARIANT_PREFIX=$TIMING_WRAPPER
+  case $1 in
+    site) ;;
+    bound) export OMP_PROC_BIND=close OMP_PLACES=cores ;;
+    interleave)
+      if ! command -v numactl > /dev/null; then
+        note "variant interleave skipped: numactl is not installed on this node"
+        return 1
+      fi
       export OMP_PROC_BIND=close OMP_PLACES=cores
-    elif [ "$binding" = site ]; then
-      unset OMP_PROC_BIND OMP_PLACES
-    else
-      failed "unknown binding $binding (use site or close)"; continue
-    fi
-    # Field dumps (one extra untimed run per code and case) only once, at the
-    # largest thread count; binding does not change the results.
-    dumps=none
-    [ "$first" = 1 ] && dumps=$(max_threads)
-    for side in upstream fork; do
-      build=$BASELINE/bench-build
-      [ "$side" = fork ] && build=$FORK_BUILD
-      say "$side, binding $binding: $(comma "$CASES") at ${NX}x${NZ}, $STEPS steps, threads $THREADS"
-      python3 "$FORK/benchmarks/run.py" --build "$build" --out "$RESULTS/$side-$binding" --resume \
-        --cases "$(comma "$CASES")" --grid "$NX,$NZ,$STEPS" --threads "$(comma "$THREADS")" \
-        --reps "$REPS" --reps-top "$REPS" --dump-threads "$dumps" --label "$side" --session "cluster-$binding" \
-        --timeout "$RUN_TIMEOUT" --exclusive-prefix "$TIMING_WRAPPER" --shared-prefix "$UNTIMED_WRAPPER" \
-        > "$LOGS/run-$side-$binding.log" 2>&1 \
-        || failed "some runs of $side with binding $binding failed, see $LOGS/run-$side-$binding.log"
-    done
-    local mode=(--timing-only)
-    [ "$first" = 1 ] && mode=()
-    run "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/compare.py" "$RESULTS/upstream-$binding" "$RESULTS/fork-$binding" \
-      "${mode[@]}" --min-speedup "$MIN_SPEEDUP" --markdown "$RESULTS/compare-$binding.md" \
-      --json "$RESULTS/compare-$binding.json" > "$LOGS/compare-$binding.log" 2>&1
+      VARIANT_PREFIX="${TIMING_WRAPPER:+$TIMING_WRAPPER }numactl --interleave=all" ;;
+    hugepages) export OMP_PROC_BIND=close OMP_PLACES=cores CRACKLET_HUGE_PAGES=1 ;;
+    *) failed "unknown variant $1 (use site, bound, interleave or hugepages)"; return 1 ;;
+  esac
+}
+
+# The upstream variant a fork variant is compared with: the one with the same binding.
+upstream_reference() {
+  local want=bound
+  [ "$1" = site ] && want=site
+  case " $UPSTREAM_VARIANTS " in
+    *" $want "*) echo "$want" ;;
+    *) echo "${UPSTREAM_VARIANTS%% *}" ;;
+  esac
+}
+
+# measure_variant SIDE VARIANT DUMPS: time one code in one variant at every thread count.
+measure_variant() {
+  local side=$1 variant=$2 dumps=$3 build=$BASELINE/bench-build
+  [ "$side" = fork ] && build=$FORK_BUILD
+  set_variant "$variant" || return 1
+  say "$side, variant $variant: $(comma "$CASES") at ${NX}x${NZ}, $STEPS steps, threads $THREADS"
+  python3 "$FORK/benchmarks/run.py" --build "$build" --out "$RESULTS/$side-$variant" --resume \
+    --cases "$(comma "$CASES")" --grid "$NX,$NZ,$STEPS" --threads "$(comma "$THREADS")" \
+    --reps "$REPS" --reps-top "$REPS" --dump-threads "$dumps" --label "$side $variant" --session "cluster" \
+    --timeout "$RUN_TIMEOUT" --exclusive-prefix "$VARIANT_PREFIX" --shared-prefix "$UNTIMED_WRAPPER" \
+    > "$LOGS/run-$side-$variant.log" 2>&1 \
+    || failed "some runs of $side, variant $variant failed, see $LOGS/run-$side-$variant.log"
+  set_variant site
+}
+
+measure() {
+  local variant ref done_up=" " up_dumps fork_dumps mode
+  fork_dumps=$(max_threads)
+  # Field dumps (one extra untimed run per code and case at the largest thread
+  # count) only in the first variant of each code; variants do not change results.
+  up_dumps=$(max_threads)
+  for variant in $FORK_VARIANTS; do
+    ref=$(upstream_reference "$variant")
+    case $done_up in
+      *" $ref "*) ;;
+      *) measure_variant upstream "$ref" "$up_dumps"; up_dumps=none; done_up="$done_up$ref " ;;
+    esac
+    measure_variant fork "$variant" "$fork_dumps" || continue
+    mode=(--timing-only)
+    [ "$fork_dumps" != none ] && mode=()
+    fork_dumps=none
+    run "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/compare.py" "$RESULTS/upstream-$ref" "$RESULTS/fork-$variant" \
+      "${mode[@]}" --min-speedup "$MIN_SPEEDUP" --markdown "$RESULTS/compare-$variant.md" \
+      --json "$RESULTS/compare-$variant.json" > "$LOGS/compare-$variant.log" 2>&1
     case $? in
       0) ;;
-      1) failed "compare.py for binding $binding: a row is below $MIN_SPEEDUP x or a check failed, see $RESULTS/compare-$binding.md" ;;
-      *) failed "compare.py for binding $binding could not compare, see $LOGS/compare-$binding.log" ;;
+      1) failed "compare.py, fork $variant against upstream $ref: a row is below $MIN_SPEEDUP x or a check failed, see $RESULTS/compare-$variant.md" ;;
+      *) failed "compare.py, fork $variant against upstream $ref could not compare, see $LOGS/compare-$variant.log" ;;
     esac
-    first=0
   done
+  # Upstream variants no fork variant asked for, for completeness.
+  for variant in $UPSTREAM_VARIANTS; do
+    case $done_up in *" $variant "*) ;; *) measure_variant upstream "$variant" "$up_dumps"; up_dumps=none ;; esac
+  done
+}
+
+# Whether the fork's library holds the AVX2 clone of the convolution sweep.
+sweep_clones() {
+  local lib line libs
+  line=$(grep -iE "sweep|target.clone" "$LOGS/build-fork.log" 2> /dev/null | head -3)
+  echo "configure output: ${line:-not reported}"
+  libs=("$FORK_BUILD"/src/libcRacklet.so*)
+  lib=${libs[0]}
+  [ -e "$lib" ] || lib=
+  if [ -z "$lib" ] || ! command -v nm > /dev/null; then
+    echo "AVX2 (x86-64-v3) version of the sweep in the library: not reported (no library or no nm)"
+  elif nm -C "$lib" 2> /dev/null | grep "modalConvolutionSweep" | grep -q "x86_64_v3"; then
+    echo "AVX2 (x86-64-v3) version of the sweep in the library: yes; the loader picks: $(cpu_level)"
+  else
+    echo "AVX2 (x86-64-v3) version of the sweep in the library: no, the sweep runs baseline x86-64 (SSE2) code"
+  fi
+}
+
+# The cores this process may use, their NUMA nodes, and the nodes that the
+# first N of them (where OMP_PROC_BIND=close OMP_PLACES=cores puts N threads) cover.
+cores_and_nodes() {
+  python3 - "$THREADS" << 'EOF'
+import os, re, sys
+from pathlib import Path
+cpus = sorted(os.sched_getaffinity(0))
+node_of = {}
+for d in Path("/sys/devices/system/node").glob("node[0-9]*"):
+    for part in (d / "cpulist").read_text().strip().split(","):
+        if part:
+            lo, _, hi = part.partition("-")
+            for c in range(int(lo), int(hi or lo) + 1):
+                node_of[c] = int(d.name[4:])
+def nodes(cs):
+    count = {}
+    for c in cs:
+        count[node_of.get(c, "?")] = count.get(node_of.get(c, "?"), 0) + 1
+    return ", ".join(f"node {n}: {k}" for n, k in sorted(count.items(), key=lambda x: str(x[0])))
+def ranges(cs):
+    out, start = [], None
+    for i, c in enumerate(cs):
+        if start is None:
+            start = c
+        if i + 1 == len(cs) or cs[i + 1] != c + 1:
+            out.append(f"{start}-{c}" if c != start else f"{c}")
+            start = None
+    return ",".join(out)
+print(f"cores this job may use: {len(cpus)} ({ranges(cpus)}); {nodes(cpus)}")
+for n in sys.argv[1].split():
+    n = int(n)
+    if n <= len(cpus):
+        print(f"bound, {n} threads: cores {ranges(cpus[:n])}; {nodes(cpus[:n])}")
+    else:
+        print(f"bound, {n} threads: more threads than cores ({len(cpus)})")
+EOF
 }
 
 report() {
   {
     echo "cRacklet upstream ($UPSTREAM_COMMIT) against cracklet-fast ($(git -C "$FORK" rev-parse HEAD 2> /dev/null))"
     echo "written $(date -u '+%F %T UTC'), job ${SLURM_JOB_ID:-none}"
-    echo "grid ${NX}x${NZ}, $STEPS steps, cases $CASES, threads $THREADS, bindings $BINDINGS, $REPS repetition(s)"
+    echo "grid ${NX}x${NZ}, $STEPS steps, cases $CASES, threads $THREADS, $REPS repetition(s)"
+    echo "variants: upstream $UPSTREAM_VARIANTS; cracklet-fast $FORK_VARIANTS"
     echo
     echo "== CPU (lscpu)"; lscpu 2> /dev/null || echo "lscpu not available"
     echo
-    echo "== NUMA (numactl -H)"; numactl -H 2> /dev/null || echo "numactl not available"
+    echo "== NUMA (numactl -H)"; numactl -H 2> /dev/null || { echo "numactl not available; lscpu:"; lscpu 2> /dev/null | grep -i numa; }
+    echo
+    echo "== Cores given to the job (SLURM_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK:-unset})"; cores_and_nodes 2>&1
+    echo
+    echo "== Transparent huge pages"
+    for f in enabled defrag; do
+      echo "$f: $(cat /sys/kernel/mm/transparent_hugepage/$f 2> /dev/null || echo "not readable")"
+    done
     echo
     echo "== Compiler"; c++ --version 2> /dev/null | head -1
     echo "== CMake"; cmake --version 2> /dev/null | head -1
     echo "== Modules"; { type module > /dev/null 2>&1 && module list 2>&1; } || echo "none"
-    echo "== Convolution sweep of cracklet-fast"
-    if grep -q "CRACKLET_HAVE_TARGET_CLONES:INTERNAL=1" "$FORK_BUILD/CMakeCache.txt" 2> /dev/null; then
-      echo "built with target clones; the loader picks: $(cpu_level)"
-    else
-      echo "built without target clones (compiler or linker does not support them): baseline x86-64 code"
-    fi
+    echo "== Convolution sweep of cracklet-fast"; sweep_clones
     echo
-    echo "== Wall time, speedup and peak RSS (median over repetitions; last fifth = last 20% of the steps)"
-    python3 - "$RESULTS" "$BINDINGS" << 'EOF'
+    echo "== Wall time in seconds (median over repetitions), set-up, time loop, last fifth of the steps, peak RSS"
+    echo "speedup: upstream with the same binding divided by cracklet-fast, whole run and last fifth"
+    python3 - "$RESULTS" "$UPSTREAM_VARIANTS" "$FORK_VARIANTS" << 'EOF'
 import json, sys
 from pathlib import Path
-results = Path(sys.argv[1])
-print(f"{'case':26s} {'binding':7s} {'thr':>4s} {'upstream s':>11s} {'fork s':>9s} {'speedup':>8s} "
-      f"{'last fifth':>10s} {'up RSS GiB':>10s} {'fork RSS GiB':>12s}")
-for binding in sys.argv[2].split():
-    path = results / f"compare-{binding}.json"
+results, up_variants, fork_variants = Path(sys.argv[1]), sys.argv[2].split(), sys.argv[3].split()
+def load(side, variant):
+    path = results / f"{side}-{variant}" / "results.json"
     if not path.exists():
-        print(f"(no comparison for binding {binding})")
-        continue
-    for r in json.loads(path.read_text())["timing"]:
-        if "speedup" not in r:
-            print(f"{r['case']:26s} {binding:7s} {r['threads']:4d} {'failed: ' + '; '.join(r['problems'])}")
+        return {}
+    return {(s["case"], s["threads"]): s for s in json.loads(path.read_text())["summary"]}
+def ref(variant):
+    want = "site" if variant == "site" else "bound"
+    return want if want in up_variants else up_variants[0]
+rows = [("upstream", v, load("upstream", v)) for v in up_variants] + \
+       [("fork", v, load("fork", v)) for v in fork_variants]
+keys = sorted({k for _, _, d in rows for k in d})
+for case, threads in keys:
+    print(f"\n{case}, {threads} threads")
+    print(f"  {'code and variant':26s} {'whole':>8s} {'set-up':>7s} {'loop':>8s} {'last 5th':>8s} {'RSS GiB':>7s} "
+          f"{'speedup':>7s} {'last 5th':>8s}")
+    for side, variant, d in rows:
+        s = d.get((case, threads))
+        name = f"{'upstream' if side == 'upstream' else 'cracklet-fast'} {variant}"
+        if s is None:
+            print(f"  {name:26s} not run")
             continue
-        tail = f"{r['tail_speedup']:10.2f}" if "tail_speedup" in r else f"{'':10s}"
-        print(f"{r['case']:26s} {binding:7s} {r['threads']:4d} {r['baseline_median_s']:11.1f} "
-              f"{r['candidate_median_s']:9.1f} {r['speedup']:8.2f} {tail} {r['baseline_rss_mib'] / 1024:10.2f} "
-              f"{r['candidate_rss_mib'] / 1024:12.2f}")
+        if "wall_median_s" not in s:
+            print(f"  {name:26s} failed")
+            continue
+        g = lambda k: s.get(k)
+        f = lambda x, w, p: f"{x:{w}.{p}f}" if x is not None else f"{'':{w}s}"
+        line = (f"  {name:26s} {f(g('wall_median_s'), 8, 1)} {f(g('setup_s_median'), 7, 1)} "
+                f"{f(g('solve_s_median'), 8, 1)} {f(g('tail_s_median'), 8, 1)} {g('max_rss_mib') / 1024:7.2f}")
+        if side == "fork":
+            u = load("upstream", ref(variant)).get((case, threads), {})
+            if "wall_median_s" in u:
+                line += f" {u['wall_median_s'] / s['wall_median_s']:7.2f}"
+                if u.get("tail_s_median") and s.get("tail_s_median"):
+                    line += f" {u['tail_s_median'] / s['tail_s_median']:8.2f}"
+        print(line)
 EOF
     echo
     echo "== Field comparison (cracklet-fast against upstream, same thread count)"
-    tail -1 "$RESULTS/compare-${BINDINGS%% *}.md" 2> /dev/null || echo "not available"
+    tail -1 "$RESULTS/compare-${FORK_VARIANTS%% *}.md" 2> /dev/null || echo "not available"
     echo "full reports: $RESULTS/compare-*.md"
+    echo
+    echo "== Notes"
+    if [ -s "$NOTES" ]; then cat "$NOTES"; else echo "none"; fi
     echo
     echo "== Failures"
     if [ -s "$FAILURES" ]; then cat "$FAILURES"; else echo "none"; fi
@@ -355,12 +490,13 @@ submit() { # submit MODE CPUS QOS TIME
   say "sbatch ${args[*]} $SCRIPT $1"
   # The job sees the settings of this shell (sbatch exports the environment).
   export WORK_DIR MODULES MODULE_PURGE CHECK_THREADS CMAKE_ARGS UPSTREAM_URL UPSTREAM_COMMIT FORK_URL FORK_COMMIT THREADS \
-    CASES NX NZ STEPS REPS BINDINGS MIN_SPEEDUP RUN_TIMEOUT BUILD_WRAPPER TIMING_WRAPPER UNTIMED_WRAPPER
+    CASES NX NZ STEPS REPS UPSTREAM_VARIANTS FORK_VARIANTS MIN_SPEEDUP RUN_TIMEOUT BUILD_WRAPPER TIMING_WRAPPER UNTIMED_WRAPPER
   sbatch "${args[@]}" "$SCRIPT" "$1"
 }
 
 setup_dirs
-[ -n "${1:-}" ] && [ "$1" != estimate ] && : > "$FAILURES"  # failures of this invocation only
+# failures and notes of this invocation only
+[ -n "${1:-}" ] && [ "$1" != estimate ] && : > "$FAILURES" && : > "$NOTES"
 case ${1:-} in
   prepare) prepare ;;
   estimate) estimate ;;

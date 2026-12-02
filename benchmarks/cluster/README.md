@@ -22,19 +22,30 @@ Elsewhere, without SLURM: `bash bench_node.sh prepare`, then `bash bench_node.sh
 
 - `prepare` clones cracklet-fast at `FORK_COMMIT` into `WORK_DIR/fork`, then runs `benchmarks/build_baseline.sh` from it, which clones upstream at 64520a3 into `WORK_DIR/baseline/cracklet`, builds it (Release, OpenMP) and builds the case programs against it. It then builds cracklet-fast with the cases (`-DCRACKLET_BENCHMARKS=ON`) in `WORK_DIR/fork-build`. Build logs go to `WORK_DIR/logs/`.
 - `check` loads the modules, checks the compiler, CMake, Python and numpy, runs both cases with both codes on a 64x64 grid for 300 steps at 16 threads, and compares the fields. It prints the estimate. A failed tool or build stops it; a field difference is reported and does not.
-- `job` runs `check`, then for each binding (`BINDINGS`) times both codes with `run.py` at each thread count of `THREADS`, compares them with `compare.py`, and writes the report. Before the first binding each code makes one extra untimed run per case at the largest thread count that writes the final fields for the comparison. A failed run is recorded and the job goes on with the next one.
+- `job` runs `check`, then times both codes with `run.py` in each variant (below) at each thread count of `THREADS`, compares every cracklet-fast variant with the upstream variant of the same binding using `compare.py`, and writes the report. In its first variant each code makes one extra untimed run per case at the largest thread count that writes the final fields for the comparison. A failed run is recorded and the job goes on with the next one.
 - `submit-check` and `submit` hand `check` and `job` to `sbatch` with the SLURM settings below. The script itself has no `#SBATCH` lines.
 
-The binding variants: `site` leaves `OMP_PROC_BIND` and `OMP_PLACES` as the site sets them, and the runs start directly in the batch step, without `srun`, so SLURM confines them to the allocated cores without binding threads. `close` sets `OMP_PROC_BIND=close OMP_PLACES=cores`. Each run gets `OMP_NUM_THREADS` equal to its thread count.
+Variants, one row each in the report (`UPSTREAM_VARIANTS`, `FORK_VARIANTS`):
+
+| variant | upstream | cracklet-fast | what it sets |
+|---|---|---|---|
+| `site` | yes | yes | nothing: thread binding as the site leaves it. The runs start directly in the batch step without `srun`, so SLURM confines them to the allocated cores without binding threads |
+| `bound` | yes | yes | `OMP_PROC_BIND=close OMP_PLACES=cores` |
+| `interleave` | | yes | bound, and `numactl --interleave=all`, which spreads every memory page over all NUMA nodes; skipped, with a line under "Notes" in the report, when `numactl` is not installed |
+| `hugepages` | | yes | bound, and `CRACKLET_HUGE_PAGES=1` |
+
+Each run gets `OMP_NUM_THREADS` equal to its thread count. The cracklet-fast variants `bound`, `interleave` and `hugepages` are compared with upstream `bound`, `site` with `site`.
+
+Why these: on a 96-core single-socket AMD EPYC 9654 with four NUMA nodes (`../results/many-threads-epyc9654.md`), bound threads were about 10% faster than unbound ones on quiet cores, and interleaving the memory gained another 12 to 14% at 32 and 64 threads. On a two-socket node a remote access costs more and the link between the sockets has less bandwidth, so interleaving may help less or lose there; the `interleave` row settles that for Jed. On the same server the fork's hint to back its arrays with transparent huge pages cost 13 to 16 s of set-up per run, because the kernel tried to compact fragmented memory on every page fault. A later pull request turns that hint into a run-time switch that is off by default and on with `CRACKLET_HUGE_PAGES=1`. On a fork commit with the switch, the `hugepages` row shows what the hint costs or gains on Jed's nodes; on a commit without it the variable does nothing, the hint is always on, and the row only repeats `bound`. The report gives set-up time and time-loop time separately for every row, because the hint moves time between them, and it prints the node's transparent huge page settings.
 
 Everything is written under `WORK_DIR`:
 
 | path | content |
 |---|---|
-| `report.txt` | the summary: `lscpu`, `numactl -H`, compiler, CMake, modules, the instruction set the fork's convolution sweep runs with, a table of wall time, speedup (whole run and last fifth of the steps) and peak RSS per case, binding and thread count, the field comparison verdict, and one line per failure |
-| `failures.txt` | the failures of the last invocation |
-| `results/<code>-<binding>/` | `run.py` output: `results.json`, logs, field dumps |
-| `results/compare-<binding>.md`, `.json` | the full `compare.py` reports |
+| `report.txt` | the summary: `lscpu`, `numactl -H` (or the NUMA lines of `lscpu`), the cores the job was given with their NUMA nodes and the nodes that 16, 32 and 64 bound threads sit on, the transparent huge page settings (`enabled`, `defrag`), compiler, CMake, modules, whether the fork's library has the AVX2 version of its convolution sweep and which version the CPU runs; then for each case and thread count one row per code and variant with whole-run time, set-up, time loop, last fifth of the steps, peak RSS and the speedups (whole run and last fifth); the field comparison verdict; notes (such as a skipped variant); and one line per failure |
+| `failures.txt`, `notes.txt` | the failures and notes of the last invocation |
+| `results/<code>-<variant>/` | `run.py` output: `results.json`, logs, field dumps |
+| `results/compare-<variant>.md`, `.json` | the full `compare.py` reports, one per cracklet-fast variant |
 | `results/check-*` | the smoke runs of the check |
 | `logs/` | build logs, module logs, the script's own log, `slurm-<job>.out` |
 | `baseline/`, `fork/`, `fork-build/` | the clones and builds |
@@ -46,7 +57,7 @@ Rerunning `job` keeps the runs already made (`run.py --resume`) and makes only t
 | variable | default | meaning |
 |---|---|---|
 | `WORK_DIR` | `$SCRATCH/cracklet-bench` (`$HOME/cracklet-bench` if `SCRATCH` is unset) | where everything goes |
-| `MODULES` | `gcc cmake fftw gsl python py-numpy` | modules to load, in this order; empty for none |
+| `MODULES` | `gcc/13.2.0 cmake fftw gsl python py-numpy` | modules to load, in this order; empty for none |
 | `MODULE_PURGE` | `1` | run `module purge` first |
 | `PARTITION`, `QOS` | `standard`, `serial` | SLURM partition and QOS of the full job |
 | `ACCOUNT` | empty | SLURM account; empty means your default account |
@@ -62,7 +73,7 @@ Rerunning `job` keeps the runs already made (`run.py --resume`) and makes only t
 | `CASES` | `mode2_slip_weakening_3d mode2_rate_state_3d` | cases to run |
 | `NX`, `NZ`, `STEPS` | `1024`, `1024`, `1000` | grid and number of time steps |
 | `REPS` | `1` | repetitions of each timed run |
-| `BINDINGS` | `site close` | thread binding variants |
+| `UPSTREAM_VARIANTS`, `FORK_VARIANTS` | `site bound`, `site bound interleave hugepages` | the variants above |
 | `MIN_SPEEDUP` | `10` | speedup a row needs to pass in `compare.py` |
 | `RUN_TIMEOUT` | `43200` | seconds before one run is killed |
 
@@ -70,7 +81,7 @@ Rerunning `job` keeps the runs already made (`run.py --resume`) and makes only t
 
 | what | why | Jed module (`module load ...`) |
 |---|---|---|
-| C++17 and Fortran compilers | upstream's `CMakeLists.txt` enables CXX and Fortran | `gcc` (13.2.0 in the current stack) |
+| C++17 and Fortran compilers | upstream's `CMakeLists.txt` enables CXX and Fortran | `gcc/13.2.0` |
 | CMake 3.10 or newer | both builds | `cmake` |
 | FFTW 3, double precision | `find_package(FFTW)` needs `libfftw3` and `fftw3.h`; it also looks for `libfftw3_omp` and `libfftw3_threads` but does not link them, so the plain variant is enough | `fftw` |
 | GSL | `find_package(GSL)`: `libgsl`, `libgslcblas` | `gsl` |
@@ -79,7 +90,7 @@ Rerunning `job` keeps the runs already made (`run.py --resume`) and makes only t
 | numpy | `compare.py` | `py-numpy` |
 | git, bash, curl | clone, script | system |
 
-cracklet-fast compiles its convolution sweep twice, for baseline x86-64 and for AVX2 with FMA (x86-64-v3), and the loader picks the AVX2 version on CPUs that have it, such as the Ice Lake cores of Jed; the report says which one ran. That needs a compiler that accepts `target_clones` with `arch=x86-64-v3` (GCC 11 or newer); CMake tests it. With an older GCC, or a compiler that fails the test, the library builds without the clone and the sweep runs baseline x86-64 code, which is slower, so the measured speedup would understate the fork. We have not tried the Intel compiler. Both codes are built with the same compiler and flags (`-O3`, no `-march=native`).
+cracklet-fast compiles its convolution sweep twice, for baseline x86-64 and for AVX2 with FMA (x86-64-v3), and the loader picks the AVX2 version on CPUs that have it, such as the Ice Lake cores of Jed. That needs GCC 12 or newer: GCC 11 cannot dispatch on `arch=x86-64-v3`, the CMake test fails, and the library builds without the clone, so the sweep runs baseline SSE2 code. On the EPYC 9654 that made a GCC 11.4 build 7 to 8% slower in the time loop at 16 threads than a GCC 13 build, and at fewer threads the gap is likely larger; the measured speedup would understate the fork. A later pull request lets GCC 11 build the AVX2 version too. The Jed documentation lists GCC 13.2.0 in the current software stack and GCC 11.3.0 in the older one, so the script loads `gcc/13.2.0`; `check` notes a GCC older than 12, and the report says whether the library holds the AVX2 version (from the configure output once the later pull request is in, and from the library's symbols) and which version the CPU runs. We have not tried the Intel compiler. Both codes are built with the same compiler and flags (`-O3`, no `-march=native`).
 
 ## Run time and memory
 
@@ -93,7 +104,7 @@ Measured with `benchmarks/run.py` on the project's benchmark machine (AMD EPYC M
 
 On Jed's standard nodes a job may use 7000 MB per requested core: 112 GB at 16 cores, 224 GB at 32 and 448 GB at 64. The job asks for the cores of its largest thread count and all runs share that allocation, so with the default `THREADS="16 32 64"` it has 448 GB. A run of 4096x4096 needs 64 cores with either code.
 
-Time: one run of the default case (1024x1024, 1000 steps) at 16 threads on the benchmark machine takes about 0.24 h (slip weakening) and 0.27 h (rate and state) with upstream and about 0.02 h with cracklet-fast. The default job makes 7 runs per code and case (three thread counts, two bindings, one field dump run), about 3.8 h if every run were as slow as at 16 threads; `TIME_LIMIT` is 12 hours. `bash bench_node.sh estimate` prints these numbers for other settings. For cracklet-fast the time per grid point and step grew with the grid on the benchmark machine (slip weakening, last fifth of the steps, 16 threads: 0.051, 0.068 and 0.077 microseconds at 256x256, 512x512 and 1024x1024, against 1.18, 1.12 and 1.13 for upstream), so its estimates for larger grids are likely too low.
+Time: one run of the default case (1024x1024, 1000 steps) at 16 threads on the benchmark machine takes about 0.24 h (slip weakening) and 0.27 h (rate and state) with upstream and about 0.02 h with cracklet-fast. The default job makes 7 upstream runs per case (three thread counts, two variants, one field dump run) and 13 cracklet-fast runs (four variants), about 4.0 h if every run were as slow as at 16 threads, which is close for upstream, since it barely gets faster beyond 16 threads on the EPYC 9654; `TIME_LIMIT` is 12 hours, so the default keeps 1000 steps. `bash bench_node.sh estimate` prints these numbers for other settings. For cracklet-fast the time per grid point and step grew with the grid on the benchmark machine (slip weakening, last fifth of the steps, 16 threads: 0.051, 0.068 and 0.077 microseconds at 256x256, 512x512 and 1024x1024, against 1.18, 1.12 and 1.13 for upstream), so its estimates for larger grids are likely too low.
 
 ## Checked against the Jed documentation
 
@@ -103,7 +114,7 @@ Read on 2 December 2026 at [scitas-doc.epfl.ch](https://scitas-doc.epfl.ch/), wi
 - One-node jobs use the QOS `serial` (up to one node, 7 days); `parallel` starts above one node; `debug` allows up to 18 cores, 2 hours and one job per user and is meant for tests only. SCITAS recommends always giving partition and QOS. ([QOS and partitions](https://scitas-doc.epfl.ch/user-guide/using-clusters/slurm-qos-partitions/), [running jobs](https://scitas-doc.epfl.ch/user-guide/using-clusters/running-jobs/))
 - Memory: by default each core gets the maximum, about 7000 MB on standard nodes; a request above that is rejected at submission (`7G` is 7168 MB, hence `7000M`). ([memory allocation](https://scitas-doc.epfl.ch/user-guide/using-clusters/memory-allocation/))
 - `--account` is listed as optional; it is needed when you belong to several accounts. ([running jobs](https://scitas-doc.epfl.ch/user-guide/using-clusters/running-jobs/), [FAQ](https://scitas-doc.epfl.ch/faq/))
-- The stable software stack is loaded by default, with GCC 13.2.0 and Python 3.11.7 on Jed; FFTW comes in variants with and without OpenMP and MPI. The FAQ suggests `#!/bin/bash -l` so that `module` works in jobs. ([software stack](https://scitas-doc.epfl.ch/user-guide/using-clusters/software-stack/), [Python](https://scitas-doc.epfl.ch/user-guide/software/python/python-venv/), [FAQ](https://scitas-doc.epfl.ch/faq/))
+- The stable software stack is loaded by default, with GCC 13.2.0 and Python 3.11.7 on Jed (the older stack, reached with `slmodules`, has GCC 11.3.0; GCC 14.3.0 is listed for Lyra only); FFTW comes in variants with and without OpenMP and MPI. The FAQ suggests `#!/bin/bash -l` so that `module` works in jobs. ([software stack](https://scitas-doc.epfl.ch/user-guide/using-clusters/software-stack/), [Python](https://scitas-doc.epfl.ch/user-guide/software/python/python-venv/), [FAQ](https://scitas-doc.epfl.ch/faq/))
 - Jobs should write to `/scratch/<user>` (`$SCRATCH`), which has no quota; files older than 30 days are deleted. ([scratch](https://scitas-doc.epfl.ch/storage/scratch_fs/), [file systems](https://scitas-doc.epfl.ch/user-guide/data-management/how-to-use-filesystems/))
 - For OpenMP: one task, `--cpus-per-task`, `OMP_NUM_THREADS` equal to it; `srun` is not required; by default there is no CPU binding. ([running jobs](https://scitas-doc.epfl.ch/user-guide/using-clusters/running-jobs/), [CPU affinity](https://scitas-doc.epfl.ch/advanced-guide/cpu-affinity/))
 
@@ -112,7 +123,7 @@ Not verified, because the documentation does not say or it needs an account:
 - the exact module names and versions of CMake, FFTW, GSL and numpy (`cmake`, `fftw`, `gsl` and `py-numpy` are the names in the public stack definition); check with `module spider <name>` and set `MODULES` accordingly
 - whether compute nodes can reach GitLab and GitHub; the script therefore clones in `prepare` on the login node
 - whether `$SCRATCH` is the same file system on login and compute nodes (the documentation implies it)
-- whether `sbatch --test-only` works; we have no SLURM to try it on, and the script has never been submitted to SLURM. It was tested without SLURM on the project's benchmark machine: `prepare`, `check` and `job` with a 64x64 grid, threads 2 and 4, both bindings, the wrappers set to the machine's locks, and `submit` failing cleanly with no `sbatch` present.
+- whether `sbatch --test-only` works; we have no SLURM to try it on, and the script has never been submitted to SLURM. It was tested without SLURM on the project's benchmark machine (one socket, one NUMA node): `prepare`, `check` and `job` with a 64x64 grid, threads 2 and 4, all variants, the wrappers set to the machine's locks, and `submit` failing cleanly with no `sbatch` present.
 
 ## When something fails
 
