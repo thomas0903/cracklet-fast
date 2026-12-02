@@ -49,6 +49,8 @@
 : "${CHECK_QOS:=debug}"
 : "${CHECK_CPUS:=16}"
 : "${CHECK_TIME:=00:30:00}"
+# Threads of the smoke runs in the check (at most the cores available).
+: "${CHECK_THREADS:=16}"
 # Extra CMake arguments for all builds, e.g. "-DCMAKE_CXX_COMPILER=g++".
 : "${CMAKE_ARGS:=}"
 # Parallel build jobs.
@@ -229,7 +231,7 @@ check() {
 
   local nproc t
   nproc=$(python3 -c 'import os; print(len(os.sched_getaffinity(0)))' 2> /dev/null || getconf _NPROCESSORS_ONLN)
-  t=$(( nproc < 16 ? nproc : 16 ))
+  t=$(( nproc < CHECK_THREADS ? nproc : CHECK_THREADS ))
   say "smoke run of both codes at $t threads (64x64, 300 steps) and field comparison"
   rm -rf "$RESULTS/check-upstream" "$RESULTS/check-fork"
   for side in upstream fork; do
@@ -353,7 +355,7 @@ submit() { # submit MODE CPUS QOS TIME
   [ -n "$ACCOUNT" ] && args+=(--account "$ACCOUNT")
   say "sbatch ${args[*]} $SCRIPT $1"
   # The job sees the settings of this shell (sbatch exports the environment).
-  export WORK_DIR MODULES MODULE_PURGE CMAKE_ARGS UPSTREAM_URL UPSTREAM_COMMIT FORK_URL FORK_COMMIT THREADS \
+  export WORK_DIR MODULES MODULE_PURGE CHECK_THREADS CMAKE_ARGS UPSTREAM_URL UPSTREAM_COMMIT FORK_URL FORK_COMMIT THREADS \
     CASES NX NZ STEPS REPS BINDINGS MIN_SPEEDUP RUN_TIMEOUT BUILD_WRAPPER TIMING_WRAPPER UNTIMED_WRAPPER
   sbatch "${args[@]}" "$SCRIPT" "$1"
 }
