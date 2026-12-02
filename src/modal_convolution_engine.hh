@@ -90,11 +90,13 @@ class PreintegratedKernels;
  *    step. The history of the mode is cut into tiles of lag_tile entries
  *    that fit in the L1/L2 cache, and each tile is read by three passes
  *    (uL with H11 and H12, u2 with H12 and H22, uT with H33) while it stays
- *    in cache. The history therefore comes from main memory once per B steps
- *    instead of eight times per step, which is the point of the scheme. The
- *    inner loops run over the lanes: one history value times B consecutive
- *    kernel entries, added to B independent sums, which compilers vectorise
- *    without any change to the floating-point semantics.
+ *    in cache. A pass is skipped while its input has been exactly zero in
+ *    every sample (input_zero: the u3 of an in-plane 2D run, the u2 of a
+ *    rate and state run). The history therefore comes from main memory once
+ *    per B steps instead of eight times per step, which is the point of the
+ *    scheme. The inner loops run over the lanes: one history value times B
+ *    consecutive kernel entries, added to B independent sums, which
+ *    compilers vectorise without any change to the floating-point semantics.
  *  - Lane completion, at every push: after sample U^{p0+1+h} is stored, lane
  *    h receives the second part, the samples U^{p0+1} (lag h) to U^{p0+1+h}
  *    (lag 0) of the current block, oldest first. Adding the new sample to
@@ -263,12 +265,9 @@ private:
   void moveBlockToHistory(UInt mode, UInt block_start);
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
-  // Note in input_nonzero the flagged inputs (uL, u2, uT) that are not zero
-  // in the entry just stored for a mode (called on the threads of push)
-  void noteNonzeroInputs(UInt mode, const Real * entry);
   // Clear the flags of the inputs noted in input_nonzero (after the modes of a push)
   void updateZeroInputs();
-  // Set the flags from the whole history (after a restart)
+  // Set the flags from the whole history, on the threads (after a restart)
   void updateZeroInputsFromHistory();
 
   // Run body(engine, mode) for every mode of every engine, the modes being split
@@ -287,8 +286,9 @@ private:
 public:
   UInt getNbModes() const { return history_length.size(); }
   UInt getNbPushes() const { return nb_pushes; }
-  // True while every sample pushed so far gave input `which` (0: uL, 1: u2,
-  // 2: uT) of every mode exactly zero; the sweep then skips its convolutions
+  // True while input `which` (0: uL, 1: u2, 2: uT) has been exactly zero in
+  // every sample of every mode pushed so far, or, after a restart, in every
+  // sample in the rings; the sweep then skips its convolutions
   bool inputIsZero(UInt which) const { return input_zero[which]; }
   UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
@@ -324,11 +324,16 @@ private:
   bool use_block_buffer;
   // Inputs of the convolutions (uL, u2, uT) that have been exactly zero in
   // every sample of every mode so far, as in the u3 of an in-plane 2D run.
-  // Their convolutions are sums of zero terms, which are +0: the sweep skips
+  // Their convolutions are sums of zero terms, which are +0 as long as the
+  // kernel values are finite (an infinite kernel value times zero would be a
+  // NaN that a skipped pass hides; the kernels are finite): the sweep skips
   // them and leaves their partial sums at +0. The tail of the sweep and the
   // lane completion add the zero terms (they leave the sums at +0 as well):
   // tested per term they ran slower at 8 and 16 threads, where they lie on
-  // the critical path. A flag only goes from true to false.
+  // the critical path. Pushes only turn a flag from true to false; a restart
+  // sets the flags from the samples in the rings, so an input whose nonzero
+  // samples have all left the rings is flagged again (the sweep reads only
+  // the rings, so skipping it is still exact).
   bool input_zero[3] = {true, true, true};
   // Set during the modes of a push for the flagged inputs found nonzero, and
   // turned into input_zero after them, so that no pass over the modes runs on

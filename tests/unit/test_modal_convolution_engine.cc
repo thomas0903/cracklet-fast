@@ -760,6 +760,93 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartBitwise) {
   }
 }
 
+TEST(ModalConvolutionEngine, ZeroInputsRestartScan) {
+  // After a restart the flags come from a scan of the rings on the threads:
+  // u3 zero in the whole history, nonzero from some push on, nonzero only in
+  // a burst that has left every ring (flagged again), and nonzero in one mode
+  // only. Flags and continued outputs must not depend on the thread count,
+  // and the outputs are those of the uninterrupted run.
+  ModeSet modes;
+  for (UInt i = 0; i < 120; ++i)
+    modes.addExact(1 + (i * 37) % 70, 1., 0.);
+  modes.finish();
+  const UInt L = modes.maxLength();
+  struct History {
+    const char * name;
+    UInt from, to;    // u3 nonzero for the pushes in [from, to)
+    long only_mode;   // in this mode only, or in all modes if negative
+    bool zero_after;  // expected flag of u3 after the restart
+  };
+  const UInt pause = 3 * L + 5;
+  const std::vector<History> histories = {
+      {"zero", 0, 0, -1, true},
+      {"nonzero from a push on", 2 * L, pause + 100, -1, false},
+      {"burst that has left the rings", 3, L, -1, true},
+      {"burst still in the rings", 3, 2 * L + 40, -1, false},
+      {"nonzero in the last mode only", pause - 3, pause - 2, long(modes.size()) - 1, false}};
+  const UInt nb_continued = 2 * B + 1;
+  const Idx saved_threshold = Engine::parallel_work_threshold;
+  Engine::parallel_work_threshold = 0;
+#if defined(CRACKLET_USE_OPENMP)
+  const int saved_threads = omp_get_max_threads();
+  const std::vector<int> thread_counts = {1, 2, 3, 4};
+#else
+  const std::vector<int> thread_counts = {1};
+#endif
+  const std::string file = "engine_restart_zero_scan.cra";
+  for (const History & history : histories) {
+    std::mt19937_64 generator(31);
+    std::vector<std::vector<Real>> spectra;
+    for (UInt p = 0; p < pause + nb_continued; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      for (UInt mode = 0; mode < modes.size(); ++mode) {
+        const bool nonzero = (p >= history.from) && (p < history.to) &&
+                             (history.only_mode < 0 || long(mode) == history.only_mode);
+        if (!nonzero) {
+          spectrum[2 * (2 * modes.size() + mode)] = 0.;
+          spectrum[2 * (2 * modes.size() + mode) + 1] = -0.;
+        }
+      }
+      spectra.push_back(spectrum);
+    }
+    std::vector<std::vector<Real>> outputs;
+    {
+      Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      for (UInt p = 0; p < pause + nb_continued; ++p) {
+        reference.push(spectra[p].data());
+        outputs.push_back(allOutputs(reference));
+      }
+    }
+    for (int threads : thread_counts) {
+#if defined(CRACKLET_USE_OPENMP)
+      omp_set_num_threads(threads);
+#endif
+      {
+        Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
+        for (UInt p = 0; p < pause; ++p)
+          paused.push(spectra[p].data());
+        paused.writeRestart(file);
+      }
+      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      restarted.readRestart(file);
+      EXPECT_EQ(restarted.inputIsZero(2), history.zero_after)
+          << history.name << ", " << threads << " threads";
+      EXPECT_FALSE(restarted.inputIsZero(0)) << history.name;
+      EXPECT_FALSE(restarted.inputIsZero(1)) << history.name;
+      for (UInt p = pause; p < pause + nb_continued; ++p) {
+        restarted.push(spectra[p].data());
+        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
+            << history.name << ", " << threads << " threads, push " << p + 1;
+      }
+    }
+  }
+  std::remove(file.c_str());
+#if defined(CRACKLET_USE_OPENMP)
+  omp_set_num_threads(saved_threads);
+#endif
+  Engine::parallel_work_threshold = saved_threshold;
+}
+
 TEST(ModalConvolutionEngine, ZeroInputsThreadCountInvariance) {
 #if defined(CRACKLET_USE_OPENMP)
   ModeSet modes;

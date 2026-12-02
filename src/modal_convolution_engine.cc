@@ -158,12 +158,35 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
 // an infinity or a NaN is a NaN). A sum of two nonzero terms that cancels is
 // not counted as zero, since with a multiply-add it need not cancel.
 inline bool termIsZero(Real w, Real u) { return (u == 0.) || ((w == 0.) && std::isfinite(u)); }
-inline void zeroInputsOf(const Real * entry, Real c, Real s, bool & L, bool & n, bool & T) {
-  L = termIsZero(c, entry[0]) && termIsZero(c, entry[1]) && termIsZero(s, entry[4]) &&
-      termIsZero(s, entry[5]);
-  n = (entry[2] == 0.) && (entry[3] == 0.);
-  T = termIsZero(-s, entry[0]) && termIsZero(-s, entry[1]) && termIsZero(c, entry[4]) &&
-      termIsZero(c, entry[5]);
+inline bool uLIsZero(const Real * entry, Real c, Real s) {
+  return termIsZero(c, entry[0]) && termIsZero(c, entry[1]) && termIsZero(s, entry[4]) &&
+         termIsZero(s, entry[5]);
+}
+inline bool u2IsZero(const Real * entry) { return (entry[2] == 0.) && (entry[3] == 0.); }
+inline bool uTIsZero(const Real * entry, Real c, Real s) {
+  return termIsZero(-s, entry[0]) && termIsZero(-s, entry[1]) && termIsZero(c, entry[4]) &&
+         termIsZero(c, entry[5]);
+}
+
+// Input k (uL, u2, uT) found nonzero: clear its flag if clear_found, and set
+// nonzero[k], shared by the threads, if it is still false
+inline void noteNonzeroInput(UInt k, bool * flagged, bool clear_found,
+                             std::atomic<bool> * nonzero) {
+  if (clear_found)
+    flagged[k] = false;
+  if (!nonzero[k].load(std::memory_order_relaxed))
+    nonzero[k].store(true, std::memory_order_relaxed);
+}
+// Note each input still flagged in `flagged` that is not zero in entry; only
+// the flagged inputs are tested
+inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool> * nonzero,
+                              const Real * entry, Real c, Real s) {
+  if (flagged[1] && !u2IsZero(entry))
+    noteNonzeroInput(1, flagged, clear_found, nonzero);
+  if (flagged[0] && !uLIsZero(entry, c, s))
+    noteNonzeroInput(0, flagged, clear_found, nonzero);
+  if (flagged[2] && !uTIsZero(entry, c, s))
+    noteNonzeroInput(2, flagged, clear_found, nonzero);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -622,7 +645,10 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
     entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
     entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
   }
-  noteNonzeroInputs(mode, entry);
+  // (inline and tests only the inputs still flagged: with few modes the
+  // pushes between block starts run on one thread, on the critical path)
+  if (input_zero[0] || input_zero[1] || input_zero[2])
+    noteNonzeroInputs(input_zero, false, input_nonzero, entry, cos_angle[mode], sin_angle[mode]);
 
   completeLane(mode, block_start, h);
 }
@@ -760,19 +786,6 @@ void ModalConvolutionEngine::rebuildPendingSums() {
 }
 
 /* -------------------------------------------------------------------------- */
-void ModalConvolutionEngine::noteNonzeroInputs(UInt mode, const Real * entry) {
-
-  if (!input_zero[0] && !input_zero[1] && !input_zero[2])
-    return;
-  bool zero[3];
-  zeroInputsOf(entry, cos_angle[mode], sin_angle[mode], zero[0], zero[1], zero[2]);
-  for (UInt k = 0; k < 3; ++k) {
-    if (input_zero[k] && !zero[k] && !input_nonzero[k].load(std::memory_order_relaxed))
-      input_nonzero[k].store(true, std::memory_order_relaxed);
-  }
-}
-
-/* -------------------------------------------------------------------------- */
 void ModalConvolutionEngine::updateZeroInputs() {
 
   for (UInt k = 0; k < 3; ++k) {
@@ -786,18 +799,36 @@ void ModalConvolutionEngine::updateZeroInputs() {
 void ModalConvolutionEngine::updateZeroInputsFromHistory() {
 
   // Every entry of every ring: the samples still within reach of the
-  // convolutions, and zero entries never written
-  for (UInt k = 0; k < 3; ++k)
+  // convolutions, and zero entries never written. An input whose nonzero
+  // samples have all left the rings is flagged again, which is right: the
+  // sweep only reads the rings. The modes are scanned on the threads (a
+  // production history is tens of GB, and u2 with the rate and state law is
+  // zero everywhere, so it cannot stop early); a mode stops scanning an input
+  // at its first nonzero sample. The flags are an "or" over the modes, so
+  // they do not depend on the number of threads.
+  for (UInt k = 0; k < 3; ++k) {
     input_zero[k] = skip_zero_inputs;
-  for (UInt mode = 0; skip_zero_inputs && mode < getNbModes(); ++mode) {
-    for (UInt slot = 0; slot < history_length[mode]; ++slot) {
-      bool zero[3];
-      zeroInputsOf(historyOf(mode) + (Idx)entry_size * slot, cos_angle[mode], sin_angle[mode],
-                   zero[0], zero[1], zero[2]);
-      for (UInt k = 0; k < 3; ++k)
-        input_zero[k] = input_zero[k] && zero[k];
-    }
+    input_nonzero[k].store(false, std::memory_order_relaxed);
   }
+  if (!skip_zero_inputs)
+    return;
+  auto work = [](const ModalConvolutionEngine * e, UInt mode) -> Idx {
+    return e->history_length[mode];
+  };
+  forEachMode({this}, work, [](ModalConvolutionEngine * e, UInt, UInt mode) {
+    bool flagged[3];
+    for (UInt k = 0; k < 3; ++k)
+      flagged[k] = !e->input_nonzero[k].load(std::memory_order_relaxed);
+    const Real * ring = e->historyOf(mode);
+    const Real c = e->cos_angle[mode];
+    const Real s = e->sin_angle[mode];
+    for (UInt slot = 0; slot < e->history_length[mode]; ++slot) {
+      if (!flagged[0] && !flagged[1] && !flagged[2])
+        break;
+      noteNonzeroInputs(flagged, true, e->input_nonzero, ring + (Idx)entry_size * slot, c, s);
+    }
+  });
+  updateZeroInputs();
 }
 
 /* -------------------------------------------------------------------------- */
