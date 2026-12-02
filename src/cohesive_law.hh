@@ -132,6 +132,12 @@ protected:
       any, is a built-in one. Code written by users (a derived law, formulation
       or contact law) may share state between points and is run on one thread. */
   virtual bool canUpdatePointsConcurrently() const;
+  /** When the point loops of updateInterfaceConditions run on threads (see
+      point_threads.hh): from the sizes of the other point loops of the time
+      step, so that the law and the loops around it run on the same teams */
+  virtual cRacklet::ThreadThreshold pointLoopThreshold() const {
+    return cRacklet::point_loop_threshold;
+  }
   /** True for no contact law or a built-in one (CoulombLaw, RegularizedCoulombLaw) */
   bool hasBuiltInContactLaw() const;
   /** Compute normal velocities in case of relative slip */

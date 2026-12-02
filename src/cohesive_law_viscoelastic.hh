@@ -77,6 +77,12 @@ protected:
   /** True when the object is exactly a CohesiveLawViscoelastic and its contact
       law, if any, is a built-in one (see CohesiveLaw) */
   bool canUpdatePointsConcurrently() const override;
+  /** A point of this law costs much more than one of CohesiveLaw (Newton
+      iterations of the viscoelastic strength): VISCO_THRESHOLD_PLACEHOLDER */
+  cRacklet::ThreadThreshold pointLoopThreshold() const override {
+    return viscoelastic_point_threshold;
+  }
+  static constexpr cRacklet::ThreadThreshold viscoelastic_point_threshold = {8192, 4096, 512};
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */

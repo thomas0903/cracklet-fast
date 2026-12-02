@@ -155,7 +155,7 @@ void CohesiveLaw::updateInterfaceConditions() {
   // parallel region, which costs a call to the runtime): for laws that
   // involve user code, small interfaces and small teams.
   if (!canUpdatePointsConcurrently() ||
-      !cRacklet::useThreads(n_points, cRacklet::point_loop_threshold)) {
+      !cRacklet::useThreads(n_points, pointLoopThreshold())) {
     updateCohesiveLaw();
     computeVelocities();
     return;

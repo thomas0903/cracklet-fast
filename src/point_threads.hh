@@ -27,8 +27,11 @@
 #define __POINT_THREADS__
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
+#include <string>
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
@@ -50,11 +53,32 @@ namespace cRacklet {
 struct ThreadThreshold {
   // on a team of two or three threads: smallest number of points
   UInt points_for_small_teams;
-  // on a team of four threads or more: smallest number of points, and
-  // smallest number of points per thread
+  // on a team of four threads or more: smallest number of points
   UInt points;
-  UInt points_per_thread;
+  // and, when idle threads sleep, smallest number of points per thread
+  UInt points_per_thread_when_threads_sleep;
 };
+
+// True when idle OpenMP threads sleep instead of spinning: with
+// OMP_WAIT_POLICY=passive, or with GOMP_SPINCOUNT=0 (GCC's runtime) or
+// KMP_BLOCKTIME=0 (LLVM's runtime). Waking sleeping threads costs about 10
+// microseconds per thread at the start of each parallel region, against a
+// few microseconds in all while they spin, so small loops only pay off on
+// threads that spin.
+inline bool idleThreadsSleep() {
+  static const bool sleep = [] {
+    auto variable = [](const char * name) {
+      const char * value = std::getenv(name);
+      std::string text = value ? value : "";
+      for (char & c : text)
+        c = std::tolower(static_cast<unsigned char>(c));
+      return text;
+    };
+    return variable("OMP_WAIT_POLICY") == "passive" || variable("GOMP_SPINCOUNT") == "0" ||
+      variable("KMP_BLOCKTIME") == "0";
+  }();
+  return sleep;
+}
 
 // The loops over the points of the time step, in SpectralModel and in the
 // cohesive laws
@@ -70,8 +94,10 @@ inline bool useThreads(UInt n_points, ThreadThreshold threshold) {
     return false;
   if (team_size < 4)
     return n_points >= threshold.points_for_small_teams;
-  return n_points >= threshold.points &&
-    n_points >= threshold.points_per_thread * team_size;
+  if (n_points < threshold.points)
+    return false;
+  return !idleThreadsSleep() ||
+    n_points >= threshold.points_per_thread_when_threads_sleep * team_size;
 #else
   (void)n_points;
   (void)threshold;
