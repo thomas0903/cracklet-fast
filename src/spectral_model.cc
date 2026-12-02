@@ -59,7 +59,7 @@ namespace {
    InterfaceLaw::min_points_for_threads), a serial loop over the points has to
    fetch the fields from the caches of the other cores: on 16 threads the
    serial displacement update took 0.20 ms per step at 256x64 points instead
-   of 0.07 ms on one thread, and the four serial transforms 1.0 ms instead of
+   of 0.07 ms on one thread, and the four serial transforms 1.1 ms instead of
    0.45 ms. A single loop left serial between threaded stages also slows the
    stages around it, so on these teams all the point loops follow one rule.
 
