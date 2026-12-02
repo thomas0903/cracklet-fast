@@ -475,7 +475,7 @@ report() {
   case $JOB_STATE in
     complete) status="complete" ;;
     check) status="check only, no measurements" ;;
-    *) status="INCOMPLETE: ${JOB_STATE:-stopped before the end} (see Failures; the table holds the runs made so far)" ;;
+    *) status="INCOMPLETE: ${JOB_STATE:-stopped before the end}; the table holds the runs made so far" ;;
   esac
   {
     echo "STATUS: $status"

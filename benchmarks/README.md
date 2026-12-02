@@ -5,7 +5,8 @@ This directory measures how fast a cRacklet build runs and checks that its resul
 - `cases/`: one program per benchmark case, plus `bench_common.hh` with the shared command line, timing, field dump and observable code
 - `run.py`: runs a matrix of case, size, thread count and repetition and writes one `results.json`
 - `compare.py`: compares two result sets for speed, memory and numerical agreement
-- `selftest_compare.py`: checks that `compare.py` catches small perturbations, NaN, missing cases and mismatched result sets
+- `selftest_compare.py`: checks that `compare.py` catches small perturbations, NaN, missing cases, mismatched result sets and a slow last fifth of the steps
+- `selftest_run.py`: checks that `run.py` starts a case with all the CPUs it was given when `OMP_PROC_BIND` is set in its own environment
 - `build_baseline.sh`: builds upstream at the pinned commit and the cases against it
 - `results/`: committed baseline results for upstream
 - `cluster/`: a job script that measures upstream against this fork on one cluster node, with or without SLURM (see `cluster/README.md`)
@@ -41,7 +42,7 @@ On a shared machine, give `run.py` a command that makes each run wait for exclus
 
 If a long run gets interrupted, rerun the same command with `--resume` to keep the successful runs already in the output directory and run only the rest. `--resume` with a higher `--reps` adds repetitions. Every resumed run is recorded as a new session in `results.json`, and `run.py` refuses to resume when the build (compiler, build type, flags, OpenMP setting, cRacklet commit) or the machine (CPU model, core counts) differs from the first session.
 
-CI runs the smoke tier of upstream and of the pull request at 1 and at 4 threads, fails when `compare.py --correctness-only` fails, and runs `selftest_compare.py` (see `.github/workflows/ci.yml`).
+CI runs the smoke tier of upstream and of the pull request at 1 and at 4 threads, fails when `compare.py --correctness-only` fails, and runs `selftest_compare.py` and `selftest_run.py` (see `.github/workflows/ci.yml`).
 
 `run.py` needs Python 3.8 or newer and nothing else. `compare.py` and `selftest_compare.py` also need numpy.
 
@@ -161,7 +162,9 @@ In the cases that pass their step count to `SpectralModel` (`asperity_3d`, `bima
 
 For each case and size, `run.py` first makes one run with `--dump` at the lowest and the highest thread count (`--dump-threads` changes that). These runs give the fields for `compare.py` and show early whether every case works. Then come the timing runs: `--reps` repetitions (default 3) of every case, size and thread count, and `--reps-top` repetitions (default 5) at the highest thread count of each case and size, where the run-to-run spread is largest. The repetitions are interleaved so that a slow drift of the machine spreads over all configurations instead of hitting one.
 
-For every run it records the wall time of the whole process from start to exit, peak RSS and CPU time from `os.wait4`, the exit code, the start time (UTC), the 1-minute load average just before the run, the machine-wide CPU time stolen by the hypervisor during the run (from `/proc/stat`), the OpenMP environment as the case saw it (inside any prefix command), and the phase times the case printed. It also checks the CPU time against the thread count: more than 1.25 CPU seconds per wall second and thread means `OMP_NUM_THREADS` did not reach the case, and for more than one thread less than max(1.5, 0.3 x threads) means the threads did not run in parallel. A run failing the check gets `cpu_check` set in `results.json` and a warning on the console. The summary gives min, median and max wall time and the largest peak RSS over the repetitions.
+For every run it records the wall time of the whole process from start to exit, peak RSS and CPU time from `os.wait4`, the exit code, the start time (UTC), the 1-minute load average just before the run, the machine-wide CPU time stolen by the hypervisor during the run (from `/proc/stat`), the OpenMP environment as the case saw it (inside any prefix command), and the phase times the case printed. It also checks the CPU time against the thread count: more than 1.25 CPU seconds per wall second and thread means `OMP_NUM_THREADS` did not reach the case, and for more than one thread less than max(1.5, 0.3 x threads) means the threads did not run in parallel. A run failing the check gets `cpu_check` set in `results.json` and a warning on the console. The summary gives min, median and max wall time, the largest peak RSS, the median CPU seconds per wall second and the CPU check flags over the repetitions.
+
+`run.py` starts every case with the CPU affinity it had itself at start-up, and reads library versions in a short-lived child process. Loading an OpenMP runtime into `run.py` with `OMP_PROC_BIND` set in its environment would pin it to one CPU, and every case started afterwards would inherit that mask and run all its threads on one core; before this was fixed that happened to any caller that exported the binding variables before starting `run.py`. `selftest_run.py` runs a 4-thread case that way in CI and fails below 1.5 CPU seconds per wall second.
 
 The output directory holds
 
