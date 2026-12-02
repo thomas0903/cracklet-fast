@@ -631,16 +631,16 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
   if (nb_pushes == std::numeric_limits<UInt>::max())
     cRacklet::error("ModalConvolutionEngine: too many pushes for the restart file format");
 
-  const bool block_start = (nb_pushes % B == 0);
-  if (block_start) {
+  const bool starts_block = (nb_pushes % B == 0);
+  if (starts_block) {
     for (auto * engine : engines)
       engine->kernels->extendTo(kernelEntriesForBlock(nb_pushes));
   }
 
   // Work in multiply-adds: the sweep (if any) plus the in-block update
-  auto work = [block_start, nb_pushes](const ModalConvolutionEngine * e, UInt mode) -> Idx {
+  auto work = [starts_block, nb_pushes](const ModalConvolutionEngine * e, UInt mode) -> Idx {
     const Idx in_block = 2 * nb_convolutions * B;
-    if (!block_start)
+    if (!starts_block)
       return in_block;
     const Idx past = std::min(nb_pushes, e->history_length[mode] - 1);
     return past * 2 * nb_convolutions * B + in_block;
@@ -649,7 +649,7 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
     e->pushMode(mode, spectra[engine_index]);
   };
   // Between block starts every mode costs the same
-  if (block_start)
+  if (starts_block)
     forEachMode(engines, work, push_mode);
   else
     forEachModeEvenly(engines, 2 * nb_convolutions * B, push_mode);
@@ -665,9 +665,13 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
 /* -------------------------------------------------------------------------- */
 void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
 
-  // nb_pushes counts the samples pushed before this one: the new sample is
-  // sample nb_pushes+1, and lane h of the current block, which started after
-  // p0 = nb_pushes-h pushes, holds the output for push p0+1+h = nb_pushes+1
+  // Samples are counted from 1, and nb_pushes samples were pushed before this
+  // one, so the new sample is sample nb_pushes+1. The current block started
+  // after block_start = nb_pushes-h pushes, and lane h holds the output of this
+  // push. The sample goes to entry h of the block buffer, or, for a mode
+  // without one, to ring entry nb_pushes mod N (sample j is always in ring
+  // entry (j-1) mod N). In output p, sample j has lag p-j. Worked example:
+  // docs/design/convolution-engine.md#a-worked-example
   const UInt N = history_length[mode];
   const UInt h = nb_pushes % B;
   const UInt block_start = nb_pushes - h;
@@ -677,10 +681,8 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
     sweepPastSamples(mode, block_start, 0);
   }
 
-  // Store sample nb_pushes+1 in entry h of the block buffer, or, for a mode
-  // without one, in entry nb_pushes mod N of the ring, over the sample
-  // nb_pushes+1-N, which no remaining output of the block needs (its lag would
-  // be at least N)
+  // In the ring the new sample overwrites sample nb_pushes+1-N, which no
+  // remaining output of the block needs (its lag would be at least N)
   Real * entry = hasBlockBuffer(mode) ? blockOf(mode) + (Idx)entry_size * h
                                       : historyOf(mode) + (Idx)entry_size * (nb_pushes % N);
   const Idx nb_modes = getNbModes();

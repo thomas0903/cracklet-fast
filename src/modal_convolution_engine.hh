@@ -108,13 +108,15 @@ class PreintegratedKernels;
  * times. The same terms as (1) are summed, in a different order, so results
  * differ from upstream at roundoff level.
  *
- * Every lane only sums the terms with a non-zero kernel weight: the lag ranges
- * are clamped per lane instead of padding the kernels with zeros. Two reasons:
+ * Every lane only reads the lags within the history length (at most N-1):
+ * the lag ranges are clamped per lane instead of padding the kernel rows with
+ * zeros past N. A kernel value within the range may itself be zero, and its
+ * term is summed like any other, as upstream does. Two reasons for the clamp:
  * the sums stay bit for bit reproducible when a restart rebuilds them from a
- * history whose oldest slots have been overwritten (below), and no 0*U term
- * can change the sign of an exact zero. In the sweep the lags valid for all
- * lanes form the vectorised main loop; the last B-1 lags, valid only for some
- * lanes, are summed lane by lane.
+ * history whose oldest slots have been overwritten (below), and no padding
+ * term 0*U can change the sign of an exact zero. In the sweep the lags valid
+ * for all lanes form the vectorised main loop; the last B-1 lags, valid only
+ * for some lanes, are summed lane by lane.
  *
  * Where the data lives
  *
@@ -253,9 +255,12 @@ private:
     const Real * k[nb_kernels];
   };
   const KernelRows & kernelRows(UInt mode) const { return kernel_rows[mode]; }
+  // History ring of a mode: N entries of entry_size values, sample j (counted
+  // from 1) in entry (j-1) mod N
   inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
   inline const Real * historyOf(UInt mode) const { return history.get() + history_offset[mode]; }
-  // Partial sum of lane l of a mode: values_per_lane values
+  // Partial sums of lane l of a mode, which hold the output of push
+  // block_start+1+l: values_per_lane values, laid out [lane][mode][value]
   inline Real * laneOf(UInt mode, UInt l) {
     return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
   }
@@ -265,6 +270,8 @@ private:
   inline bool hasBlockBuffer(UInt mode) const {
     return use_block_buffer && (history_length[mode] > block_length);
   }
+  // Block buffer of a mode: B entries of entry_size values, sample
+  // block_start+1+i in entry i
   inline Real * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
   inline const Real * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
 
