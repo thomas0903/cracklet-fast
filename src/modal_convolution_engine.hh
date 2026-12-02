@@ -118,6 +118,17 @@ class PreintegratedKernels;
  *
  * Where the data lives
  *
+ *  - Huge pages: on Linux, with the environment variable
+ *    CRACKLET_HUGE_PAGES=1 (read once, when the first engine is built; any
+ *    other value, or none, means off), the history, the partial sums and
+ *    the block buffer are advised to use transparent huge pages
+ *    (madvise(MADV_HUGEPAGE)). Off by default: on a 96-core server with
+ *    fragmented memory every huge-page fault tried compaction and fell back,
+ *    and the set-up of rough_surface_3d 1024x1024 took 16.0 s instead of
+ *    1.3 s at 16 threads (whole run 55.1 s against 39.6 s) and 13.2 s instead
+ *    of 1.2 s at 64 threads (40.2 s against 22.4 s). On a freshly booted
+ *    machine the hint gained about 0.1 to 0.2 s at one thread on the 3D
+ *    benchmark cases. Results do not depend on it.
  *  - The history ring of each mode: N entries of six values (u1, u2, u3,
  *    real and imaginary parts), sample j in entry (j-1) mod N, as upstream.
  *  - The samples of the current block: for a mode longer than a block, in

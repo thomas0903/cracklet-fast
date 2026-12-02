@@ -30,6 +30,8 @@
 #include "modal_convolution_engine.hh"
 #include "preintegrated_kernels.hh"
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -90,11 +92,25 @@ inline void project(const Real * entry, Real c, Real s, Real & re, Real & im) {
   }
 }
 
-// Ask for transparent huge pages for a large array (Linux, where they are
-// enabled in "madvise" mode): the sweep walks through hundreds of MB, and
-// 2 MB pages cut its TLB misses. Must be called before the array is touched.
+// Whether to ask for transparent huge pages: only if the environment
+// variable CRACKLET_HUGE_PAGES is 1, read once, when the first engine is
+// built (see the header).
+bool hugePagesRequested() {
+  static const bool requested = [] {
+    const char * value = std::getenv("CRACKLET_HUGE_PAGES");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+  }();
+  return requested;
+}
+
+// Ask for transparent huge pages for a large array, if requested (Linux,
+// where they are enabled in "madvise" mode): the sweep walks through hundreds
+// of MB, and 2 MB pages cut its TLB misses. Must be called before the array
+// is touched.
 inline void adviseHugePages(Real * data, Idx count) {
 #if defined(__linux__) && defined(MADV_HUGEPAGE)
+  if (!hugePagesRequested())
+    return;
   const Idx page = sysconf(_SC_PAGESIZE);
   const Idx begin = ((Idx)data + page - 1) / page * page;
   const Idx end = ((Idx)data + count * sizeof(Real)) / page * page;
