@@ -50,51 +50,19 @@
 /* -------------------------------------------------------------------------- */
 namespace {
 
-/* When the stages of the time step run on the threads of a parallel region.
+/* When the stages of the time step run on the threads of a parallel region:
+   the loops over the interface points follow the rule of the interface laws
+   (point_threads.hh), and the transforms of the two sides run side by side
+   with serial FFT plans from 4096 points, on two or three threads too.
 
-   Each stage that runs on threads splits the interface points into the same
-   blocks as the point loops of the interface laws, so that from one stage to
-   the next a thread mostly reads what it wrote itself. Once the cohesive law
-   runs on threads (teams of four or more from 4096 points, see
-   InterfaceLaw::min_points_for_threads), a serial loop over the points has to
-   fetch the fields from the caches of the other cores: on 16 threads the
-   serial displacement update took 0.20 ms per step at 256x64 points instead
-   of 0.07 ms on one thread, and the four serial transforms 1.1 ms instead of
-   0.45 ms. A single loop left serial between threaded stages also slows the
-   stages around it, so on these teams all the point loops follow one rule.
-
-   Starting a parallel region costs a few microseconds while idle threads
-   spin (the default) and about 10 microseconds per thread when they sleep
-   (OMP_WAIT_POLICY=passive), hence the minimum number of points per thread.
-   On a team of two or three threads the cohesive laws run serially, and
-   moving the fields they read into the caches of other cores slows them down
-   (0.25 ms to 0.61 ms per step at 256x64 on two threads), so only the
-   transforms run on threads there, unless the model is very large.
-
-   Median time per step of the 3D asperity case (nez = nex/4, one case
-   512x128), 16-core AMD EPYC Milan, GCC 13.3, in ms: every stage serial
-   (the code before these thresholds) / every stage on threads / the
-   thresholds below, with the default wait policy and with
-   OMP_WAIT_POLICY=passive:
-
-     points   team   default               passive
-       4096      2   0.57 / 0.70 / 0.54    0.56 / 0.69 / 0.53
-       4096      3   0.53 / 0.60 / 0.53    0.59 / 0.61 / 0.59
-       4096      4   0.61 / 0.37 / 0.37    0.68 / 0.59 / 0.57
-       4096     16   0.60 / 0.30 / 0.60    0.92 / 0.98 / 0.99 (*)
-       9216     16   1.30 / 0.60 / 0.61    1.89 / 1.27 / 1.30
-      16384      2   2.32 / 2.65 / 2.28    2.36 / 2.88 / 2.31
-      16384      3   2.14 / 2.38 / 2.11    2.22 / 2.61 / 2.30 (*)
-      16384     16   2.21 / 0.94 / 0.95    3.00 / 1.65 / 1.63
-      65536      3   11.1 / 11.5 / 10.7    11.8 / 11.0 / 10.3
-      65536     16   8.64 / 4.06 / 4.11    10.7 / 6.11 / 6.23
-     131072      3   25.3 / 23.6 / 21.5    25.3 / 23.6 / 21.4
-     262144      3   44.1 / 41.0 / 40.5    43.1 / 40.2 / 39.6
-
-   (*) Within the spread between runs, about 10% for the small models with
-   passive waiting: at 4096 points on 16 threads the thresholds run the same
-   code as the serial stages, and over five whole runs at 16384 points on
-   three threads the median went from 2.18 s to 2.10 s. */
+   Measured for #19 (16-core AMD EPYC Milan, GCC 13.3, 3D asperity case):
+   with the cohesive law on threads, the serial displacement update took
+   0.20 ms per step at 256x64 points on 16 threads instead of 0.07 ms on one
+   thread, and the four serial transforms 1.1 ms instead of 0.45 ms. The
+   transforms side by side took the step at 256x64 from 1.42 to 0.92 ms on
+   16 threads and from 1.99 to 1.48 ms on 4. On two threads at 4096 points,
+   with the rest of the step serial, the step took 0.54 ms instead of 0.57
+   by default and 0.53 ms instead of 0.56 with passive waiting. */
 using cRacklet::ThreadThreshold;
 using cRacklet::pointBlockOfThisThread;
 using cRacklet::useThreads;
