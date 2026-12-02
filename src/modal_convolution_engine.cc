@@ -106,18 +106,18 @@ inline void project(const Real * entry, Real c, Real s, Real & re, Real & im) {
   }
 }
 
-// Whether to ask for transparent huge pages: only if the environment
-// variable CRACKLET_HUGE_PAGES is 1, read once, when the first engine is
+// Whether to ask for transparent huge pages: yes unless the environment
+// variable CRACKLET_HUGE_PAGES is 0, read once, when the first engine is
 // built (see the header).
 bool hugePagesRequested() {
   static const bool requested = [] {
     const char * value = std::getenv("CRACKLET_HUGE_PAGES");
-    return value != nullptr && std::strcmp(value, "1") == 0;
+    return value == nullptr || std::strcmp(value, "0") != 0;
   }();
   return requested;
 }
 
-// Ask for transparent huge pages for a large array, if requested (Linux,
+// Ask for transparent huge pages for a large array, unless turned off (Linux,
 // where they are enabled in "madvise" mode): the sweep walks through hundreds
 // of MB, and 2 MB pages cut its TLB misses. Must be called before the array
 // is touched.
