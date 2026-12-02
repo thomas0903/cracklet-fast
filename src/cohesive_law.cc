@@ -255,51 +255,6 @@ void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
   fields.res_shr_str = res_shr_strength.data() + begin;
   
   formulation->updateInterfaceStrength(fields);
-  
-  
-  /*
-  CrackProfile * shr_opening = datas[_shear_displacement_jumps];
-  CrackProfile * nor_opening = datas[_normal_displacement_jumps];
-
-  UInt n_ele = max_nor_strength.size();
-  Real aux;
-
-  for (UInt i = 0; i < n_ele; ++i) {     
-
-    if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
-
-      nor_strength[i] = max_nor_strength[i];
-      shr_strength[i] = max_shr_strength[i];
-    }
-    
-    else {
-      
-      aux = sqrt(((*nor_opening)[i]/crit_nor_opening[i])*((*nor_opening)[i]/crit_nor_opening[i])+
-		 ((*shr_opening)[i]/crit_shr_opening[i])*((*shr_opening)[i]/crit_shr_opening[i]));
-      
-      if ((aux>=1)||(nor_strength[i]==res_nor_strength[i])||(shr_strength[i]==res_shr_strength[i])) {
-	
-	bool in_contact = ((nor_strength[i] == res_nor_strength[i])&&(cRacklet::is_negative((*nor_opening)[i])));
-	// the case of contact is handled by the associated ContactLaw
-	
-	if (!in_contact) { 
-	
-	  ind_crack[i] = 2;
-	  nor_strength[i] = res_nor_strength[i];
-	  shr_strength[i] = res_shr_strength[i];
-	}
-      }
-
-      else {
-	ind_crack[i] = 1;
-	nor_strength[i] = max_nor_strength[i] - (max_nor_strength[i]-res_nor_strength[i])*aux;
-	shr_strength[i] = max_shr_strength[i] - (max_shr_strength[i]-res_shr_strength[i])*aux;
-
-      }
-    }
-    
-  }    
-  */
 }
 
 /* -------------------------------------------------------------------------- */
