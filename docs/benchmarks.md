@@ -2,7 +2,7 @@
 
 How the speed and correctness numbers of the fork were produced, what they mean, and the results against upstream cRacklet `64520a3`. The mechanics (building, running, file formats, every option) are in [../benchmarks/README.md](../benchmarks/README.md) and are not repeated here.
 
-Status, 2 December 2026, 18:30 UTC. All code work is merged; `main` is at `23fa345`. The final official harness run of that commit started at 18:18 UTC on the benchmark machine with no other job on it. The blocks marked `FINAL-RESULTS` hold its numbers. Everything else on this page comes from measurements made before it, each named with its code state and source.
+Status, 2 December 2026, about 20:05 UTC, when the work ended. `main` is at `23fa345`. The final official harness run of that commit ran on the benchmark machine, with nothing else on it, from 18:18 to 18:59 UTC (270, 75 and 6 runs in the standard, large and xlarge tiers, none failed), and upstream was timed again on the headline rows until 19:56. The results sections give its numbers; the other sections come from earlier measurements, each named with its code state and source.
 
 ## Contents
 
@@ -11,7 +11,7 @@ Status, 2 December 2026, 18:30 UTC. All code work is merged; `main` is at `23fa3
 3. [Method](#method)
 4. [Results, standard tier](#results-standard-tier)
 5. [Results, large and xlarge tiers](#results-large-and-xlarge-tiers)
-6. [Upstream timed again in the final session](#upstream-timed-again-in-the-final-session)
+6. [Drift: upstream timed again](#drift-upstream-timed-again)
 7. [The production cases, measured in #26](#the-production-cases-measured-in-26)
 8. [Intel Ice Lake](#intel-ice-lake)
 9. [16 to 64 threads on a 96-core server](#16-to-64-threads-on-a-96-core-server)
@@ -67,20 +67,19 @@ Four of these pass their step count to the model, as their upstream programs do,
 
 ## Where the targets stand
 
-The owner's targets: at least 10x shorter end-to-end wall time than upstream at every thread count from 1 to 16, 3D first and 2D too, never slower anywhere; memory at or below upstream; results the same up to roundoff. The maintainers' answers added 32 and 64 threads on two sockets. The table gives the outcome per target from the latest measurement of each kind before the final run; the final run's tables below confirm or correct each row for the benchmark machine.
+The owner's targets: at least 10x shorter end-to-end wall time than upstream at every thread count from 1 to 16, 3D first and 2D too, never slower anywhere; memory at or below upstream; results the same up to roundoff. The maintainers' answers added 32 and 64 threads on two sockets. Rows from the final run name no source; the others give theirs.
 
 | target | outcome | source |
 |---|---|---|
-| 10x, 3D production cases, 1 to 16 threads | Met in every row measured. Standard tier: slip weakening 12.2x to 23.8x, rate and state 11.2x to 20.3x; large tier 10.1x to 18.7x; xlarge 15.7x and 14.4x. Last fifth: 10.7x to 23.0x. The lowest row is `mode2_rate_state_3d` at 512x512 on 4 threads, 10.1x. | #26, upstream and fork in one session |
+| 10x, 3D production cases, 1 to 16 threads | Met in every row. Standard tier: slip weakening 12.53x to 22.03x, rate and state 11.28x to 19.56x; large tier 10.18x to 17.00x; xlarge 16.94x and 15.29x. Last fifth of the steps: 10.77x to 20.65x. The lowest row is `mode2_rate_state_3d` at 512x512 on 4 threads, 10.18x (last fifth 10.77x). `rough_surface_3d`: 11.88x to 19.83x at every size. | final run |
 | the same on Intel | Met on a 4-core Ice Lake cloud machine at 1, 4 and 8 threads: 10.3x to 14.7x, last fifth 11.3x to 14.5x | Intel check, below |
 | 32 and 64 threads | `rough_surface_3d` 1024x1024: 12.2x at 32 threads, 11.8x at 64 with bound threads (two repetitions), on one socket of a shared server. Not measured on two sockets. | [#28](https://github.com/thomas0903/cracklet-fast/pull/28) |
-| 10x, other 3D cases | `asperity_3d` and `rough_surface_3d` at or above 10x at every thread count since the second official run (10.5x to 16.1x). Five rows of the other 3D cases were between 9.35x and 9.99x in that run, before #23 and #24: `rate_state_3d` at 1 and 2 threads, `bimaterial_3d` at 2, `asperity_restart_3d` at 8 and 16 and its output variant at 16. #24 then measured `rate_state_3d` at 11.3x and `bimaterial_3d` at 11.6x on one thread, and #23 shortened both at 2 threads. The restart rows at 8 and 16 threads had no later measurement before the final run. | second official run, #23, #24 |
-| 10x, 2D, 1 thread | Met by four of the five 2D cases: `bimaterial_2d` 11.5x, `rate_state_2d` 12.0x, `mode2_slip_weakening_2d` 13.3x, `mode2_rate_state_2d` 16.3x. Missed by `viscoelastic_2d`, 9.4x: its viscoelastic law takes 0.64 s of a 2.55 s run and is only 1.4x faster than upstream's, while the rest of the step is 12.1x faster. | #24, #26 |
-| 10x, 2D, 2 threads | The two production 2D cases passed (10.8x, 11.8x). The three older 2D cases were at 7.8x to 9.4x in the second official run, before #24 shortened their one-thread time. | #26, second official run |
-| 10x, 2D, 4 to 16 threads | Missed, and the project stopped there. Production 2D: slip weakening 8.7x, 8.2x and 6.7x at 4, 8 and 16 threads, rate and state 10.7x at 4 and 7.4x and 6.2x at 8 and 16. Older 2D cases at 16 threads after #23: about 6.5x (`viscoelastic_2d`), 6.3x (`rate_state_2d`) and 9.6x (`bimaterial_2d`). The reasons are in [The 2D cases above four threads](#the-2d-cases-above-four-threads). | #26, #23 |
-| never slower | Every case was faster than upstream at every thread count measured; the smallest factor in the second official run was 4.6x (`viscoelastic_2d` at 16 threads, before #23). | second official run |
-| memory at or below upstream | Peak RSS 0.72 to 0.88 of upstream on every case but `bimaterial_2d` (1.02, 101 against 99 MiB). Production 3D cases 0.74 to 0.75 at every grid. At 4096x4096 both codes need the 64-core request on the maintainers' nodes, so the fork lowers the memory but not the request. | second official run, #26 |
-| same results | Every field and observable of every case within the tolerances at every thread count, worst 4.2e-12 of the field maximum (`mode2_rate_state_2d` velocities after 20 000 steps); crack states (`id_crack`) identical everywhere, including the 1024x1024 slip-weakening run. Results do not depend on the thread count. They depend on the x86 instruction set at roundoff level, which upstream's did not. | #26, second official run |
+| 10x, other 3D cases | Met in all but five rows, each just under: `asperity_3d` at 512x128 on 1 thread 9.93x (10.28x from the fastest repetitions), `bimaterial_3d` at 256x256 on 1 thread 9.92x (10.04x), `asperity_restart_3d` at 8 and 16 threads 9.95x and 9.69x, `asperity_restart_3d_output` at 16 threads 9.44x. Every other row is 10.30x to 24.37x; `asperity_3d` at 256x64 is 11.18x to 12.89x. | final run |
+| 10x, 2D, 1 and 2 threads | Met by four of the five 2D cases: at one thread `bimaterial_2d` 11.54x, `rate_state_2d` 11.98x, `mode2_slip_weakening_2d` 13.18x, `mode2_rate_state_2d` 16.14x; at two threads 10.63x to 12.02x. Missed by `viscoelastic_2d`, 9.59x at one thread and 8.80x at two: its viscoelastic law takes 0.64 s of a one-thread run and is only 1.4x faster than upstream's (#24). | final run |
+| 10x, 2D, 4 to 16 threads | Missed, and the project stopped there. `mode2_slip_weakening_2d` 8.07x, 7.56x and 7.05x at 4, 8 and 16 threads; `mode2_rate_state_2d` 9.61x, 7.13x and 6.51x (last fifth 10.70x at 4); `rate_state_2d` 8.51x, 7.42x, 6.66x; `viscoelastic_2d` 8.14x, 7.16x, 7.14x; `bimaterial_2d` 9.26x and 8.41x at 4 and 8, 10.00x at 16. The reasons are in [The 2D cases above four threads](#the-2d-cases-above-four-threads). | final run |
+| never slower | Every case faster than upstream at every thread count; the smallest factor is 6.51x (`mode2_rate_state_2d` at 16 threads). | final run |
+| memory at or below upstream | Peak RSS 0.71 to 0.88 of upstream in every case except `bimaterial_2d` (1.02, 101 against 98 MiB). Production 3D cases 0.74 to 0.75 at every grid; at 1024x1024 about 16.5 GiB against 22.1 to 22.3 GiB. At 4096x4096 both codes need the 64-core request on the maintainers' nodes, so the fork lowers the memory but not the request. | final run, #26 |
+| same results | Every field and observable of every case within the tolerances at every thread count, worst 4.17e-12 of the field maximum (`mode2_rate_state_2d` velocities after 20 000 steps); 4.85e-13 in the large tier, 4.81e-14 in the xlarge tier; crack states (`id_crack`) identical everywhere, including the 1024x1024 slip-weakening run (#26). Results do not depend on the thread count. They depend on the x86 instruction set at roundoff level, which upstream's did not. | final run, #26 |
 | 32 and 64 threads on two sockets | Not measured. `benchmarks/cluster/bench_node.sh` measures it on one of the maintainers' nodes. | [What is not measured](#what-is-not-measured) |
 
 ## Method
@@ -105,25 +104,25 @@ The standard tier runs every case at 1, 2, 4, 8 and 16 threads (`rough_surface_3
 
 For every case `compare.py` compares the final fields (displacements, velocities, tractions, strengths, crack state, state variable), the binary output files of the cases that write them, and a time series of observables (crack tip position, energies, probe values, maximum velocity jumps) with upstream's. A field passes when its largest difference is at most 1e-9 of the field's largest magnitude and its relative L2 difference at most 1e-10; an observable column passes at 1e-9 of its largest magnitude. Any NaN or infinity fails. The tolerances are about three orders of magnitude above the differences measured between upstream runs at different thread counts on small grids (up to 6e-13), and a 1e-8 change in every value fails them (`selftest_compare.py`, in CI).
 
-Measured differences of `main` against upstream on the benchmark machine, identical at every thread count of a case. Every pull request merged after `1381ccb` (#23, #24, #27, #29, #30) gave results bitwise identical to the `main` it started from, so these are also the differences of `main` at `23fa345`:
+Measured differences of `main` at `23fa345` against upstream in the final run, identical at every thread count of a case and size. They are also bitwise the differences of the second official run and of #26, because every pull request merged after `1381ccb` gave results bitwise identical to the `main` it started from:
 
-| case | worst field | largest difference / field maximum | relative L2 | worst observable | source |
-|---|---|---:|---:|---:|---|
-| `mode2_slip_weakening_3d` | interface tractions | 2.3e-14 at 256x256; 2e-14 to 4e-14 at every size | 4.7e-15 | 1.9e-14 | #26, Intel check |
-| `mode2_rate_state_3d` | velocities | 4.8e-13 at 256x256, 1e-13 at 512x512 and 1024x1024 | 2.9e-14 | 5.8e-14 | #26, Intel check |
-| `rough_surface_3d` | top velocities | 2.61e-13 at 256x256, 1.64e-13 at 512x512 | 1.12e-13 | 1.62e-14 | second official run, preliminary large tier |
-| `mode2_slip_weakening_2d` | | 2e-14 to 4e-14 | | | #26 |
-| `mode2_rate_state_2d` | velocities | 4.2e-12 | | | #26 |
-| `asperity_3d` | top velocities | 8.06e-14 at 256x64, 4.85e-13 at 512x128 | 8.11e-14 | 2.03e-14 | second official run, preliminary large tier |
-| `asperity_restart_3d` | bottom velocities | 4.79e-14 | 6.41e-14 | 1.84e-14 | second official run |
-| `asperity_restart_3d_output` | normal velocity jump output file | 5.73e-14 | 5.43e-14 | 1.84e-14 | second official run |
-| `bimaterial_3d` | top velocities | 1.07e-13 at 128x128, 4.72e-14 at 256x256 | 7.13e-14 | 4.56e-15 | second official run, preliminary large tier |
-| `rate_state_3d` | bottom velocities | 5.98e-14 at 128x128, 8.8e-14 at 256x256 | 9.53e-15 | 1.61e-14 | second official run, preliminary large tier |
-| `bimaterial_2d` | top velocities | 4.63e-13 | 4.05e-13 | 3.93e-14 | second official run |
-| `rate_state_2d` | bottom velocities | 1.31e-12 | 3.96e-13 | 7.03e-13 | second official run |
-| `viscoelastic_2d` | bottom velocities | 5.34e-13 | 1.46e-13 | 9.48e-14 | second official run |
+| case | worst field | largest difference / field maximum | relative L2 | worst observable |
+|---|---|---:|---:|---:|
+| `mode2_slip_weakening_3d` | interface tractions at 256x256; bottom velocities at 512x512 and 1024x1024 | 2.25e-14 at 256x256, 1.07e-14 at 512x512, 3.43e-14 at 1024x1024 | 4.65e-15 | 1.87e-14 |
+| `mode2_rate_state_3d` | bottom velocities | 4.77e-13 at 256x256, 1.01e-13 at 512x512, 9.67e-14 at 1024x1024 | 2.92e-14 | 5.77e-14 |
+| `rough_surface_3d` | top velocities; interface tractions at 1024x1024 | 2.61e-13 at 256x256, 1.64e-13 at 512x512, 4.81e-14 at 1024x1024 | 1.12e-13 | 1.62e-14 |
+| `mode2_slip_weakening_2d` | interface tractions | 4.11e-14 | 3.27e-14 | 2.05e-14 |
+| `mode2_rate_state_2d` | bottom velocities | 4.17e-12 | 1.68e-12 | 3.21e-12 |
+| `asperity_3d` | top velocities | 8.06e-14 at 256x64, 4.85e-13 at 512x128 | 8.11e-14 | 2.03e-14 |
+| `asperity_restart_3d` | bottom velocities | 4.79e-14 | 6.41e-14 | 1.84e-14 |
+| `asperity_restart_3d_output` | normal velocity jump output file | 5.73e-14 | 5.43e-14 | 1.84e-14 |
+| `bimaterial_3d` | top velocities | 1.07e-13 at 128x128, 4.72e-14 at 256x256 | 7.13e-14 | 4.56e-15 |
+| `rate_state_3d` | bottom velocities | 5.98e-14 at 128x128, 8.8e-14 at 256x256 | 9.53e-15 | 1.61e-14 |
+| `bimaterial_2d` | top velocities | 4.63e-13 | 4.05e-13 | 3.93e-14 |
+| `rate_state_2d` | bottom velocities | 1.31e-12 | 3.96e-13 | 7.03e-13 |
+| `viscoelastic_2d` | bottom velocities | 5.34e-13 | 1.46e-13 | 9.48e-14 |
 
-Blank cells: #26 gives only the largest field difference for these cases. The crack state is identical in every case. The final run compares every dump again; its verdict is in the standard-tier block.
+Relative L2 and observable columns are those of the standard size. The crack state is identical in every case; #26 counted the elements whose crack state differs in every slip-weakening dump, including 1024x1024, and found none.
 
 ## Results, standard tier
 
@@ -145,9 +144,25 @@ Upstream baseline (committed, `benchmarks/results/upstream-standard.md`), median
 | `rate_state_2d` 256, 20001 steps | 33.59 s | 23.73 s | 15.29 s | 10.85 s | 8.88 s | 25 MiB |
 | `viscoelastic_2d` 512, 5000 steps | 23.97 s | 14.76 s | 9.75 s | 6.21 s | 4.89 s | 73 MiB |
 
-<!-- FINAL-RESULTS:standard -->
-Fork, final official run of `main` at `23fa345` (2 December 2026, from 18:18 UTC), median wall time and speedup over the upstream baseline above.
-<!-- /FINAL-RESULTS:standard -->
+Fork, final official run of `main` at `23fa345` on the benchmark machine with nothing else running, 2 December 2026 from 18:18 UTC: median wall time and speedup over the committed upstream baseline above, three repetitions and five at 16 threads. An asterisk marks a speedup below 10x. "Last fifth" is the speedup of the last fifth of the steps, for the production cases.
+
+| case | size | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads | last fifth, 1 / 2 / 4 / 8 / 16 | peak RSS MiB, upstream / fork |
+|---|---|---|---|---|---|---|---|---|
+| `mode2_slip_weakening_3d` | 256x256, 1000 steps | 25.45 s, 12.53x | 14.53 s, 12.64x | 7.70 s, 14.65x | 4.52 s, 17.57x | 3.15 s, 22.03x | 12.88x / 13.74x / 14.55x / 16.29x / 20.65x | 1448 / 1076 |
+| `mode2_rate_state_3d` | 256x256, 1000 steps | 29.37 s, 11.28x | 15.81 s, 12.01x | 8.84 s, 13.42x | 5.28 s, 16.25x | 3.75 s, 19.56x | 12.18x / 12.79x / 14.39x / 16.44x / 19.82x | 1448 / 1076 |
+| `rough_surface_3d` | 256x256, 2000 steps | 55.80 s, 12.32x |  | 16.60 s, 14.37x |  | 6.76 s, 19.83x |  | 1458 / 1077 |
+| `mode2_slip_weakening_2d` | 1024, 5000 steps | 2.36 s, 13.18x | 1.64 s, 11.42x | 1.48 s, 8.07x * | 1.17 s, 7.56x * | 0.98 s, 7.05x * | 13.68x / 12.03x / 8.56x / 7.58x / 7.34x | 82 / 72 |
+| `mode2_rate_state_2d` | 512, 20 000 steps | 4.66 s, 16.14x | 3.81 s, 12.02x | 3.27 s, 9.61x * | 2.80 s, 7.13x * | 2.39 s, 6.51x * | 18.76x / 13.63x / 10.70x / 7.62x / 6.73x | 45 / 39 |
+| `asperity_3d` | 256x64, 600 steps | 3.01 s, 12.89x | 1.89 s, 12.46x | 1.28 s, 11.83x | 0.96 s, 11.18x | 0.77 s, 12.15x |  | 309 / 262 |
+| `asperity_restart_3d` | 256x64, 400 steps | 3.63 s, 12.74x | 2.30 s, 12.31x | 1.61 s, 11.22x | 1.31 s, 9.95x * | 1.11 s, 9.69x * |  | 376 / 286 |
+| `asperity_restart_3d_output` | 256x64, 400 steps | 3.69 s, 12.72x |  | 1.65 s, 11.07x |  | 1.13 s, 9.44x * |  | 376 / 286 |
+| `bimaterial_3d` | 128x128, 400 steps | 2.05 s, 11.49x | 1.26 s, 11.60x | 0.90 s, 10.83x | 0.64 s, 11.59x | 0.52 s, 12.79x |  | 289 / 233 |
+| `rate_state_3d` | 128x128, 400 steps | 3.02 s, 11.45x | 1.70 s, 12.80x | 1.11 s, 12.93x | 0.73 s, 15.14x | 0.56 s, 17.78x |  | 481 / 345 |
+| `bimaterial_2d` | 2048, 3500 steps | 3.27 s, 11.54x | 2.03 s, 10.96x | 1.47 s, 9.26x * | 1.16 s, 8.41x * | 0.96 s, 10.00x |  | 99 / 101 |
+| `rate_state_2d` | 256, 20 001 steps | 2.80 s, 11.98x | 2.23 s, 10.63x | 1.80 s, 8.51x * | 1.46 s, 7.42x * | 1.33 s, 6.66x * |  | 25 / 22 |
+| `viscoelastic_2d` | 512, 5000 steps | 2.50 s, 9.59x * | 1.68 s, 8.80x * | 1.20 s, 8.14x * | 0.87 s, 7.16x * | 0.69 s, 7.14x * |  | 73 / 64 |
+
+`compare.py` verdict: correctness PASS on every case at every thread count, timing FAIL on the 19 rows marked, and "different sessions", because the upstream baseline was recorded on 1 and 2 December on the same machine; the next section but one gives upstream timed again in the final session. The field differences are bitwise those of the table under [Correctness tolerances and measured differences](#correctness-tolerances-and-measured-differences), identical at every thread count of a case; for the two production 2D cases the worst are `mode2_rate_state_2d` bottom velocities 4.17e-12 (relative L2 1.68e-12, worst observable 3.21e-12) and `mode2_slip_weakening_2d` interface tractions 4.11e-14 (3.27e-14, 2.05e-14). Two of the rows below 10x pass when computed from the fastest repetitions (`asperity_restart_3d` at 8 threads 10.20x, `asperity_restart_3d_output` at 16 threads 10.02x).
 
 ## Results, large and xlarge tiers
 
@@ -165,23 +180,47 @@ Upstream baseline (committed, `benchmarks/results/upstream-large.md` and `upstre
 | xlarge: `mode2_rate_state_3d` 1024x1024, 400 steps | | | | | 442.18 s | 22605 MiB |
 | xlarge: `rough_surface_3d` 1024x1024, 1000 steps | | | | | 938.22 s | 22871 MiB |
 
-<!-- FINAL-RESULTS:large -->
-Fork, large tier of the final official run of `main` at `23fa345`.
-<!-- /FINAL-RESULTS:large -->
+Fork, large tier of the final official run of `main` at `23fa345`, three repetitions, field dumps at the lowest and highest thread count:
 
-<!-- FINAL-RESULTS:xlarge -->
-Fork, xlarge tier of the final official run of `main` at `23fa345`, one run per case.
-<!-- /FINAL-RESULTS:xlarge -->
+| case | size | 1 thread | 2 threads | 4 threads | 8 threads | 16 threads | last fifth | peak RSS MiB, upstream / fork |
+|---|---|---|---|---|---|---|---|---|
+| `mode2_slip_weakening_3d` | 512x512, 500 steps |  |  | 17.05 s, 11.38x |  | 7.59 s, 17.00x | 11.02x at 4, 15.35x at 16 | 5688 / 4241 |
+| `mode2_rate_state_3d` | 512x512, 500 steps |  |  | 20.25 s, 10.18x |  | 9.20 s, 15.29x | 10.77x at 4, 15.39x at 16 | 5687 / 4247 |
+| `rough_surface_3d` | 512x512, 2000 steps |  |  | 75.59 s, 11.88x |  | 32.83 s, 14.27x |  | 5780 / 4253 |
+| `asperity_3d` | 512x128, 600 steps | 15.54 s, 9.93x * | 8.89 s, 10.30x | 4.93 s, 11.90x | 3.10 s, 13.71x | 2.18 s, 17.74x |  | 1205 / 1010 |
+| `bimaterial_3d` | 256x256, 400 steps | 9.48 s, 9.92x * | 5.39 s, 10.54x | 3.06 s, 12.19x | 1.85 s, 15.25x | 1.38 s, 18.63x |  | 1124 / 894 |
+| `rate_state_3d` | 256x256, 400 steps | 13.11 s, 10.56x | 7.14 s, 11.55x | 4.00 s, 13.66x | 2.29 s, 18.26x | 1.59 s, 24.37x |  | 1886 / 1342 |
 
-The 3D speedup at 16 threads fell as the grid grew in #26 (slip weakening 23.8x, 18.7x and 15.7x at 256x256, 512x512 and 1024x1024; last fifth 23.0x, 16.6x, 14.6x). Upstream's time per point and step stayed flat (1.18, 1.12 and 1.13 µs over the last fifth), the fork's grew (0.051, 0.068 and 0.077 µs). At 1024x1024 the fork spent 29% of its samples in the engine's lane completion and 22% in the sweep, the work that touches every mode on every step. The speedup at 4096x4096 is therefore likely below the 1024x1024 figure; only a run on a large node can say by how much.
+`compare.py` verdict: correctness PASS (worst field 4.85e-13 of its maximum, `asperity_3d` 512x128 top velocities), timing FAIL on the two one-thread rows marked, "different sessions". Both are within 1% of 10x and pass when computed from the fastest repetitions (`asperity_3d` 10.28x, `bimaterial_3d` 10.04x).
 
-## Upstream timed again in the final session
+Fork, xlarge tier of the final official run, one run per case:
+
+| case | size | 16 threads | last fifth | peak RSS MiB, upstream / fork |
+|---|---|---|---|---|
+| `mode2_slip_weakening_3d` | 1024x1024, 400 steps | 23.87 s, 16.94x | 15.67x | 22609 / 16855 |
+| `mode2_rate_state_3d` | 1024x1024, 400 steps | 28.93 s, 15.29x | 16.95x | 22605 / 16881 |
+| `rough_surface_3d` | 1024x1024, 1000 steps | 64.68 s, 14.50x |  | 22871 / 16884 |
+
+`compare.py` verdict: timing PASS ("different sessions"), correctness PASS (worst field 4.81e-14, `rough_surface_3d` interface tractions).
+
+At 16 threads the 3D production speedup fell from 256x256 to 512x512 and stayed level at 1024x1024: slip weakening 22.03x, 17.00x and 16.94x (last fifth 20.65x, 15.35x, 15.67x), rate and state 19.56x, 15.29x and 15.29x (last fifth 19.82x, 15.39x, 16.95x). #26 measured why the speedup falls with the grid: upstream's time per point and step stays flat (1.18, 1.12 and 1.13 µs over the last fifth of slip weakening at 16 threads), while the fork's grows (0.051, 0.068 and 0.077 µs). At 1024x1024 the fork spent 29% of its samples in the engine's lane completion and 22% in the sweep, the work that touches every mode on every step. The speedup at 4096x4096 may therefore be lower than at 1024x1024; only a run on a large node can say.
+
+## Drift: upstream timed again
 
 The committed upstream baseline is from 1 and 2 December. A virtual machine can drift between sessions (other tenants, host changes), so the final session timed upstream once more on the headline rows: `asperity_3d`, `rough_surface_3d`, `mode2_slip_weakening_3d` and `mode2_rate_state_3d` at the standard size, at 1 and 16 threads, one repetition each. A ratio near 1 means the speedups above, computed against the committed baseline, hold for the final session.
 
-<!-- FINAL-RESULTS:drift -->
-Upstream in the final session against the committed baseline.
-<!-- /FINAL-RESULTS:drift -->
+| case | size | threads | committed baseline | final session | final / baseline |
+|---|---|---:|---:|---:|---:|
+| `asperity_3d` | 256x64, 600 steps | 1 | 38.86 s | 37.92 s | 0.98 |
+| | | 16 | 9.41 s | 10.19 s | 1.08 |
+| `rough_surface_3d` | 256x256, 2000 steps | 1 | 687.48 s | 700.97 s | 1.02 |
+| | | 16 | 133.97 s | 148.47 s | 1.11 |
+| `mode2_slip_weakening_3d` | 256x256, 1000 steps | 1 | 318.80 s | 318.02 s | 1.00 |
+| | | 16 | 69.37 s | 71.84 s | 1.04 |
+| `mode2_rate_state_3d` | 256x256, 1000 steps | 1 | 331.25 s | 327.13 s | 0.99 |
+| | | 16 | 73.32 s | 77.42 s | 1.06 |
+
+Upstream, one timed run per row, 19:00 to 19:56 UTC, same machine and build as the baseline. At one thread upstream was within 2% of the baseline. At 16 threads it was 4 to 11% slower in the final session, so the speedups above, computed against the committed baseline, are if anything on the low side at 16 threads. One run per row supports no more than that.
 
 ## The production cases, measured in #26
 
@@ -284,6 +323,8 @@ At 4096x4096 neither code fits the 32-core request (224 GB). The fork would need
 `bimaterial_2d` is the one case where the fork uses more memory than upstream (101 against 99 MiB, 2%); the cause was not investigated.
 
 ## The 2D cases above four threads
+
+In the final run the five 2D cases ran 6.51x to 9.61x faster than upstream at 4, 8 and 16 threads, with one exception, `bimaterial_2d` at 16 threads at 10.00x. `viscoelastic_2d` also misses at one and two threads (9.59x and 8.80x), for another reason: its viscoelastic law is only 1.4x faster than upstream's and takes a quarter of a one-thread run (#24).
 
 A 2D step of the fork takes 70 to 230 µs at 16 threads over a few hundred modes. Each parallel region leaves a few microseconds of work per thread, about what starting the region and its closing barrier cost, so every further region loses time instead of saving it. Profiles at 16 threads found 72 to 84% of the CPU samples in threads waiting in the OpenMP runtime; on the production 2D cases 51% (slip weakening, 4 threads), 69% (rate and state, 8 threads) and 81 to 83% (both, 16 threads), against 16 to 42% for upstream, whose steps are six to nine times longer. Upstream scales well there (`viscoelastic_2d` 24.0 s on one thread, 4.9 s on 16) because its per-step convolution was expensive enough to share; the fork's is not.
 

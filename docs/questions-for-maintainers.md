@@ -20,7 +20,7 @@ What it changed: nothing in the code. The fork's choice stands, and [compatibili
 
 ### 2. Roundoff-level and CPU-dependent differences
 
-Observed: the convolution engine sums upstream's terms in a different order. Results differ from upstream by up to 4.1e-13 of the field scale on the upstream tests and 4.2e-12 on a 20 000-step rate-and-state run; the printed test output and crack states are unchanged. On x86 one binary also gives roundoff-level differences between machines with and without AVX2 (1.1e-13 after 600 steps of a 256x64 case), because the sweep is compiled for both and picked at load time. Upstream gave the same bits on every x86-64 machine. Both are explained in [design/convolution-engine.md](design/convolution-engine.md).
+Observed: the convolution engine sums upstream's terms in a different order. Results differ from upstream by up to 4.1e-13 of the field scale on the upstream tests and 4.17e-12 on a 20 000-step rate-and-state run; the printed test output and crack states are unchanged. On x86 one binary also gives roundoff-level differences between machines with and without AVX2 (1.1e-13 after 600 steps of a 256x64 case), because the sweep is compiled for both and picked at load time. Upstream gave the same bits on every x86-64 machine. Both are explained in [design/convolution-engine.md](design/convolution-engine.md).
 
 Answer: differences of about 1e-12 relative, with identical verification outputs, are accepted.
 

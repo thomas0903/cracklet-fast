@@ -60,12 +60,12 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 1368" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="process-timeline-title process-timeline-desc">
         <title id="process-timeline-title">Phases of the work, 1 and 2 December 2026</title>
-        <desc id="process-timeline-desc">Timeline in UTC from 10:50 on 1 December to 18:30 on 2 December: preparation, the first wave of bitwise-identical changes, the benchmark harness and the convolution engine with its 3.5-hour stall and its reviews, the second and third waves, the work after the maintainers' answers (zero-input skipping, the AVX-512 check, the production cases and cluster script, the many-thread measurements, the huge-page switch), the measurement runs including the final official run started at 18:18, and the documentation, with the main milestones.</desc>
+        <desc id="process-timeline-desc">Timeline in UTC from 10:50 on 1 December to 20:05 on 2 December: preparation, the first wave of bitwise-identical changes, the benchmark harness and the convolution engine with its 3.5-hour stall and its reviews, the second and third waves, the work after the maintainers' answers (zero-input skipping, the AVX-512 check, the production cases and cluster script, the many-thread measurements, the huge-page switch), the measurement runs including the final official run started at 18:18, and the documentation, with the main milestones.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         </defs>
         <rect width="100%" height="100%" fill="#f5f5f5"/>
-<!-- Time of writing: the dashed line and label STATUS 18:30 (x = 344 + 27 px per hour after 10:00 on 1 December) and the ends of the two running bars. -->
+<!-- End of the work: the dashed line and label END 20:05 (x = 344 + 27 px per hour after 10:00 on 1 December). -->
 <text x="344" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">10:00</text>
 <line x1="344" y1="44" x2="344" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
 <text x="398" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">12:00</text>
@@ -134,7 +134,7 @@
 <line x1="934" y1="52" x2="934" y2="1292" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
 <line x1="978.5" y1="52" x2="978.5" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
 <line x1="1176.5" y1="52" x2="1176.5" y2="1292" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
-<line x1="1221.5" y1="52" x2="1221.5" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="1264.2" y1="52" x2="1264.2" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
 <rect x="447.5" y="1276" width="80" height="12" rx="2" fill="#f5f5f5"/>
 <text x="487.5" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MAIN VERIFIED</text>
 <rect x="745" y="1276" width="44" height="12" rx="2" fill="#f5f5f5"/>
@@ -150,7 +150,7 @@
 <rect x="1136.5" y="1292" width="80" height="12" rx="2" fill="#f5f5f5"/>
 <text x="1176.5" y="1301" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HUGE PAGES ON</text>
 <rect x="1185.5" y="1276" width="72" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1221.5" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">STATUS 18:30</text>
+<text x="1264.2" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end" letter-spacing="0.06em">END 20:05</text>
 <text x="32" y="94" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Questions to the owner</text>
 <rect x="366.5" y="80" width="8.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="126" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Baseline and profiling</text>
@@ -205,8 +205,7 @@
 <text x="32" y="1054" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Intel check of the production cases</text>
 <rect x="1132.4" y="1040" width="31.5" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="1086" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Final official run</text>
-<rect x="1216.1" y="1072" width="5.4" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<path d="M1224.5,1076 L1232.5,1082 L1224.5,1088 Z" fill="#4f5d75"/>
+<rect x="1216.1" y="1072" width="44.1" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="1150" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Process docs (PR 11)</text>
 <rect x="509.6" y="1136" width="11.7" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="1182" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Technical docs (PR 22)</text>
@@ -214,8 +213,7 @@
 <text x="32" y="1214" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Process docs to 10:00 (PR 25)</text>
 <rect x="978.5" y="1200" width="11.7" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="1246" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Final documentation pass</text>
-<rect x="1216.1" y="1232" width="5.4" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<path d="M1224.5,1236 L1232.5,1242 L1224.5,1248 Z" fill="#4f5d75"/>
+<rect x="1217.0" y="1232" width="47.2" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <line x1="32" y1="1324" x2="1248" y2="1324" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
 <text x="32" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 <rect x="112" y="1335" width="28" height="12" rx="3" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
@@ -226,8 +224,6 @@
 <text x="493" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">convolution engine</text>
 <rect x="618" y="1335" width="28" height="12" rx="3" fill="#f5f5f5" stroke="#bf4520" stroke-width="1" stroke-dasharray="3,3"/>
 <text x="658" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">agent stalled</text>
-<path d="M757,1335 L765,1341 L757,1347 Z" fill="#4f5d75"/>
-<text x="777" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">still running</text>
       </svg>
     </div>
   </div>
