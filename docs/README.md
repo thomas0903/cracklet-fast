@@ -16,6 +16,12 @@ cracklet-fast is a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) (ups
 
 [compatibility.md](compatibility.md) lists what is compatible with upstream cRacklet and what differs, with the pull request behind each difference, and how the guards in `tests/compat/` check it.
 
+## Technical documentation
+
+| Document | Contents |
+|---|---|
+| [design/fft.md](design/fft.md) | How the FFTs of the interface fields are computed, why the results do not depend on the thread count, and the measurements behind the choices |
+
 ## Technical documentation (not yet written)
 
 | Planned document | Contents |

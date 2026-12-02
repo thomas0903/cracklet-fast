@@ -125,7 +125,7 @@ endif()
 if(CRACKLET_MULTI_THREADED)
   # PUBLIC so that everything including the cRacklet headers (tests, examples,
   # the Python module and downstream projects) is compiled with OpenMP as well
-  target_link_libraries(cRacklet PUBLIC ${FFTW_OPENMP_LIBRARY} OpenMP::OpenMP_CXX)
+  target_link_libraries(cRacklet PUBLIC OpenMP::OpenMP_CXX)
   target_compile_definitions(cRacklet PUBLIC CRACKLET_USE_OPENMP)
 endif()
 
