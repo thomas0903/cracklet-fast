@@ -77,12 +77,24 @@ protected:
   /** True when the object is exactly a CohesiveLawViscoelastic and its contact
       law, if any, is a built-in one (see CohesiveLaw) */
   bool canUpdatePointsConcurrently() const override;
-  /** A point of this law costs much more than one of CohesiveLaw (Newton
-      iterations of the viscoelastic strength): VISCO_THRESHOLD_PLACEHOLDER */
+  /** A point of this law costs about 270 ns (Newton iterations of the
+      viscoelastic strength), 25 times a point of CohesiveLaw, so its loops
+      pay off on threads from much smaller interfaces. Solve time of the
+      viscoelastic_2d benchmark case (512 points, 5000 steps), median of
+      three runs on a 16-core AMD EPYC Milan, law serial / on threads, in s:
+
+        threads   default        OMP_WAIT_POLICY=passive
+        2         1.81 / 1.73    1.81 / 1.76
+        3         1.55 / 1.43    2.26 / 1.57
+        4         1.39 / 1.22    2.13 / 1.38
+        8         1.16 / 0.88    1.64 / 1.11
+        16        1.09 / 0.75    1.52 / 1.32
+
+      Smaller interfaces were not measured and stay serial. */
   cRacklet::ThreadThreshold pointLoopThreshold() const override {
     return viscoelastic_point_threshold;
   }
-  static constexpr cRacklet::ThreadThreshold viscoelastic_point_threshold = {8192, 4096, 512};
+  static constexpr cRacklet::ThreadThreshold viscoelastic_point_threshold = {512, 512, 0};
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */
