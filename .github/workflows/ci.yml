@@ -1,4 +1,4 @@
-# Build and test cRacklet on every pull request and on every push to main.
+# Build and test cRacklet on every pull request that is ready for review.
 # The macOS jobs run once a week and on manual runs.
 #
 # Jobs on pull requests (they run in parallel):
@@ -19,9 +19,12 @@
 name: CI
 
 on:
+  # Draft pull requests are not built: mark a pull request ready for review to
+  # get the checks. There is no run on pushes to main either, because every
+  # change reaches main through a pull request whose merge result was already
+  # built here. The weekly run covers main with the full sanitizer job.
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * 1'
@@ -61,6 +64,7 @@ env:
 
 jobs:
   linux-gcc:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     # Threading bugs are the likeliest regressions from optimisation work, so
     # the whole suite runs once with 1 and once with 4 OpenMP threads per
     # test. The two runs are separate jobs so they run in parallel.
@@ -179,6 +183,7 @@ jobs:
         run: ccache --show-stats || true
 
   linux-clang:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Linux clang, no OpenMP, warnings
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -244,6 +249,7 @@ jobs:
         run: ccache --show-stats || true
 
   sanitizers:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Linux ASan and UBSan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -311,7 +317,7 @@ jobs:
         #   test_constant_speed_writing_time_ctrl / _space_ctrl: the regularized
         #     R&S formulation and the constant-speed driver have no shorter
         #     test, so pull requests do not sanitize them.
-        # Pushes to main run every test, and linux-gcc runs every test without
+        # The weekly and manual runs sanitize every test, and linux-gcc runs every test without
         # sanitizers on pull requests too.
         working-directory: build
         env:
