@@ -32,6 +32,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "rate_and_state_law.hh"
+#include "point_threads_internal.hh"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -221,8 +222,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
   UInt n_ele = D.size();
 
   const NewtonConstants newton = {accoust / (2 * sigma_0), 2 * sigma_0};
-  const bool use_threads =
-      useThreadsFor(n_ele, min_elements_for_small_teams, min_elements_for_threads);
+  const bool use_threads = cRacklet::internal::useThreads(n_ele, element_loop_threshold);
 
   // With threads, the elements are first solved in parallel without printing
   // anything. An element is solved from its own fields only and writes only
@@ -235,13 +235,19 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
   if (use_threads) {
     slip_rate.resize(n_ele);
     needs_report.assign(n_ele, 0);
+    // Each thread takes the same block of elements as in the other point
+    // loops of the time step (see point_threads.hh)
 #if defined (_OPENMP)
-#pragma omp parallel for schedule(static)
+#pragma omp parallel
 #endif
-    for (UInt i = 0; i < n_ele; ++i) {
-      bool report_needed = false;
-      slip_rate[i] = computeNextSlipRate<false>(i, newton, report_needed);
-      needs_report[i] = report_needed;
+    {
+      UInt begin, end;
+      cRacklet::internal::pointBlockOfThisThread(n_ele, begin, end);
+      for (UInt i = begin; i < end; ++i) {
+        bool report_needed = false;
+        slip_rate[i] = computeNextSlipRate<false>(i, newton, report_needed);
+        needs_report[i] = report_needed;
+      }
     }
   }
 
@@ -438,38 +444,44 @@ void RateAndStateLaw::updateInterfaceConditions() {
   // Lowest index of an element that failed in the current pass, n_ele if none
   UInt first_failed_element = n_ele;
   bool pass_succeeded = false;
+  // The same for the block of each thread
+  std::vector<UInt> first_failed_in_blocks(cRacklet::internal::maxTeamSize(), n_ele);
 
 #if defined (_OPENMP)
-#pragma omp parallel if (useThreadsFor(n_ele, min_elements_for_small_teams, min_elements_for_threads))
+#pragma omp parallel if (cRacklet::internal::useThreads(n_ele, element_loop_threshold))
 #endif
   {
     // Outer loop: refine the internal time step over the entire interface
     // until the state variable stays positive at every element.
+    // Each thread takes the same block of elements as in the other point
+    // loops of the time step (see point_threads.hh)
+    UInt begin, end;
+    cRacklet::internal::pointBlockOfThisThread(n_ele, begin, end);
+
     while (!pass_succeeded) {
 
-      // Each thread keeps the lowest failed element of its own share in its
-      // copy of first_failed_element; the copies are combined at the end of
-      // the loop. The minimum of integers does not depend on the order in
-      // which the copies are combined.
-#if defined (_OPENMP)
-#pragma omp for schedule(static) reduction(min : first_failed_element)
-#endif
-      for (UInt element_idx = 0; element_idx < n_ele; ++element_idx) {
-        // An element after a failed one cannot change the outcome of the pass
-        if (element_idx > first_failed_element)
-          continue;
+      // Each thread finds the lowest failed element of its own block; one
+      // thread takes the lowest of all below.
+      UInt first_failed_in_block = n_ele;
+      for (UInt element_idx = begin; element_idx < end; ++element_idx) {
         long double failed_state = 0.;
         Real failed_slip_rate = 0.;
         if (updateElement<false>(element_idx, nb_t_stp, sub_delta_t, newton,
                                  failed_state, failed_slip_rate) !=
-            ElementUpdate::converged)
-          first_failed_element = element_idx;
+            ElementUpdate::converged) {
+          // An element after a failed one cannot change the outcome of the pass
+          first_failed_in_block = element_idx;
+          break;
+        }
       }
-
+      first_failed_in_blocks[cRacklet::internal::threadNumber()] = first_failed_in_block;
 #if defined (_OPENMP)
+#pragma omp barrier
 #pragma omp single
 #endif
       {
+        for (UInt thread = 0; thread < cRacklet::internal::teamSize(); ++thread)
+          first_failed_element = std::min(first_failed_element, first_failed_in_blocks[thread]);
         if (first_failed_element == n_ele) {
           pass_succeeded = true;
         } else {
@@ -501,10 +513,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
       // nb_t_stp and first_failed_element visible to every thread.
     }
 
-#if defined (_OPENMP)
-#pragma omp for schedule(static)
-#endif
-    for (UInt element_idx = 0; element_idx < n_ele; ++element_idx)
+    for (UInt element_idx = begin; element_idx < end; ++element_idx)
       phi[element_idx] = phi_after_step[element_idx];
   }
 }

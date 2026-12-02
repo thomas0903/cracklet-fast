@@ -83,8 +83,9 @@ Additions:
 | `namespace cRacklet::text_output`: `formatValue` (two overloads), `streamMatchesFormatValue`, `max_value_chars` | #9 |
 | Protected in `Dumper`: `forFieldData`, `dumpValues`, nested class `ChunkWriter`, `output_chunk_size` | #9 |
 | Protected virtual in `CohesiveLaw`, overridden in `CohesiveLawViscoelastic`: `updateStrengthOfPoints`, `computeVelocitiesOfPoints`, `canUpdatePointsConcurrently`; protected `hasBuiltInContactLaw` | #12 |
-| Protected static in `InterfaceLaw`: `min_points_for_threads`, `getPointBlockOfThisThread` | #12 |
+| Protected static in `InterfaceLaw`: `min_points_for_threads`, `getPointBlockOfThisThread` (both removed again in #23; never in upstream) | #12 |
 | `UInt CrackProfile::getFFTThreads() const`; user-declared copy and move constructors and assignments of `CrackProfile` | #15 |
+| Installed header `point_threads.hh`: `struct cRacklet::ThreadThreshold`, `cRacklet::point_loop_threshold`; protected virtual `CohesiveLaw::pointLoopThreshold()`, overridden in `CohesiveLawViscoelastic`; protected static `CohesiveLawViscoelastic::viscoelastic_point_threshold` and `RateAndStateLaw::element_loop_threshold` | #23 |
 
 Additions are source compatible, except in three unlikely cases:
 
@@ -96,7 +97,9 @@ Additions are source compatible, except in three unlikely cases:
 - A user subclass of `Dumper` that declares members named `forFieldData`,
   `dumpValues`, `ChunkWriter` or `output_chunk_size` would hide the new ones.
 - A user subclass of `CohesiveLaw` or `InterfaceLaw` that declares members
-  with the names added in #12 would hide or override them.
+  with the names added in #12 or #23 would hide or override them. A user
+  subclass of `CohesiveLaw` that defines `pointLoopThreshold()` changes
+  nothing: user subclasses always update their points on one thread.
 
 User formulations keep working as before. `CohesiveFormulation::updateInterfaceStrength`
 calls the per-point method `updateStrengthAndIdCrack` through a virtual call
@@ -382,7 +385,7 @@ needed only a compiler that accepts `-fopenmp` at link time.
   `RateAndStateLaw` run on the OpenMP threads: the cohesive laws on teams of four threads or
   more from 4096 interface points on, the rate and state law from 256
   elements on teams of four or more and from 1024 elements on teams of two or
-  three. Smaller interfaces and teams run serially as before. Results,
+  three. #23 changed these thresholds (see there). Smaller interfaces and teams run serially as before. Results,
   output files, warnings and error messages are bitwise identical to the serial
   code at every thread count.
 - A law that involves user code keeps its update on one thread: a user
@@ -487,6 +490,67 @@ still 27% below upstream).
   bitwise results for this case (all 1445 comparisons above) compared two
   builds reading the same wrong bytes. The driver now pauses a 2D model, and
   the case checks the import it was meant to check.
+#23 One threading rule for the laws and the time step.
+- The point loops of `SpectralModel` and of `CohesiveLaw` use threads from
+  8192 interface points on teams of two or three threads and from 4096
+  points on teams of four or more (`cRacklet::point_loop_threshold` in
+  `point_threads.hh`). `CohesiveLawViscoelastic` uses threads from 512
+  points on any team of two or more; `RateAndStateLaw` keeps 1024 elements on
+  two or three threads and 256 on four or more. Results are bitwise those of
+  the serial code at every thread count, as before.
+- When idle OpenMP threads sleep, a team of four threads or more also needs
+  512 points per thread for the cohesive and model loops and 64 elements per
+  thread for the rate and state law. The library reads this from the
+  environment, once, at the first loop that needs to know, with case and
+  surrounding blanks ignored: `OMP_WAIT_POLICY=passive`, `GOMP_SPINCOUNT=0`
+  (GCC's runtime), or `KMP_BLOCKTIME=0`, also written `0ms`, `0us` or `0s`
+  (LLVM's runtime). It is the only setting the library reads from the
+  environment for its own decisions. It changes which thread computes which
+  point, so it changes the speed, never the results.
+- Not detected: a program that calls `kmp_set_blocktime()`, a variable
+  changed after the first time step, the shorter spinning of GCC's runtime
+  when there are more threads than CPUs, and threads that fall asleep after
+  spinning for a while because a program leaves long gaps between time
+  steps. Such runs get the rule for spinning threads, which costs speed only.
+  To get the other rule on purpose, set `OMP_WAIT_POLICY` before the program
+  starts: `passive` gives the rule for sleeping threads, anything else (or
+  nothing) the rule for spinning ones. The variable changes the OpenMP
+  runtime's behaviour as well, which is what the rule follows.
+- The measurement behind the per-thread minimum, on 16 threads, 16-core AMD
+  EPYC Milan, GCC 13.3. The PR's author, 3D asperity case at 128x32 (4096
+  points), median of five runs, per-step median and whole time loop, with
+  the minimum / without it: with sleeping threads 0.76 / 1.04 ms per step
+  over 400 steps and 0.85 / 1.04 ms over 2000 steps, whole loop 2.09 / 2.36 s
+  over 2000 steps; with spinning threads the minimum does not apply and both
+  give 0.29 ms per step. The reviewer's spot check, solve time in s, the rule
+  as it is / the other choice: `asperity_3d` 128x32 with spinning threads
+  1.20 against 1.76 with the minimum forced, with sleeping threads 3.13
+  against 3.32 with the minimum skipped; `rate_state_2d` 1.35 against 1.62
+  with spinning threads, 2.62 against 5.21 with sleeping threads.
+- The two measurements of the minimum with sleeping threads agree once the
+  run length is taken into account. Skipping the minimum adds 0.2 to 0.3 ms
+  to every step: all the threads are woken in four more regions (stage
+  timers: +0.08 ms in the displacement update, +0.13 ms in the law with the
+  velocity jumps, +0.09 ms in the end-of-step jump fields). The block sweep of the convolution engine every 16
+  steps grows with the histories and makes longer runs slower per step on
+  average, so the same extra cost weighs less: the median step of a short
+  run goes from 0.76 to 1.04 ms (+37%), a 2000-step loop from 2.09 to 2.36 s
+  (+13%), and the reviewer's longer solve from 3.13 to 3.32 s (+6%). The
+  numbers above are the ones to use. An earlier figure from the PR,
+  1.13 against 0.77 ms per step, came from an intermediate build that also
+  ran the energy integrators in the jump-field region (one more barrier,
+  removed before the PR was finished) and should not be used.
+- Not installed: `point_threads_internal.hh` with the decision and the block
+  split (`cRacklet::internal`). The protected `InterfaceLaw::useThreadsFor`
+  and `getPointBlockOfThisThread`, and the constants `min_points_for_threads`
+  and `min_points_for_small_teams` of #12, are removed; no upstream code had
+  them.
+- `CrackProfile::stridedFFT` on planes of 2^16 points or more copies the
+  spectrum on the threads of the transform; the bytes are the same.
+- ThreadSanitizer builds (`-fsanitize=thread` in the C++ flags) no longer
+  compile the instruction-set clones of the convolution sweep, whose
+  resolver crashed at load under the sanitizer; such builds run the baseline
+  clone, whose results differ from the AVX2 clone at roundoff level (see #16).
 
 #24 Engine on one thread. The convolutions of an input that has been exactly
 zero in every sample so far (as u3 in an in-plane 2D run) are skipped in
