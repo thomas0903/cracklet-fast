@@ -36,6 +36,10 @@
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
+#if defined(__linux__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 /* -------------------------------------------------------------------------- */
 
 // Compile a hot function once per x86-64 instruction set level (baseline,
@@ -75,6 +79,22 @@ inline void project(const Real * entry, Real c, Real s, Real & re, Real & im) {
     re = c * entry[4] - s * entry[0];
     im = c * entry[5] - s * entry[1];
   }
+}
+
+// Ask for transparent huge pages for a large array (Linux, where they are
+// enabled in "madvise" mode): the sweep walks through hundreds of MB, and
+// 2 MB pages cut its TLB misses. Must be called before the array is touched.
+inline void adviseHugePages(Real * data, Idx count) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+  const Idx page = sysconf(_SC_PAGESIZE);
+  const Idx begin = ((Idx)data + page - 1) / page * page;
+  const Idx end = ((Idx)data + count * sizeof(Real)) / page * page;
+  if (end > begin + (Idx(4) << 20)) // only worth it for arrays of several huge pages
+    madvise(reinterpret_cast<void *>(begin), end - begin, MADV_HUGEPAGE); // a hint: errors ignored
+#else
+  (void)data;
+  (void)count;
+#endif
 }
 
 // Ring entry of the sample stored `back` samples before the sample in entry newest
@@ -435,6 +455,9 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
   history.reset(new Real[size]);
   pending.reset(new Real[(Idx)nb_modes * pending_size]);
   block.reset(new Real[block_size]);
+  adviseHugePages(history.get(), size);
+  adviseHugePages(pending.get(), (Idx)nb_modes * pending_size);
+  adviseHugePages(block.get(), block_size);
 
   // The rings are read by the block sweeps, which split the modes by their
   // history length; the block buffers and partial sums are used at every
