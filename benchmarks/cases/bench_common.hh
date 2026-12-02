@@ -8,7 +8,8 @@
  * cases build against upstream and against the optimised fork alike.
  *
  * Command line of every case:
- *   --nx N --nz N --steps N   grid size and number of time steps
+ *   --nx N --nz N --steps N   grid size and number of time steps (cases that
+ *                             run in 2D and 3D are 2D with nz = 1)
  *   --out DIR                 directory for cRacklet's own files (summary,
  *                             restart files) and for the dumps below
  *   --dump                    write the final fields and the observables
@@ -18,6 +19,8 @@
  *
  * At exit a case prints one line "[bench] setup_s=... solve_s=... dump_s=..."
  * that benchmarks/run.py records next to the wall time it measures itself.
+ * Cases that time the last part of their run separately (TailTimer) add
+ * tail_s, the wall time of the last fifth of the time steps.
  */
 /* -------------------------------------------------------------------------- */
 #ifndef BENCH_COMMON_HH
@@ -58,6 +61,7 @@ struct Options {
   UInt log_every = 0;
   bool has_output = false; // set in the defaults of cases that support --output
   bool output = false;
+  bool any_dim = false; // the case runs 2D with nz = 1 and 3D with nz >= 2
 
   bool is3d() const { return nz > 1; }
   UInt index(UInt ix, UInt iz = 0) const { return ix + iz * nx; }
@@ -66,11 +70,11 @@ struct Options {
 [[noreturn]] inline void usage(const Options &defaults, int status) {
   std::ostream &os = status == 0 ? std::cout : std::cerr;
   os << "usage: bench_" << defaults.name << " [--nx N]"
-     << (defaults.is3d() ? " [--nz N]" : "")
+     << (defaults.is3d() || defaults.any_dim ? " [--nz N]" : "")
      << " [--steps N] [--out DIR] [--dump] [--log-every N]"
      << (defaults.has_output ? " [--output]" : "") << "\n"
      << "defaults: --nx " << defaults.nx;
-  if (defaults.is3d())
+  if (defaults.is3d() || defaults.any_dim)
     os << " --nz " << defaults.nz;
   os << " --steps " << defaults.steps << " --out ./\n";
   std::exit(status);
@@ -99,7 +103,7 @@ inline Options parseOptions(int argc, char *argv[], Options defaults) {
     std::string arg = argv[i];
     if (arg == "--nx")
       opt.nx = number(i);
-    else if (arg == "--nz" && defaults.is3d())
+    else if (arg == "--nz" && (defaults.is3d() || defaults.any_dim))
       opt.nz = number(i);
     else if (arg == "--steps")
       opt.steps = number(i);
@@ -138,6 +142,9 @@ public:
     last = now;
   }
 
+  /// Record a time measured separately, for example part of a phase.
+  void add(const std::string &name, double seconds) { times.emplace_back(name, seconds); }
+
   void report() const {
     std::cout << "[bench]";
     for (const auto &t : times)
@@ -148,6 +155,34 @@ public:
 private:
   Clock::time_point last = Clock::now();
   std::vector<std::pair<std::string, double>> times;
+};
+
+/* -------------------------------------------------------------------------- */
+/// Wall time of the last fifth of the time steps. With tcut = 100 and beta =
+/// 0.2 the convolution of step t costs about 1 - 80/t of its cost with full
+/// histories, so the end of a run of a few thousand steps stands for the bulk
+/// of a production run of 20000 steps or more better than the whole run does.
+class TailTimer {
+  using Clock = std::chrono::steady_clock;
+
+public:
+  explicit TailTimer(UInt steps) : first_step(steps - steps / 5) {}
+
+  /// Call before step t (counted from 0) is solved.
+  void beforeStep(UInt t) {
+    if (t == first_step)
+      start = Clock::now();
+  }
+
+  /// Seconds from the start of the first timed step until now; call right
+  /// after the last step.
+  double seconds() const {
+    return std::chrono::duration<double>(Clock::now() - start).count();
+  }
+
+private:
+  UInt first_step;
+  Clock::time_point start = Clock::now();
 };
 
 /* -------------------------------------------------------------------------- */
