@@ -290,97 +290,111 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
 } // namespace
 
 /* -------------------------------------------------------------------------- */
+namespace {
+// Run body(engine, engine index, mode) for the items [begin, end) of the list
+// formed by the modes of all engines, one engine after the other
+template <class Body>
+void runItems(const std::vector<ModalConvolutionEngine *> & engines, Idx begin, Idx end,
+              Body & body) {
+  Idx first_item = 0;
+  for (UInt e = 0; e < engines.size(); ++e) {
+    const Idx nb_modes = engines[e]->getNbModes();
+    const Idx from = std::max(begin, first_item);
+    const Idx to = std::min(end, first_item + nb_modes);
+    for (Idx item = from; item < to; ++item)
+      body(engines[e], e, item - first_item);
+    first_item += nb_modes;
+  }
+}
+
+Idx totalNbModes(const std::vector<ModalConvolutionEngine *> & engines) {
+  Idx nb_items = 0;
+  for (auto * engine : engines)
+    nb_items += engine->getNbModes();
+  return nb_items;
+}
+
+// Call f(engine, mode) for the items [begin, end), as runItems
+template <class F>
+void visitItems(const std::vector<ModalConvolutionEngine *> & engines, Idx begin, Idx end, F f) {
+  runItems(engines, begin, end, f);
+}
+} // namespace
+
+
+/* -------------------------------------------------------------------------- */
 template <class Work, class Body>
 void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngine *> & engines,
                                          Work work, Body body) {
 
-  // Each engine's modes are split between all threads on their own, the same
-  // way in every phase that uses this split, so that a thread finds the
-  // memory of its modes where it touched it first (the constructor zeroes the
-  // histories with this split).
+  const Idx nb_items = totalNbModes(engines);
+
 #if defined(_OPENMP)
   // Above this many modes there is always enough work for threads; below, the
   // work is added up to decide (cheap at that size)
-  Idx nb_modes_total = 0;
-  for (auto * engine : engines)
-    nb_modes_total += engine->getNbModes();
   bool parallel = true;
-  if (nb_modes_total <= (Idx(1) << 16)) {
+  if (nb_items <= (Idx(1) << 16)) {
     Idx total_work = 0;
-    for (auto * engine : engines)
-      for (UInt mode = 0; mode < engine->getNbModes(); ++mode)
-        total_work += work(engine, mode);
+    visitItems(engines, 0, nb_items, [&](ModalConvolutionEngine * e, UInt, UInt mode) {
+      total_work += work(e, mode);
+    });
     parallel = (total_work >= parallel_work_threshold);
   }
 
   if (parallel && !omp_in_parallel() && (omp_get_max_threads() > 1)) {
-    // Contiguous ranges of modes of equal total work, found by the threads
-    // themselves so that no serial pass over all modes is needed: for each
-    // engine, each thread adds up the work of an equal share of the modes,
-    // then finds the range boundaries that fall in its share. The work of a
-    // mode is at least 1. Scratch: [engine][thread], one value per thread.
-    const Idx nb_engines = engines.size();
-    const Idx max_threads = omp_get_max_threads();
+    // Contiguous ranges of items of equal total work, found by the threads
+    // themselves so that no serial pass over all modes is needed: each thread
+    // adds up the work of an equal share of the items, then finds the range
+    // boundaries that fall in its share. The work of an item is at least 1.
     std::vector<Idx> & share_work = engines[0]->split_work;
     std::vector<Idx> & bounds = engines[0]->split_bounds;
-    share_work.assign(nb_engines * (max_threads + 1), 0);
-    bounds.assign(nb_engines * (max_threads + 1), 0);
+    const Idx max_threads = omp_get_max_threads();
+    share_work.assign(max_threads + 1, 0);
+    bounds.assign(max_threads + 1, 0);
 #pragma omp parallel
     {
       const Idx t = omp_get_thread_num();
       const Idx nb_threads = omp_get_num_threads();
-      for (Idx e = 0; e < nb_engines; ++e) {
-        const Idx nb_modes = engines[e]->getNbModes();
-        Idx my_work = 0;
-        for (Idx mode = nb_modes * t / nb_threads; mode < nb_modes * (t + 1) / nb_threads; ++mode)
-          my_work += work(engines[e], mode);
-        share_work[e * (max_threads + 1) + t + 1] = my_work;
-      }
+      const Idx begin = nb_items * t / nb_threads;
+      const Idx end = nb_items * (t + 1) / nb_threads;
+      Idx my_work = 0;
+      visitItems(engines, begin, end, [&](ModalConvolutionEngine * e, UInt, UInt mode) {
+        my_work += work(e, mode);
+      });
+      share_work[t + 1] = my_work;
 #pragma omp barrier
 #pragma omp single
       {
-        for (Idx e = 0; e < nb_engines; ++e) {
-          Idx * w = share_work.data() + e * (max_threads + 1);
-          for (Idx k = 0; k < nb_threads; ++k)
-            w[k + 1] += w[k]; // work before each share
-          bounds[e * (max_threads + 1) + nb_threads] = engines[e]->getNbModes();
-        }
+        for (Idx k = 0; k < nb_threads; ++k)
+          share_work[k + 1] += share_work[k]; // work before each share
+        bounds[nb_threads] = nb_items;
       }
-      for (Idx e = 0; e < nb_engines; ++e) {
-        // Range k starts at the first mode i whose preceding work W(i) reaches
-        // total*k/nb_threads; W is strictly increasing, so for targets in
-        // (W(begin), W(end)] that mode lies in (begin, end]
-        const Idx nb_modes = engines[e]->getNbModes();
-        const Idx * w = share_work.data() + e * (max_threads + 1);
-        Idx * bound = bounds.data() + e * (max_threads + 1);
-        const Idx total = w[nb_threads];
-        Idx k = 1;
-        while ((k < nb_threads) && (total * k / nb_threads <= w[t]))
+      // Range k starts at the first item i whose preceding work W(i) reaches
+      // total*k/nb_threads; W is strictly increasing, so for targets in
+      // (W(begin), W(end)] that item lies in (begin, end]
+      const Idx total = share_work[nb_threads];
+      Idx k = 1;
+      while ((k < nb_threads) && (total * k / nb_threads <= share_work[t]))
+        ++k;
+      Idx before = share_work[t]; // W(item) while visiting item
+      Idx item = begin;
+      visitItems(engines, begin, end, [&](ModalConvolutionEngine * e, UInt, UInt mode) {
+        before += work(e, mode);
+        ++item; // now W(item) == before
+        while ((k < nb_threads) && (total * k / nb_threads <= before)) {
+          bounds[k] = item;
           ++k;
-        Idx before = w[t]; // W(mode) while visiting mode
-        for (Idx mode = nb_modes * t / nb_threads; mode < nb_modes * (t + 1) / nb_threads; ++mode) {
-          before += work(engines[e], mode);
-          while ((k < nb_threads) && (total * k / nb_threads <= before)) {
-            bound[k] = mode + 1;
-            ++k;
-          }
         }
-      }
+      });
 #pragma omp barrier
-      for (Idx e = 0; e < nb_engines; ++e) {
-        const Idx * bound = bounds.data() + e * (max_threads + 1);
-        for (Idx mode = bound[t]; mode < bound[t + 1]; ++mode)
-          body(engines[e], e, mode);
-      }
+      runItems(engines, bounds[t], bounds[t + 1], body);
     }
     return;
   }
 #else
   (void)work; // the work only decides how the modes are split between threads
 #endif
-  for (UInt e = 0; e < engines.size(); ++e)
-    for (UInt mode = 0; mode < engines[e]->getNbModes(); ++mode)
-      body(engines[e], e, mode);
+  runItems(engines, 0, nb_items, body);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -388,32 +402,22 @@ template <class Body>
 void ModalConvolutionEngine::forEachModeEvenly(
     const std::vector<ModalConvolutionEngine *> & engines, Idx work, Body body) {
 
-  // Each engine's modes are split between all threads in equal shares, as in
-  // the constructor, which zeroes the block buffers and partial sums this way
+  const Idx nb_items = totalNbModes(engines);
 #if defined(_OPENMP)
-  Idx nb_modes_total = 0;
-  for (auto * engine : engines)
-    nb_modes_total += engine->getNbModes();
-  if ((nb_modes_total * work >= parallel_work_threshold) && !omp_in_parallel() &&
+  if ((nb_items * work >= parallel_work_threshold) && !omp_in_parallel() &&
       (omp_get_max_threads() > 1)) {
 #pragma omp parallel
     {
       const Idx t = omp_get_thread_num();
       const Idx nb_threads = omp_get_num_threads();
-      for (UInt e = 0; e < engines.size(); ++e) {
-        const Idx nb_modes = engines[e]->getNbModes();
-        for (Idx mode = nb_modes * t / nb_threads; mode < nb_modes * (t + 1) / nb_threads; ++mode)
-          body(engines[e], e, mode);
-      }
+      runItems(engines, nb_items * t / nb_threads, nb_items * (t + 1) / nb_threads, body);
     }
     return;
   }
 #else
   (void)work;
 #endif
-  for (UInt e = 0; e < engines.size(); ++e)
-    for (UInt mode = 0; mode < engines[e]->getNbModes(); ++mode)
-      body(engines[e], e, mode);
+  runItems(engines, 0, nb_items, body);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -459,24 +463,17 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
   adviseHugePages(pending.get(), (Idx)nb_modes * pending_size);
   adviseHugePages(block.get(), block_size);
 
-  // The rings are read by the block sweeps, which split the modes by their
-  // history length; the block buffers and partial sums are used at every
-  // push, which splits the modes in equal shares. Each array is zeroed with
-  // the split that uses it most.
   forEachMode({this},
               [](const ModalConvolutionEngine * e, UInt mode) -> Idx {
                 return e->history_length[mode];
               },
               [](ModalConvolutionEngine * e, UInt, UInt mode) {
                 std::fill_n(e->historyOf(mode), (Idx)entry_size * e->history_length[mode], 0.);
+                for (UInt l = 0; l < B; ++l)
+                  std::fill_n(e->laneOf(mode, l), nb_streams, 0.);
+                if (e->hasBlockBuffer(mode))
+                  std::fill_n(e->blockOf(mode), (Idx)entry_size * B, 0.);
               });
-  forEachModeEvenly({this}, entry_size * B + pending_size,
-                    [](ModalConvolutionEngine * e, UInt, UInt mode) {
-                      for (UInt l = 0; l < B; ++l)
-                        std::fill_n(e->laneOf(mode, l), nb_streams, 0.);
-                      if (e->hasBlockBuffer(mode))
-                        std::fill_n(e->blockOf(mode), (Idx)entry_size * B, 0.);
-                    });
 }
 
 /* -------------------------------------------------------------------------- */
