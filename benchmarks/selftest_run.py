@@ -17,7 +17,8 @@ Resume: runs a fake case that fails its field dump and its second
 repetition, then resumes the result directory. The resume must run the
 failed dump and repetition again and keep the failed runs on record: the
 summary row counts the failure, and run.py exits 1 after the resume too.
-This check needs no build and runs everywhere.
+Then a resume of the same directory with another tier must be refused
+before any run. These checks need no build and run everywhere.
 """
 
 import json
@@ -67,27 +68,29 @@ def check_affinity(build):
     return None if ratio >= 1.5 else f"{ratio:.2f} CPU s per wall s"
 
 
-def check_resume_keeps_failures():
-    """None when a resume reruns failed runs and keeps them on record, else what is wrong."""
-    with tempfile.TemporaryDirectory() as tmp:
-        build, out, calls = Path(tmp) / "build", Path(tmp) / "res", Path(tmp) / "calls"
-        build.mkdir()
-        case = build / "bench_asperity_3d"
-        case.write_text(FAKE_CASE.format(python=sys.executable))
-        case.chmod(0o755)
-        # Call 1 is the dump run, calls 2 to 4 are repetitions 0 to 2.
-        env = dict(os.environ, FAKE_CASE_CALLS=str(calls), FAKE_CASE_FAIL="1,3")
-        cmd = [sys.executable, str(RUN_PY), "--build", str(build), "--out", str(out), "--cases", "asperity_3d",
-               "--grid", "8,8,10", "--threads", "1", "--reps", "3", "--reps-top", "3", "--dump-threads", "1"]
+def check_resume(tmp):
+    """None when a resume reruns failed runs and keeps them on record, and refuses
+    another tier, else what is wrong."""
+    build, out, calls = tmp / "build", tmp / "res", tmp / "calls"
+    build.mkdir()
+    case = build / "bench_asperity_3d"
+    case.write_text(FAKE_CASE.format(python=sys.executable))
+    case.chmod(0o755)
+    # Call 1 is the dump run, calls 2 to 4 are repetitions 0 to 2.
+    env = dict(os.environ, FAKE_CASE_CALLS=str(calls), FAKE_CASE_FAIL="1,3")
+    common = ["--build", str(build), "--out", str(out), "--cases", "asperity_3d", "--threads", "1"]
+    custom = ["--grid", "8,8,10", "--reps", "3", "--reps-top", "3", "--dump-threads", "1"]
 
-        def run(*extra):
-            return subprocess.run([*cmd, *extra], env=env, stdout=subprocess.DEVNULL).returncode
+    def run(*options):
+        return subprocess.run([sys.executable, str(RUN_PY), *common, *options], env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
-        if run() != 1:
-            return "the first session did not exit 1 with two failed runs"
-        status = run("--resume")
-        results = json.loads((out / "results.json").read_text())
-        nb_calls = int(calls.read_text())
+    if run(*custom).returncode != 1:
+        return "the first session did not exit 1 with two failed runs"
+    status = run(*custom, "--resume").returncode
+    results = json.loads((out / "results.json").read_text())
+    nb_calls = int(calls.read_text())
+    other_tier = run("--tier", "smoke", "--resume")
     failed_runs = sum(r["returncode"] != 0 for r in results["runs"])
     failed_dumps = sum(d["returncode"] != 0 for d in results["dumps"])
     summary = results["summary"][0]
@@ -101,10 +104,17 @@ def check_resume_keeps_failures():
         problems.append(f"summary says failed {summary['failed']}, expected 1")
     if status != 1:
         problems.append(f"the resume exited {status}, expected 1 (failures stay on record)")
+    if other_tier.returncode == 0 or "refusing to resume" not in other_tier.stderr or int(calls.read_text()) != 6:
+        problems.append(f"a resume with another tier was not refused before any run: {other_tier.stderr.strip()}")
     print(f"selftest_run: resume, {nb_calls} case calls, {len(results['runs'])} runs ({failed_runs} failed), "
           f"{len(results['dumps'])} dumps ({failed_dumps} failed), summary failed {summary['failed']}, "
-          f"exit {status} after the resume")
+          f"exit {status} after the resume; another tier: exit {other_tier.returncode}")
     return "; ".join(problems) or None
+
+
+def check_resume_in_scratch():
+    with tempfile.TemporaryDirectory() as tmp:
+        return check_resume(Path(tmp))
 
 
 def main():
@@ -112,7 +122,7 @@ def main():
         sys.exit(__doc__)
     failures = 0
     for name, check in (("affinity", lambda: check_affinity(sys.argv[1])),
-                        ("resume", check_resume_keeps_failures)):
+                        ("resume", check_resume_in_scratch)):
         problem = check()
         failures += problem is not None
         print(f"selftest_run: {name} {'ok' if problem is None else 'FAIL, ' + problem}")

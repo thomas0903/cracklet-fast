@@ -661,6 +661,9 @@ def main():
                **{k: session[k] for k in ("machine", "build", "harness", "settings")},
                "sessions": [session], "runs": [], "summary": [], "dumps": []}
     if previous:
+        if previous.get("tier") != args.tier:
+            sys.exit(f"run.py: refusing to resume, {out} holds tier {previous.get('tier')!r}, "
+                     f"this command runs tier {args.tier!r}")
         first = previous.get("sessions", [previous])[0]
         changed = [f"{section} {key}: was {first[section].get(key)!r}, now {session[section].get(key)!r}"
                    for section, keys in RESUME_KEYS.items() for key in keys
