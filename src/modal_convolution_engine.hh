@@ -219,7 +219,9 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
   // History length of each mode, computed exactly as SpectralConvolutionManager::init:
-  // N = min(nb_time_steps, (UInt)(time_cut/(dx*modal_number)) - 1), nb_time_steps = 0 meaning unknown
+  // N = min(nb_time_steps, (UInt)(time_cut/(dx*modal_number)) - 1), nb_time_steps = 0 meaning unknown.
+  // The bound is applied before the conversion to UInt, so a quotient of 2^32 or
+  // more gives nb_time_steps; a quotient that is negative or not finite stops with a message
   static std::vector<UInt> historyLengths(Real time_cut, UInt nb_time_steps, Real dx,
                                           const std::vector<Real> & modal_numbers);
   // Bytes allocated by an engine with these history lengths (kernel table not included)
