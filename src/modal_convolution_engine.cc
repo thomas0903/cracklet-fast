@@ -33,6 +33,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <type_traits>
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
@@ -129,26 +130,28 @@ inline RotatedEntry rotate(const Real * entry, Real c, Real s) {
 
 // Add the terms of one entry, weighted by the kernel entries at lag, to one
 // lane of partial sums (lane[2*convolution] real part, lane[2*convolution+1] imaginary part)
-// (inputs flagged in input_zero are left out: their terms are zero)
+// (with skip, inputs flagged in input_zero are left out: their terms are zero;
+// without, the flags are not read, for runs where no input is zero)
+template <bool skip>
 inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, UInt lag,
                      const bool * input_zero, Real * lane) {
   using Engine = ModalConvolutionEngine;
   const Real K12 = kernel_rows[Engine::_h12][lag];
-  if (!input_zero[0]) {
+  if (!skip || !input_zero[0]) {
     const Real K11 = kernel_rows[Engine::_h11][lag];
     lane[2 * Engine::_h11_uL] += K11 * u.L_re;
     lane[2 * Engine::_h11_uL + 1] += K11 * u.L_im;
     lane[2 * Engine::_h12_uL] += K12 * u.L_re;
     lane[2 * Engine::_h12_uL + 1] += K12 * u.L_im;
   }
-  if (!input_zero[1]) {
+  if (!skip || !input_zero[1]) {
     const Real K22 = kernel_rows[Engine::_h22][lag];
     lane[2 * Engine::_h12_u2] += K12 * u.n_re;
     lane[2 * Engine::_h12_u2 + 1] += K12 * u.n_im;
     lane[2 * Engine::_h22_u2] += K22 * u.n_re;
     lane[2 * Engine::_h22_u2 + 1] += K22 * u.n_im;
   }
-  if (!input_zero[2]) {
+  if (!skip || !input_zero[2]) {
     const Real K33 = kernel_rows[Engine::_h33][lag];
     lane[2 * Engine::_h33_uT] += K33 * u.T_re;
     lane[2 * Engine::_h33_uT + 1] += K33 * u.T_im;
@@ -680,14 +683,21 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   // which l <= N-2-back gives block_start-back >= p-N+1 as well. Each lane
   // still receives its terms in order.
   const UInt nb_past = std::min(block_start, N - 1);
-  for (UInt back = nb_common; back < nb_past; ++back) {
-    const UInt last_lane = std::min(B - 1, N - 2 - back);
-    if (last_lane < first_lane)
-      continue;
-    const RotatedEntry u = rotate(ring + (Idx)entry_size * ringEntryBack(newest, back, N), c, s);
-    for (UInt l = first_lane; l <= last_lane; ++l)
-      addTerms(u, rows.k, l + 1 + back, input_zero, sums + l * nb_streams);
-  }
+  auto add_remaining = [&](auto skip) {
+    constexpr bool S = decltype(skip)::value;
+    for (UInt back = nb_common; back < nb_past; ++back) {
+      const UInt last_lane = std::min(B - 1, N - 2 - back);
+      if (last_lane < first_lane)
+        continue;
+      const RotatedEntry u = rotate(ring + (Idx)entry_size * ringEntryBack(newest, back, N), c, s);
+      for (UInt l = first_lane; l <= last_lane; ++l)
+        addTerms<S>(u, rows.k, l + 1 + back, input_zero, sums + l * nb_streams);
+    }
+  };
+  if (anyInputZero())
+    add_remaining(std::true_type{});
+  else
+    add_remaining(std::false_type{});
 
   // Lanes before first_lane are not needed any more (outputs already read)
   std::fill_n(sums, first_lane * nb_streams, 0.);
@@ -706,21 +716,29 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
   Real * lane = laneOf(mode, h);
   Real sums[nb_streams];
   std::copy_n(lane, nb_streams, sums);
-  if (hasBlockBuffer(mode)) {
-    // Samples block_start+1+i of the block, oldest first, in entry i of the block buffer
-    const Real * samples = blockOf(mode);
-    for (UInt i = 0; i <= h; ++i)
-      addTerms(rotate(samples + (Idx)entry_size * i, c, s), rows.k, h - i, input_zero, sums);
-  } else {
-    // Samples block_start+1+i, oldest first, with lag h-i at most N-1, in ring
-    // entry (block_start+i) mod N
-    const UInt first = (h + 1 > N) ? h + 1 - N : 0;
-    UInt entry = (block_start + first) % N;
-    for (UInt i = first; i <= h; ++i) {
-      addTerms(rotate(ring + (Idx)entry_size * entry, c, s), rows.k, h - i, input_zero, sums);
-      entry = (entry + 1 == N) ? 0 : entry + 1;
+  // Instantiated twice so that a run with no zero input pays no test per term
+  auto add_samples = [&](auto skip) {
+    constexpr bool S = decltype(skip)::value;
+    if (hasBlockBuffer(mode)) {
+      // Samples block_start+1+i of the block, oldest first, in entry i of the block buffer
+      const Real * samples = blockOf(mode);
+      for (UInt i = 0; i <= h; ++i)
+        addTerms<S>(rotate(samples + (Idx)entry_size * i, c, s), rows.k, h - i, input_zero, sums);
+    } else {
+      // Samples block_start+1+i, oldest first, with lag h-i at most N-1, in ring
+      // entry (block_start+i) mod N
+      const UInt first = (h + 1 > N) ? h + 1 - N : 0;
+      UInt entry = (block_start + first) % N;
+      for (UInt i = first; i <= h; ++i) {
+        addTerms<S>(rotate(ring + (Idx)entry_size * entry, c, s), rows.k, h - i, input_zero, sums);
+        entry = (entry + 1 == N) ? 0 : entry + 1;
+      }
     }
-  }
+  };
+  if (anyInputZero())
+    add_samples(std::true_type{});
+  else
+    add_samples(std::false_type{});
   std::copy_n(sums, nb_streams, lane);
 }
 

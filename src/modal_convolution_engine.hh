@@ -287,6 +287,7 @@ public:
   // True while every sample pushed so far gave input `which` (0: uL, 1: u2,
   // 2: uT) of every mode exactly zero; its convolutions are then skipped
   bool inputIsZero(UInt which) const { return input_zero[which]; }
+  bool anyInputZero() const { return input_zero[0] || input_zero[1] || input_zero[2]; }
   UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
 
