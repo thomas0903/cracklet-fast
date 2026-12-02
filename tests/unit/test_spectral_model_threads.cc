@@ -5,11 +5,12 @@
 //
 // Each test runs the same small simulation with one thread and with several
 // threads, one model after the other in one child process, and compares every
-// registered field byte for byte. The models have more points than the
-// thresholds in spectral_model.cc (at most 65536 points for a team of two or
-// three threads, 16384 for larger teams), so that the stages really run on
-// several threads. The FFTW plans are made with the same number of threads in
-// every run, so that only the thread count of the time stepping changes.
+// registered field byte for byte. The sizes follow the thresholds at the top
+// of spectral_model.cc: on four threads every stage of every model runs on
+// threads; on two and three threads the transforms of both sides run on two
+// threads, and the point loops too in the model of 2^18 points. The FFTW plans
+// are made with the same number of threads in every run, so that only the
+// thread count of the time stepping changes.
 #include "cohesive_law.hh"
 #include "interfacer.hh"
 #include "regularized_coulomb_law.hh"
@@ -107,17 +108,19 @@ int setThreads(int nb_threads) {
 // in shear and compression so that the broken part closes and slides with
 // regularized Coulomb friction. The stages are called one by one, and the
 // load changes at every step through each of the load setters.
+// dir: output directory of the model, distinct per test (ctest runs tests in
+// parallel)
 RunResult runInterface(int nb_threads, UInt nex, UInt nez, UInt nb_steps,
-                       Failures &failures) {
+                       const std::string &dir, Failures &failures) {
   setThreads(fftw_threads);
-  std::filesystem::create_directories("step_threads_out");
+  std::filesystem::create_directories(dir);
   const Real dom_sizex = 1.0, dom_sizez = dom_sizex * nez / nex;
   const UInt nb_points = nex * nez;
   RunResult result;
   {
     SpectralModel model({nex, nez}, nb_steps + 1, {dom_sizex, dom_sizez}, 0.33,
                         0.35, 71e9, 53e9, 3100, 1263, 100, 100,
-                        "step threads", "step_threads_out/");
+                        "step threads", dir + "/");
     model.initModel(0.37);
     model.setLoadingCase(3e6, 120, 0);
     Interfacer<_linear_coupled_cohesive> interfacer(model);
@@ -213,14 +216,16 @@ std::string firstDifference(const Snapshot &a, const Snapshot &b) {
 /* -------------------------------------------------------------------------- */
 // Runs the model on one thread and on the given teams and compares the fields
 Failures compareThreadCounts(UInt nex, UInt nez, UInt nb_steps,
-                             const std::vector<int> &thread_counts) {
+                             const std::vector<int> &thread_counts,
+                             const std::string &dir) {
   Failures failures;
-  RunResult serial = runInterface(1, nex, nez, nb_steps, failures);
+  RunResult serial = runInterface(1, nex, nez, nb_steps, dir, failures);
   // The run must reach the cohesive zone and the contact law
   expect(failures, serial.id_crack_count[1] > 0, "no point in the cohesive zone");
   expect(failures, serial.id_crack_count[3] > 0, "no point in contact");
   for (int nb_threads : thread_counts) {
-    RunResult threaded = runInterface(nb_threads, nex, nez, nb_steps, failures);
+    RunResult threaded =
+        runInterface(nb_threads, nex, nez, nb_steps, dir, failures);
     expect(failures, threaded.team_size == nb_threads,
            "asked for " + std::to_string(nb_threads) + " threads, got " +
                std::to_string(threaded.team_size));
@@ -247,13 +252,19 @@ void runInChild(Failures (*check)()) {
 /* -------------------------------------------------------------------------- */
 // A plane whose sides are not powers of two: serial FFT plans, so that the
 // transforms of the two sides can run on two threads
-Failures checkSerialPlans() { return compareThreadCounts(320, 216, 24, {2, 3, 4}); }
+Failures checkSerialPlans() {
+  return compareThreadCounts(320, 216, 24, {2, 3, 4}, "step_threads_serial_plans");
+}
 
 // A plane of 2^18 points with power-of-two sides: multi-threaded FFT plans
-Failures checkThreadedPlans() { return compareThreadCounts(1024, 256, 16, {3, 4}); }
+Failures checkThreadedPlans() {
+  return compareThreadCounts(1024, 256, 16, {3, 4}, "step_threads_threaded_plans");
+}
 
 // A 2D interface (a line of points)
-Failures checkLine() { return compareThreadCounts(1 << 17, 1, 24, {2, 4}); }
+Failures checkLine() {
+  return compareThreadCounts(1 << 17, 1, 24, {2, 4}, "step_threads_line");
+}
 
 } // namespace
 
