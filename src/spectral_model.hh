@@ -197,10 +197,10 @@ private:
   // functors) If blank is true, the convolution managers only return the size
   // of the required memory
   void initConvolutionManagers(bool blank);
-  // Compute the traction spectrum of one side from its convolution integrals
-  // and its current displacement spectrum (modes of the calling thread only
-  // when called inside a parallel region)
-  template <UInt interface_dim> void computeConvolutions(Real *F_it, UInt side);
+  // Write the traction spectrum of one side for the modes [first_mode, end_mode)
+  // from its convolution integrals and its current displacement spectrum
+  template <UInt interface_dim>
+  void assembleTractionSpectrum(Real *F_it, UInt side, UInt first_mode, UInt end_mode);
 
 public:
   /** Initialization of the model. Specify a beta only to modify stable time

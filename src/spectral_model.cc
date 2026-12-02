@@ -44,7 +44,7 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <algorithm>
-#if defined (_OPENMP)
+#if defined(_OPENMP)
 #include <omp.h>
 #endif
 /* -------------------------------------------------------------------------- */
@@ -70,7 +70,7 @@ constexpr ThreadThreshold transforms_threshold = {512, 131072};
 // True when a stage over n_points interface points should run on the threads
 // of a new parallel region (omp_get_max_threads() of them)
 bool useThreads(UInt n_points, ThreadThreshold threshold) {
-#if defined (_OPENMP)
+#if defined(_OPENMP)
   const std::uint64_t team_size = omp_get_max_threads();
   if (team_size < 2 || omp_in_parallel())
     return false;
@@ -100,7 +100,7 @@ bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & b
 // thread finds the points of its block in its cache from one loop to the
 // next), all points outside of one.
 void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
-#if defined (_OPENMP)
+#if defined(_OPENMP)
   const std::size_t nb_threads = omp_get_num_threads();
   const std::size_t thread = omp_get_thread_num();
 #else
@@ -677,7 +677,8 @@ namespace cRacklet {
 
 /* -------------------------------------------------------------------------- */
 template<>
-void SpectralModel::computeConvolutions<1>(Real * F_it, UInt side) {
+void SpectralModel::assembleTractionSpectrum<1>(Real * F_it, UInt side,
+                                                  UInt first_mode, UInt end_mode) {
 
   /* Traction spectrum of a 2D interface. For each mode with wavenumber q,
      with sigma = +1 on top and -1 at the bottom, D = 2 - eta, U1, U2 the
@@ -707,8 +708,7 @@ void SpectralModel::computeConvolutions<1>(Real * F_it, UInt side) {
     traction[1] = value.imag();
   };
 
-#pragma omp for schedule(static) nowait
-  for (UInt mode = 0; mode < nb_modes; ++mode) {
+  for (UInt mode = first_mode; mode < end_mode; ++mode) {
     const Real mu_q = mu[side]*q00[mode];
     const std::complex<Real> U1 = displacement(0, mode);
     const std::complex<Real> U2 = displacement(1, mode);
@@ -726,7 +726,8 @@ void SpectralModel::computeConvolutions<1>(Real * F_it, UInt side) {
 }
 /* -------------------------------------------------------------------------- */
 template<>
-void SpectralModel::computeConvolutions<2>(Real * F_it, UInt side) {
+void SpectralModel::assembleTractionSpectrum<2>(Real * F_it, UInt side,
+                                                  UInt first_mode, UInt end_mode) {
 
   /* Traction spectrum of a 3D interface. For each mode with wavevector (k, m),
      q = |(k, m)|, c = k/q and s = m/q, the in-plane displacement is split into
@@ -735,7 +736,7 @@ void SpectralModel::computeConvolutions<2>(Real * F_it, UInt side) {
        uL = c*u1 + s*u3,   uT = -s*u1 + c*u3,
 
      the 2D formula is applied to (uL, u2, uT) and the result is rotated back.
-     With the notation of computeConvolutions<1>:
+     With the notation of assembleTractionSpectrum<1>:
 
        FL = mu*q * ( -sigma*C11(uL) + i*(C12(u2) + D*U2) )
        FT = mu*q * ( -sigma*C33(uT) )
@@ -763,8 +764,7 @@ void SpectralModel::computeConvolutions<2>(Real * F_it, UInt side) {
     traction[1] = value.imag();
   };
 
-#pragma omp for schedule(static) nowait
-  for (UInt mode = 0; mode < nb_modes; ++mode) {
+  for (UInt mode = first_mode; mode < end_mode; ++mode) {
     const Real mu_q = mu[side]*q00[mode];
     const Real c = cos_angle[mode];
     const Real s = sin_angle[mode];
@@ -809,15 +809,24 @@ void SpectralModel::computeStress() {
   Real normalize = 1/(Real)total_n_ele; //manuel FFTW
 
   // Traction spectra of both sides. Inside a parallel region, each thread
-  // computes its share of the modes.
+  // takes an equal share of the modes of each side. The two sides are written
+  // into separate buffers (the input of each side's backward FFT) and every
+  // mode is written by one thread only.
   auto computeSpectra = [&]() {
+    Idx thread = 0, nb_threads = 1;
+#if defined(_OPENMP)
+    thread = omp_get_thread_num();
+    nb_threads = omp_get_num_threads();
+#endif
+    const Idx nb_modes = total_nele_fft-1;
+    const UInt first_mode = nb_modes*thread/nb_threads;
+    const UInt end_mode = nb_modes*(thread+1)/nb_threads;
     for (UInt side = 0; side < 2; ++side) {
-      // Written straight into the input buffer of each side's backward FFT
       Real * F_it = stresses[side].getSpectrum();
       if (interface_dim==2)
-        computeConvolutions<2>(F_it, side);
+        assembleTractionSpectrum<2>(F_it, side, first_mode, end_mode);
       else if (interface_dim==1)
-        computeConvolutions<1>(F_it, side);
+        assembleTractionSpectrum<1>(F_it, side, first_mode, end_mode);
     }
   };
 
@@ -891,7 +900,7 @@ void SpectralModel::computeStress() {
   // operations per mode)
   bool parallel_spectra =
     2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
-#if defined (_OPENMP)
+#if defined(_OPENMP)
   parallel_spectra = parallel_spectra && omp_get_max_threads() > 1;
 #endif
   if (parallel_spectra) {
