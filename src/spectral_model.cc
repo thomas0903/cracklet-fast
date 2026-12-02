@@ -48,6 +48,173 @@
 #include <omp.h>
 #endif
 /* -------------------------------------------------------------------------- */
+namespace {
+
+/* When the stages of the time step run on the threads of a parallel region.
+
+   Each stage that runs on threads splits the interface points into the same
+   blocks as the point loops of the interface laws, so that from one stage to
+   the next a thread mostly reads what it wrote itself. Once the cohesive law
+   runs on threads (teams of four or more from 4096 points, see
+   InterfaceLaw::min_points_for_threads), a serial loop over the points has to
+   fetch the fields from the caches of the other cores: on 16 threads the
+   serial displacement update took 0.20 ms per step at 256x64 points instead
+   of 0.07 ms on one thread, and the four serial transforms 1.1 ms instead of
+   0.45 ms. A single loop left serial between threaded stages also slows the
+   stages around it, so on these teams all the point loops follow one rule.
+
+   Starting a parallel region costs a few microseconds while idle threads
+   spin (the default) and about 10 microseconds per thread when they sleep
+   (OMP_WAIT_POLICY=passive), hence the minimum number of points per thread.
+   On a team of two or three threads the cohesive laws run serially, and
+   moving the fields they read into the caches of other cores slows them down
+   (0.25 ms to 0.61 ms per step at 256x64 on two threads), so only the
+   transforms run on threads there, unless the model is very large.
+
+   Median time per step of the 3D asperity case (nez = nex/4, one case
+   512x128), 16-core AMD EPYC Milan, GCC 13.3, in ms: every stage serial
+   (the code before these thresholds) / every stage on threads / the
+   thresholds below, with the default wait policy and with
+   OMP_WAIT_POLICY=passive:
+
+     points   team   default               passive
+       4096      2   0.57 / 0.70 / 0.54    0.56 / 0.69 / 0.53
+       4096      3   0.53 / 0.60 / 0.53    0.59 / 0.61 / 0.59
+       4096      4   0.61 / 0.37 / 0.37    0.68 / 0.59 / 0.57
+       4096     16   0.60 / 0.30 / 0.60    0.92 / 0.98 / 0.99 (*)
+       9216     16   1.30 / 0.60 / 0.61    1.89 / 1.27 / 1.30
+      16384      2   2.32 / 2.65 / 2.28    2.36 / 2.88 / 2.31
+      16384      3   2.14 / 2.38 / 2.11    2.22 / 2.61 / 2.30 (*)
+      16384     16   2.21 / 0.94 / 0.95    3.00 / 1.65 / 1.63
+      65536      3   11.1 / 11.5 / 10.7    11.8 / 11.0 / 10.3
+      65536     16   8.64 / 4.06 / 4.11    10.7 / 6.11 / 6.23
+     131072      3   25.3 / 23.6 / 21.5    25.3 / 23.6 / 21.4
+     262144      3   44.1 / 41.0 / 40.5    43.1 / 40.2 / 39.6
+
+   (*) Within the spread between runs, about 10% for the small models with
+   passive waiting: at 4096 points on 16 threads the thresholds run the same
+   code as the serial stages, and over five whole runs at 16384 points on
+   three threads the median went from 2.18 s to 2.10 s. */
+struct ThreadThreshold {
+  // on a team of two or three threads: smallest number of points
+  UInt points_for_small_teams;
+  // on a team of four threads or more: smallest number of points, and
+  // smallest number of points per thread
+  UInt points;
+  UInt points_per_thread;
+};
+// The loops over the interface points
+constexpr ThreadThreshold points_threshold = {262144, 4096, 512};
+// The transforms of both sides at the same time, one on each of two threads
+constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
+
+// True when a stage over n_points interface points should run on the threads
+// of a new parallel region (omp_get_max_threads() of them)
+bool useThreads(UInt n_points, ThreadThreshold threshold) {
+#if defined(_OPENMP)
+  const std::uint64_t team_size = omp_get_max_threads();
+  if (team_size < 2 || omp_in_parallel())
+    return false;
+  if (team_size < 4)
+    return n_points >= threshold.points_for_small_teams;
+  return n_points >= threshold.points &&
+    n_points >= threshold.points_per_thread * team_size;
+#else
+  (void)n_points;
+  (void)threshold;
+  return false;
+#endif
+}
+
+// True when the FFTs of the top and bottom profiles (n_points points each)
+// should run at the same time, one on each of two threads. Only for serial
+// plans: a multi-threaded plan already uses all the threads, and run inside a
+// parallel region it would get only one (see CrackProfile::getFFTThreads).
+bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & bot,
+                                UInt n_points) {
+  return top.getFFTThreads() == 1 && bot.getFFTThreads() == 1 &&
+    useThreads(n_points, transforms_threshold);
+}
+
+// Contiguous block [begin, end) of the n_points interface points handled by
+// the calling thread: blocks of equal size in thread order inside a parallel
+// region (the split of InterfaceLaw::getPointBlockOfThisThread, so that a
+// thread finds the points of its block in its cache from one loop to the
+// next), all points outside of one.
+void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
+#if defined(_OPENMP)
+  const std::size_t nb_threads = omp_get_num_threads();
+  const std::size_t thread = omp_get_thread_num();
+#else
+  const std::size_t nb_threads = 1;
+  const std::size_t thread = 0;
+#endif
+  begin = n_points * thread / nb_threads;
+  end = n_points * (thread + 1) / nb_threads;
+}
+
+// Run body(begin, end) on the block of points of each thread of a new
+// parallel region if useThreads(n_points, threshold), else on all the points
+template <class Body>
+void forEachPointBlock(UInt n_points, ThreadThreshold threshold, Body body) {
+  if (useThreads(n_points, threshold)) {
+#pragma omp parallel
+    {
+      UInt begin, end;
+      pointBlockOfThisThread(n_points, begin, end);
+      body(begin, end);
+    }
+  }
+  else
+    body(0, n_points);
+}
+
+// Allocate the jump fields once, before any thread writes to them: the delta
+// fields are registered in the DataRegister and may be viewed from Python,
+// so their arrays have to stay where they are.
+void allocateJumpFields(InterfaceFields & jumps) {
+
+  const UInt n_values = jumps.fields[0]->getValues().size();
+  const UInt n_points = n_values/jumps.dim;
+
+  if (jumps.fields_jump.size() != n_values || jumps.delta_fields[0].size() != n_points ||
+      jumps.delta_fields[1].size() != n_points) {
+    jumps.fields_jump = CrackProfile(jumps.fields[0]->shape(), n_values);
+    jumps.delta_fields[0] = CrackProfile(jumps.fields[0]->shape(), n_points);
+    jumps.delta_fields[1] = CrackProfile(jumps.fields[0]->shape(), n_points);
+  }
+}
+
+// Jump fields of the points [begin, end) (allocated by allocateJumpFields)
+void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
+
+  const UInt dim = jumps.dim;
+  const Real * top = jumps.fields[0]->getValues().data();
+  const Real * bot = jumps.fields[1]->getValues().data();
+  Real * jump = jumps.fields_jump.getValues().data();
+  Real * shear_jump = jumps.delta_fields[0].getValues().data();
+  Real * normal_jump = jumps.delta_fields[1].getValues().data();
+
+  // Each interface point is independent of the others.
+  for (UInt p = begin; p < end; ++p) {
+    for (UInt d = 0; d < dim; ++d) {
+      jump[p*dim+d] = top[p*dim+d] - bot[p*dim+d];
+    }
+    // Products and sums are written as separate statements, as in the other
+    // per-step loops of this file. Clang (default -ffp-contract=on) only fuses
+    // a*b+c into a multiply-add inside one expression, so this keeps the
+    // rounding of the former operator-by-operator code. GCC may still fuse
+    // across statements when the target has FMA (not baseline x86-64).
+    const Real jump_x_squared = jump[p*dim]*jump[p*dim];
+    const Real jump_z_squared = jump[p*dim+2]*jump[p*dim+2];
+    shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
+    normal_jump[p] = jump[p*dim+1];
+  }
+}
+
+} // namespace
+
+/* -------------------------------------------------------------------------- */
 InterfaceFields::InterfaceFields(const std::vector<CrackProfile> * in_fields, UInt dimension) {
 
   this->init(&((*in_fields)[0]), &((*in_fields)[1]), dimension);
@@ -75,40 +242,12 @@ void InterfaceFields::init(const CrackProfile* in_fields_top,
 /* -------------------------------------------------------------------------- */
 void InterfaceFields::computeJumpFields() {
 
-  const std::vector<Real> & top = fields[0]->getValues();
-  const std::vector<Real> & bot = fields[1]->getValues();
-  const UInt n_values = top.size();
-  const UInt n_points = n_values/dim;
+  allocateJumpFields(*this);
+  const UInt n_points = fields[0]->getValues().size()/dim;
 
-  // The storage is allocated once and then reused: the delta fields are
-  // registered in the DataRegister and may be viewed from Python, so their
-  // arrays have to stay where they are.
-  if (fields_jump.size() != n_values || delta_fields[0].size() != n_points ||
-      delta_fields[1].size() != n_points) {
-    fields_jump = CrackProfile(fields[0]->shape(), n_values);
-    delta_fields[0] = CrackProfile(fields[0]->shape(), n_points);
-    delta_fields[1] = CrackProfile(fields[0]->shape(), n_points);
-  }
-
-  Real * jump = fields_jump.getValues().data();
-  Real * shear_jump = delta_fields[0].getValues().data();
-  Real * normal_jump = delta_fields[1].getValues().data();
-
-  // Each interface point is independent of the others.
-  for (UInt p = 0; p < n_points; ++p) {
-    for (UInt d = 0; d < dim; ++d) {
-      jump[p*dim+d] = top[p*dim+d] - bot[p*dim+d];
-    }
-    // Products and sums are written as separate statements, as in the other
-    // per-step loops of this file. Clang (default -ffp-contract=on) only fuses
-    // a*b+c into a multiply-add inside one expression, so this keeps the
-    // rounding of the former operator-by-operator code. GCC may still fuse
-    // across statements when the target has FMA (not baseline x86-64).
-    const Real jump_x_squared = jump[p*dim]*jump[p*dim];
-    const Real jump_z_squared = jump[p*dim+2]*jump[p*dim+2];
-    shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
-    normal_jump[p] = jump[p*dim+1];
-  }
+  forEachPointBlock(n_points, points_threshold, [&](UInt begin, UInt end) {
+    computeJumpFieldsOfPoints(*this, begin, end);
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -416,44 +555,52 @@ void SpectralModel::setLoadingShape(std::vector<Real> shape) {
 void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
   
   // loads are stored as [(x+z*n_ele[0])*dim + direction]; walk them in memory order
-  for (UInt side = 0; side < 2; ++side) {
-    for (UInt p = 0; p < total_n_ele; ++p) {
-      loads[side][p*dim+loading_direction] += increment;
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      for (UInt p = begin; p < end; ++p) {
+        loads[side][p*dim+loading_direction] += increment;
+      }
     }
-  }
+  });
 }
 
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::updateLoads(Real * loading_per_dim) {
     
-  for (UInt side = 0; side < 2; ++side) {
-    for (UInt p = 0; p < total_n_ele; ++p) {
-      for (UInt j = 0; j < dim; ++j) {
-	loads[side][p*dim+j] = *(loading_per_dim+j)*loading_ratio[p];
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      for (UInt p = begin; p < end; ++p) {
+        for (UInt j = 0; j < dim; ++j) {
+          loads[side][p*dim+j] = *(loading_per_dim+j)*loading_ratio[p];
+        }
       }
     }
-  }
+  });
 }
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
     
-  for (UInt side = 0; side < 2; ++side) {
-    for (UInt k = 0; k < total_n_ele*dim; ++k) {
-      loads[side][k] = loading[k];
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      for (UInt k = begin*dim; k < end*dim; ++k) {
+        loads[side][k] = loading[k];
+      }
     }
-  }
+  });
 }
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::perturbLoadingFromVector(std::vector<Real> perturbation) {
 
-  for (UInt side = 0; side < 2; ++side) {
-    for (UInt k = 0; k < total_n_ele*dim; ++k) {
-      loads[side][k] += perturbation[k];
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      for (UInt k = begin*dim; k < end*dim; ++k) {
+        loads[side][k] += perturbation[k];
+      }
     }
-  }
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -499,18 +646,24 @@ void SpectralModel::initInterfaceFields() {
 void SpectralModel::updateDisplacements() {
 
   Real dt = dxmin*beta/(std::max(cs[0],cs[1]));
-  
-  for (UInt i = 0; i < 2; ++i) {
-    Real * displ = displacements[i].getValues().data();
-    const Real * veloc = velocities[i].getValues().data();
-    const UInt n_values = displacements[i].size();
-    for (UInt k = 0; k < n_values; ++k) {
-      // separate statements, see InterfaceFields::computeJumpFields
-      const Real increment = veloc[k]*dt;
-      displ[k] = displ[k] + increment;
+
+  allocateJumpFields(*displ_jump);
+
+  // The jumps of a point only depend on the displacements of that point, so
+  // each thread updates both for its block of points without waiting for
+  // the others.
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
+    for (UInt i = 0; i < 2; ++i) {
+      Real * displ = displacements[i].getValues().data();
+      const Real * veloc = velocities[i].getValues().data();
+      for (UInt k = begin*dim; k < end*dim; ++k) {
+        // separate statements, see computeJumpFieldsOfPoints
+        const Real increment = veloc[k]*dt;
+        displ[k] = displ[k] + increment;
+      }
     }
-  } 
-  displ_jump->computeJumpFields(); 
+    computeJumpFieldsOfPoints(*displ_jump, begin, end);
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -539,13 +692,19 @@ void SpectralModel::computeInterfaceFields(){
 /* -------------------------------------------------------------------------- */
 void SpectralModel::fftOnDisplacements() {
 
-  Real *it_U;
-  for (UInt side = 0; side < 2; ++side){
-    if (side==0)
-      it_U = U_top;
-    else
-      it_U = U_bot;
-    displacements[side].stridedFFT(it_U, dim);
+  Real * const spectra[2] = {U_top, U_bot};
+  if (transformSidesConcurrently(displacements[0], displacements[1], total_n_ele)) {
+    // A full team, although only two threads work: GCC's OpenMP runtime ends
+    // the threads that a smaller team leaves out and starts new ones for the
+    // next full team (num_threads(2) here made the convolution push after it
+    // 0.6 ms slower per step on 16 threads).
+#pragma omp parallel for schedule(static)
+    for (UInt side = 0; side < 2; ++side)
+      displacements[side].stridedFFT(spectra[side], dim);
+  }
+  else {
+    for (UInt side = 0; side < 2; ++side)
+      displacements[side].stridedFFT(spectra[side], dim);
   }
   // Store the new spectra in the convolution histories of both sides
   ModalConvolutionEngine::push({convolutions_top, convolutions_bot}, {U_top, U_bot});
@@ -691,16 +850,11 @@ void SpectralModel::computeStress() {
   
   Real normalize = 1/(Real)total_n_ele; //manuel FFTW
 
-  // Traction spectra of both sides, in one parallel loop over the modes if
-  // the model is large enough (about 50 operations per mode)
-  const bool parallel_spectra =
-    2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
-  (void)parallel_spectra; // only read by OpenMP
-#pragma omp parallel if(parallel_spectra)
-  {
-    // Each thread takes an equal share of the modes of each side. The two sides
-    // are written into separate buffers (the input of each side's backward FFT)
-    // and every mode is written by one thread only.
+  // Traction spectra of both sides. Inside a parallel region, each thread
+  // takes an equal share of the modes of each side. The two sides are written
+  // into separate buffers (the input of each side's backward FFT) and every
+  // mode is written by one thread only.
+  auto computeSpectra = [&]() {
     Idx thread = 0, nb_threads = 1;
 #if defined(_OPENMP)
     thread = omp_get_thread_num();
@@ -716,10 +870,10 @@ void SpectralModel::computeStress() {
       else if (interface_dim==1)
         assembleTractionSpectrum<1>(F_it, side, first_mode, end_mode);
     }
-  }
+  };
 
-  for (UInt side = 0; side < 2; ++side) {
-   
+  // Stress of one side in space, without the load
+  auto transformSide = [&](UInt side) {
     Real * F_it = stresses[side].getSpectrum();
 
     for (UInt d = 0; d < dim; ++d) {
@@ -729,24 +883,92 @@ void SpectralModel::computeStress() {
     }
 
     stresses[side].backwardFFT();
+  };
 
-    // normalization of the FFT and addition of the load in one pass
-    Real * stress = stresses[side].getValues().data();
-    const Real * load = loads[side].getValues().data();
-    const UInt n_values = stresses[side].size();
-    for (UInt k = 0; k < n_values; ++k) {
-      // separate statements, see InterfaceFields::computeJumpFields
-      const Real dynamic_stress = stress[k]*normalize;
-      stress[k] = dynamic_stress + load[k];
+  // normalization of the FFT and addition of the load in one pass
+  auto addLoadsOfPoints = [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      Real * stress = stresses[side].getValues().data();
+      const Real * load = loads[side].getValues().data();
+      for (UInt k = begin*dim; k < end*dim; ++k) {
+        // separate statements, see computeJumpFieldsOfPoints
+        const Real dynamic_stress = stress[k]*normalize;
+        stress[k] = dynamic_stress + load[k];
+      }
     }
-  }  
+  };
+
+  const bool parallel_points = useThreads(total_n_ele, points_threshold);
+  // false for multi-threaded plans
+  const bool sides_concurrently =
+    transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
+  const bool serial_fft_plans =
+    stresses[0].getFFTThreads() == 1 && stresses[1].getFFTThreads() == 1;
+
+  if (serial_fft_plans && (parallel_points || sides_concurrently)) {
+    // The stage in one parallel region: the threads share the modes, the
+    // sides' transforms run on one or two of them, and the threads share the
+    // points if there are enough of them.
+#pragma omp parallel
+    {
+      computeSpectra();
+      // each transform reads the modes of all threads
+#pragma omp barrier
+      if (sides_concurrently) {
+#pragma omp for schedule(static)
+        for (UInt side = 0; side < 2; ++side)
+          transformSide(side);
+      }
+      else {
+#pragma omp single
+        {
+          transformSide(0);
+          transformSide(1);
+        }
+      }
+      // (implicit barrier at the end of the for and of the single)
+      if (parallel_points) {
+        UInt begin, end;
+        pointBlockOfThisThread(total_n_ele, begin, end);
+        addLoadsOfPoints(begin, end);
+      }
+    }
+    if (!parallel_points)
+      addLoadsOfPoints(0, total_n_ele);
+    return;
+  }
+
+  // Parallel loop over the modes if the model is large enough (about 50
+  // operations per mode)
+  bool parallel_spectra =
+    2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
+#if defined(_OPENMP)
+  parallel_spectra = parallel_spectra && omp_get_max_threads() > 1;
+#endif
+  if (parallel_spectra) {
+#pragma omp parallel
+    computeSpectra();
+  }
+  else
+    computeSpectra();
+
+  // Called outside a parallel region, so that multi-threaded transforms get
+  // their threads
+  for (UInt side = 0; side < 2; ++side)
+    transformSide(side);
+
+  forEachPointBlock(total_n_ele, points_threshold, addLoadsOfPoints);
 }
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::increaseTimeStep() {
 
- displ_jump->computeJumpFields();
- veloc_jump->computeJumpFields();
+ allocateJumpFields(*displ_jump);
+ allocateJumpFields(*veloc_jump);
+ forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
+   computeJumpFieldsOfPoints(*displ_jump, begin, end);
+   computeJumpFieldsOfPoints(*veloc_jump, begin, end);
+ });
  computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
  ++it;
 
