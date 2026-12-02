@@ -39,6 +39,7 @@
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "interface_law.hh"
+#include "point_threads.hh"
 #include "contact_law.hh"
 #include "cohesive_law_formulations.hh"
 
@@ -133,8 +134,12 @@ protected:
       or contact law) may share state between points and is run on one thread. */
   virtual bool canUpdatePointsConcurrently() const;
   /** When the point loops of updateInterfaceConditions run on threads (see
-      point_threads.hh): from the sizes of the other point loops of the time
-      step, so that the law and the loops around it run on the same teams */
+      point_threads.hh): by default with the rule of the other point loops of
+      the time step, so that the law and the loops around it run on the same
+      teams. Only has an effect when canUpdatePointsConcurrently() is true,
+      which it never is for a class derived by users: such laws always
+      update their points on one thread. The built-in laws override it when
+      their points cost much more or much less than those of CohesiveLaw. */
   virtual cRacklet::ThreadThreshold pointLoopThreshold() const {
     return cRacklet::point_loop_threshold;
   }

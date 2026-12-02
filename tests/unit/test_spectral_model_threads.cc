@@ -5,13 +5,12 @@
 //
 // Each test runs the same small simulation with one thread and with several
 // threads, one model after the other in one child process, and compares every
-// registered field byte for byte. The sizes follow the thresholds at the top
-// of spectral_model.cc: on four threads every stage of every model runs on
-// threads; on two and three threads the transforms of the two sides run on two
-// threads in the models with serial FFTs, and the point loops use the threads
-// in the model of 2^18 points. The FFTs are set up with the same number of
-// threads in every run, so that only the thread count of the time stepping
-// changes.
+// registered field byte for byte. The sizes are above the thresholds of
+// point_threads.hh and spectral_model.cc: on every team of the tests the
+// point loops of every model run on threads, and so do the transforms of the
+// two sides in the models with serial FFTs. The FFTs are set up with the same
+// number of threads in every run, so that only the thread count of the time
+// stepping changes.
 #include "cohesive_law.hh"
 #include "interfacer.hh"
 #include "regularized_coulomb_law.hh"

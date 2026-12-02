@@ -32,6 +32,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "rate_and_state_law.hh"
+#include "point_threads_internal.hh"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -221,7 +222,7 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
   UInt n_ele = D.size();
 
   const NewtonConstants newton = {accoust / (2 * sigma_0), 2 * sigma_0};
-  const bool use_threads = cRacklet::useThreads(n_ele, element_loop_threshold);
+  const bool use_threads = cRacklet::internal::useThreads(n_ele, element_loop_threshold);
 
   // With threads, the elements are first solved in parallel without printing
   // anything. An element is solved from its own fields only and writes only
@@ -235,13 +236,13 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
     slip_rate.resize(n_ele);
     needs_report.assign(n_ele, 0);
     // Each thread takes the same block of elements as in the other point
-    // loops of the time step (cRacklet::pointBlockOfThisThread)
+    // loops of the time step (see point_threads.hh)
 #if defined (_OPENMP)
 #pragma omp parallel
 #endif
     {
       UInt begin, end;
-      cRacklet::pointBlockOfThisThread(n_ele, begin, end);
+      cRacklet::internal::pointBlockOfThisThread(n_ele, begin, end);
       for (UInt i = begin; i < end; ++i) {
         bool report_needed = false;
         slip_rate[i] = computeNextSlipRate<false>(i, newton, report_needed);
@@ -444,18 +445,18 @@ void RateAndStateLaw::updateInterfaceConditions() {
   UInt first_failed_element = n_ele;
   bool pass_succeeded = false;
   // The same for the block of each thread
-  std::vector<UInt> first_failed_in_blocks(cRacklet::maxTeamSize(), n_ele);
+  std::vector<UInt> first_failed_in_blocks(cRacklet::internal::maxTeamSize(), n_ele);
 
 #if defined (_OPENMP)
-#pragma omp parallel if (cRacklet::useThreads(n_ele, element_loop_threshold))
+#pragma omp parallel if (cRacklet::internal::useThreads(n_ele, element_loop_threshold))
 #endif
   {
     // Outer loop: refine the internal time step over the entire interface
     // until the state variable stays positive at every element.
     // Each thread takes the same block of elements as in the other point
-    // loops of the time step (cRacklet::pointBlockOfThisThread)
+    // loops of the time step (see point_threads.hh)
     UInt begin, end;
-    cRacklet::pointBlockOfThisThread(n_ele, begin, end);
+    cRacklet::internal::pointBlockOfThisThread(n_ele, begin, end);
 
     while (!pass_succeeded) {
 
@@ -473,13 +474,13 @@ void RateAndStateLaw::updateInterfaceConditions() {
           break;
         }
       }
-      first_failed_in_blocks[cRacklet::threadNumber()] = first_failed_in_block;
+      first_failed_in_blocks[cRacklet::internal::threadNumber()] = first_failed_in_block;
 #if defined (_OPENMP)
 #pragma omp barrier
 #pragma omp single
 #endif
       {
-        for (UInt thread = 0; thread < cRacklet::teamSize(); ++thread)
+        for (UInt thread = 0; thread < cRacklet::internal::teamSize(); ++thread)
           first_failed_element = std::min(first_failed_element, first_failed_in_blocks[thread]);
         if (first_failed_element == n_ele) {
           pass_succeeded = true;

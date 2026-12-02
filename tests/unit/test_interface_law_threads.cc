@@ -5,7 +5,7 @@
 // threads, one after the other in one child process, and compares every
 // registered field byte for byte.
 // The models are larger than the thresholds of the laws and the teams large
-// enough (see InterfaceLaw::min_points_for_threads), so that the laws really
+// enough (see point_threads.hh and RateAndStateLaw), so that the laws really
 // run their loops on several threads. The FFTW plans are made
 // with the same number of threads in every run, so that only the thread count
 // of the time stepping changes.
@@ -36,11 +36,14 @@
 namespace {
 
 /* -------------------------------------------------------------------------- */
-// Give access to the protected thresholds of the laws
-struct CohesiveThreshold : public InterfaceLaw {
-  // the cohesive laws use threads on teams of four threads or more only
-  static constexpr UInt points = InterfaceLaw::min_points_for_threads;
-  static constexpr int min_team = 4;
+// The thresholds of the laws: the cohesive laws use threads from
+// point_threads.hh's points_for_small_teams on teams of two or three threads
+// and from its points on larger teams; the rate-and-state thresholds are
+// protected
+struct CohesiveThreshold {
+  static constexpr UInt points =
+      std::max(cRacklet::point_loop_threshold.points,
+               cRacklet::point_loop_threshold.points_for_small_teams);
 };
 struct RateAndStateThreshold : public RateAndStateLaw {
   static constexpr UInt elements = std::max(
@@ -289,10 +292,9 @@ std::string firstDifference(const Snapshot &a, const Snapshot &b) {
 
 /* -------------------------------------------------------------------------- */
 // Teams compared with one thread: they must be large enough for the law to
-// use its threads (4 and 5 for the cohesive laws, 3 and 4 for rate and state)
-std::vector<int> cohesiveThreadCounts() {
-  return {CohesiveThreshold::min_team, CohesiveThreshold::min_team + 1};
-}
+// use its threads (from 2 for the cohesive laws at their size, from 3 for rate
+// and state); a small and a large team, and an odd team size
+std::vector<int> cohesiveThreadCounts() { return {3, 4, 5}; }
 std::vector<int> rateAndStateThreadCounts() { return {3, 4}; }
 
 /* -------------------------------------------------------------------------- */

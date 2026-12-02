@@ -35,6 +35,7 @@
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "interface_law.hh"
+#include "point_threads.hh"
 #include "crack_profile.hh"
 #include <vector>
 #include <math.h>
@@ -236,7 +237,9 @@ protected:
 
       Threads won at every size; a team of two or three threads waits for
       1024 elements, four times the smallest interface where it won, to stay
-      clear of a loss (see InterfaceLaw::min_points_for_threads).
+      clear of a loss: with a small team, how much threads gain depends on
+      where the operating system puts them, and a cohesive law measured the
+      same way lost up to 50% in some runs.
 
       When idle threads sleep (OMP_WAIT_POLICY=passive, see point_threads.hh)
       a team of four threads or more also needs 64 elements per thread. Solve

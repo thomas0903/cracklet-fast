@@ -31,6 +31,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "spectral_model.hh"
+#include "point_threads_internal.hh"
 #include "modal_convolution_engine.hh"
 #include "preintegrated_kernels.hh"
 #include <vector>
@@ -64,8 +65,8 @@ namespace {
    with the rest of the step serial, the step took 0.54 ms instead of 0.57
    by default and 0.53 ms instead of 0.56 with passive waiting. */
 using cRacklet::ThreadThreshold;
-using cRacklet::pointBlockOfThisThread;
-using cRacklet::useThreads;
+using cRacklet::internal::pointBlockOfThisThread;
+using cRacklet::internal::useThreads;
 
 // The loops over the interface points follow the rule of the interface laws
 constexpr ThreadThreshold points_threshold = cRacklet::point_loop_threshold;
