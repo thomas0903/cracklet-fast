@@ -233,8 +233,9 @@ bool bitwiseEqual(const std::vector<Real> & a, const std::vector<Real> & b) {
   return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(Real)) == 0;
 }
 
-void compareWithUpstream(const ModelCase & c, UInt nb_steps) {
-  auto model = makeModel(c, "convolution_test_out");
+// dir: output directory of the model, distinct per test (ctest runs tests in parallel)
+void compareWithUpstream(const ModelCase & c, UInt nb_steps, const std::string & dir) {
+  auto model = makeModel(c, dir);
   UpstreamTraction upstream(c.n_ele, c.ntim, c.X, c.top, c.bot, model->getBeta());
   const CrackProfile * stress[2] = {model->readData(_top_dynamic_stress),
                                     model->readData(_bottom_dynamic_stress)};
@@ -279,19 +280,19 @@ void compareWithUpstream(const ModelCase & c, UInt nb_steps) {
 // 16x8: Nyquist row and column, k = 0 and m = 0 modes, both signs of m;
 // short history lengths (tcut 5 and 7) so that every ring wraps
 TEST(SpectralModelConvolutions, Bimaterial3dMatchesUpstreamFormula) {
-  compareWithUpstream({{16, 8}, {1.0, 0.6}, aluminium, homalite, 0}, 90);
+  compareWithUpstream({{16, 8}, {1.0, 0.6}, aluminium, homalite, 0}, 90, "convolution_out_bimaterial_3d");
 }
 
 TEST(SpectralModelConvolutions, Homogeneous3dMatchesUpstreamFormula) {
-  compareWithUpstream({{16, 8}, {1.0, 1.0}, aluminium, aluminium, 0}, 70);
+  compareWithUpstream({{16, 8}, {1.0, 1.0}, aluminium, aluminium, 0}, 70, "convolution_out_homogeneous_3d");
 }
 
 TEST(SpectralModelConvolutions, Bimaterial2dMatchesUpstreamFormula) {
-  compareWithUpstream({{32, 1}, {1.0, 0.}, homalite, aluminium, 0}, 90);
+  compareWithUpstream({{32, 1}, {1.0, 0.}, homalite, aluminium, 0}, 90, "convolution_out_bimaterial_2d");
 }
 
 TEST(SpectralModelConvolutions, HistoryCappedByNumberOfSteps) {
-  compareWithUpstream({{16, 8}, {1.0, 0.6}, aluminium, homalite, 20}, 50);
+  compareWithUpstream({{16, 8}, {1.0, 0.6}, aluminium, homalite, 20}, 50, "convolution_out_capped");
 }
 
 /* -------------------------------------------------------------------------- */
