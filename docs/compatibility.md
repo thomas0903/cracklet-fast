@@ -426,17 +426,20 @@ by `SpectralModel`.
   same and the printed test output is unchanged.
 - Results do not depend on the number of threads. They depend on the x86
   instruction set the main sweep runs on: the library compiles that loop for
-  the baseline, x86-64-v3 (AVX2, FMA) and x86-64-v4 (AVX-512) and picks one at
-  load time, while the rest of the engine is compiled for the baseline. The
-  same binary therefore gives roundoff-level differences between AVX2 and
+  the baseline and x86-64-v3 (AVX2, FMA) and picks one at load time (#16
+  also had an x86-64-v4 AVX-512 clone, removed in #27, see below), while
+  the rest of the engine is compiled for the baseline. The same binary
+  therefore gives roundoff-level differences between AVX2 and
   older x86 nodes: a build restricted to the baseline clone differs from the
   AVX2 clone by up to 1.1e-13 of the field scale in the velocities after 600
   steps of the 256x64 asperity case (6e-16 in the histories). Continuing a
   paused run on a node of the other kind is no longer bitwise identical to the
   uninterrupted run. Upstream gave the same bits on every x86-64 machine. On
-  one node, continuation after a restart is bitwise identical. The AVX-512
-  clone has never run on real hardware (the benchmark machine has none), so
-  whether its results are bitwise those of the AVX2 clone is not verified.
+  one node, continuation after a restart is bitwise identical. #27 removed
+  the AVX-512 clone: it gave the same bits as the AVX2 clone, but was 7 to
+  10% slower on whole runs on an Intel Ice Lake server CPU at 1 to 8 threads,
+  and tied it when limited to 256-bit vectors. AVX-512 machines run the AVX2
+  clone.
 - `initModel(beta, true)` prints the memory of the new engine and kernel table
   in the same line of text: 220.7 MB instead of 298.2 MB at 256x64 with 600
   steps.
@@ -490,6 +493,7 @@ still 27% below upstream).
   bitwise results for this case (all 1445 comparisons above) compared two
   builds reading the same wrong bytes. The driver now pauses a 2D model, and
   the case checks the import it was meant to check.
+
 #23 One threading rule for the laws and the time step.
 - The point loops of `SpectralModel` and of `CohesiveLaw` use threads from
   8192 interface points on teams of two or three threads and from 4096
@@ -551,6 +555,12 @@ still 27% below upstream).
   compile the instruction-set clones of the convolution sweep, whose
   resolver crashed at load under the sanitizer; such builds run the baseline
   clone, whose results differ from the AVX2 clone at roundoff level (see #16).
+
+#24 Engine on one thread. The sweep skips the convolutions of an input that
+has been exactly zero in every sample so far (u3 in an in-plane 2D run, u2
+with the rate and state law), and its uT pass covers all lanes of a block at
+once. Results, restart and output files are bitwise those of `main` with #23
+and #27.
 
 ## Upstream issues found on the way
 
