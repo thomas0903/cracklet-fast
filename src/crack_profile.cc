@@ -346,8 +346,12 @@ void CrackProfile::transformRowsThenColumns(bool forward_fft) {
 
   // The loops below only decide which thread transforms which block; each
   // block goes through the same plan whatever the thread count. Called from
-  // inside a parallel region, the transform runs on the calling thread.
-#pragma omp parallel num_threads(fft_threads) if (fft_threads > 1)
+  // inside a parallel region, the transform runs on the calling thread. The
+  // region takes the whole team even when fft_threads is smaller (a plane of
+  // fewer than 4096 points per thread): GCC's OpenMP runtime ends the threads
+  // that a smaller team leaves out and starts new ones for the next full
+  // team, which costs more than threads without a block to transform.
+#pragma omp parallel if (fft_threads > 1)
   {
     if (forward_fft) {
 #pragma omp for schedule(static)

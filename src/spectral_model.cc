@@ -44,6 +44,7 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <typeinfo>
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
@@ -95,36 +96,14 @@ namespace {
    passive waiting: at 4096 points on 16 threads the thresholds run the same
    code as the serial stages, and over five whole runs at 16384 points on
    three threads the median went from 2.18 s to 2.10 s. */
-struct ThreadThreshold {
-  // on a team of two or three threads: smallest number of points
-  UInt points_for_small_teams;
-  // on a team of four threads or more: smallest number of points, and
-  // smallest number of points per thread
-  UInt points;
-  UInt points_per_thread;
-};
-// The loops over the interface points
-constexpr ThreadThreshold points_threshold = {262144, 4096, 512};
+using cRacklet::ThreadThreshold;
+using cRacklet::pointBlockOfThisThread;
+using cRacklet::useThreads;
+
+// The loops over the interface points follow the rule of the interface laws
+constexpr ThreadThreshold points_threshold = cRacklet::point_loop_threshold;
 // The transforms of both sides at the same time, one on each of two threads
 constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
-
-// True when a stage over n_points interface points should run on the threads
-// of a new parallel region (omp_get_max_threads() of them)
-bool useThreads(UInt n_points, ThreadThreshold threshold) {
-#if defined(_OPENMP)
-  const std::uint64_t team_size = omp_get_max_threads();
-  if (team_size < 2 || omp_in_parallel())
-    return false;
-  if (team_size < 4)
-    return n_points >= threshold.points_for_small_teams;
-  return n_points >= threshold.points &&
-    n_points >= threshold.points_per_thread * team_size;
-#else
-  (void)n_points;
-  (void)threshold;
-  return false;
-#endif
-}
 
 // True when the FFTs of the top and bottom profiles (n_points points each)
 // should run at the same time, one on each of two threads. Only for serial
@@ -134,23 +113,6 @@ bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & b
                                 UInt n_points) {
   return top.getFFTThreads() == 1 && bot.getFFTThreads() == 1 &&
     useThreads(n_points, transforms_threshold);
-}
-
-// Contiguous block [begin, end) of the n_points interface points handled by
-// the calling thread: blocks of equal size in thread order inside a parallel
-// region (the split of InterfaceLaw::getPointBlockOfThisThread, so that a
-// thread finds the points of its block in its cache from one loop to the
-// next), all points outside of one.
-void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
-#if defined(_OPENMP)
-  const std::size_t nb_threads = omp_get_num_threads();
-  const std::size_t thread = omp_get_thread_num();
-#else
-  const std::size_t nb_threads = 1;
-  const std::size_t thread = 0;
-#endif
-  begin = n_points * thread / nb_threads;
-  end = n_points * (thread + 1) / nb_threads;
 }
 
 // Run body(begin, end) on the block of points of each thread of a new
@@ -902,31 +864,20 @@ void SpectralModel::computeStress() {
   // false for multi-threaded plans
   const bool sides_concurrently =
     transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
-  const bool serial_fft_plans =
-    stresses[0].getFFTThreads() == 1 && stresses[1].getFFTThreads() == 1;
 
-  if (serial_fft_plans && (parallel_points || sides_concurrently)) {
+  if (sides_concurrently) {
     // The stage in one parallel region: the threads share the modes, the
-    // sides' transforms run on one or two of them, and the threads share the
-    // points if there are enough of them.
+    // sides' transforms run on two of them, and the threads share the points
+    // if there are enough of them.
 #pragma omp parallel
     {
       computeSpectra();
       // each transform reads the modes of all threads
 #pragma omp barrier
-      if (sides_concurrently) {
 #pragma omp for schedule(static)
-        for (UInt side = 0; side < 2; ++side)
-          transformSide(side);
-      }
-      else {
-#pragma omp single
-        {
-          transformSide(0);
-          transformSide(1);
-        }
-      }
-      // (implicit barrier at the end of the for and of the single)
+      for (UInt side = 0; side < 2; ++side)
+        transformSide(side);
+      // (implicit barrier at the end of the for)
       if (parallel_points) {
         UInt begin, end;
         pointBlockOfThisThread(total_n_ele, begin, end);
@@ -963,13 +914,48 @@ void SpectralModel::computeStress() {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::increaseTimeStep() {
 
+ const Real time = it*beta*dxmin/(std::max(cs[0],cs[1]));
+
  allocateJumpFields(*displ_jump);
  allocateJumpFields(*veloc_jump);
- forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
-   computeJumpFieldsOfPoints(*displ_jump, begin, end);
-   computeJumpFieldsOfPoints(*veloc_jump, begin, end);
- });
- computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
+
+ if (!useThreads(total_n_ele, points_threshold)) {
+   computeJumpFieldsOfPoints(*displ_jump, 0, total_n_ele);
+   computeJumpFieldsOfPoints(*veloc_jump, 0, total_n_ele);
+   computeAll(time);
+ }
+ else {
+   // When every registered computer is a built-in Integrator, the computers
+   // run in the same parallel region, one per thread: each one sums its own
+   // points in its own order and writes only its own members, so they give
+   // the same results in any order and on any thread. A computer of another
+   // type may depend on the others or not be thread-safe: then they all run
+   // afterwards, as computeAll does.
+   std::vector<Computer *> integrators;
+   bool only_integrators = true;
+   for (auto & entry : computers) {
+     const Computer & computer = *entry.second;
+     only_integrators = only_integrators && typeid(computer) == typeid(Integrator);
+     integrators.push_back(entry.second);
+   }
+
+#pragma omp parallel
+   {
+     UInt begin, end;
+     pointBlockOfThisThread(total_n_ele, begin, end);
+     computeJumpFieldsOfPoints(*displ_jump, begin, end);
+     computeJumpFieldsOfPoints(*veloc_jump, begin, end);
+     if (only_integrators && !integrators.empty()) {
+       // the integrators read the jumps of all the points
+#pragma omp barrier
+#pragma omp for schedule(static)
+       for (UInt c = 0; c < integrators.size(); ++c)
+         integrators[c]->compute(time);
+     }
+   }
+   if (!only_integrators)
+     computeAll(time);
+ }
  ++it;
 
  if((it>ntim+1)&&(ntim!=0))

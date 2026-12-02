@@ -239,6 +239,8 @@ protected:
       clear of a loss (see InterfaceLaw::min_points_for_threads). */
   static constexpr UInt min_elements_for_threads = 256;
   static constexpr UInt min_elements_for_small_teams = 1024;
+  static constexpr cRacklet::ThreadThreshold element_loop_threshold = {
+      min_elements_for_small_teams, min_elements_for_threads, 0};
 
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 

@@ -33,6 +33,7 @@
 /* -------------------------------------------------------------------------- */
 #include "crack_profile.hh"
 #include "data_register.hh"
+#include "point_threads.hh"
 #include <iostream>
 #include <limits>
 #if defined (_OPENMP)
@@ -82,14 +83,16 @@ public:
 protected:
 
   /** When the point loops of the built-in cohesive laws (CohesiveLaw,
-      CohesiveLawViscoelastic) run on several threads: on a team of four
-      threads or more from min_points_for_threads points on, never on a team
-      of two or three threads.
+      CohesiveLawViscoelastic) run on several threads: with the rule that
+      SpectralModel uses for the other point loops of the time step,
+      cRacklet::point_loop_threshold (see point_threads.hh), so that the law
+      and the loops around it are threaded on the same models.
 
-      Measured on the 3D asperity case on a 16-core x86-64 machine (EPYC
-      Milan, GCC 13.3, default OMP_WAIT_POLICY), median over 200 to 300 time
-      steps of computeInterfaceFields inside the steps, serial against
-      threaded, both at the same team size, in ms:
+      The law alone, measured on the 3D asperity case on a 16-core x86-64
+      machine (EPYC Milan, GCC 13.3, default OMP_WAIT_POLICY) before the rest
+      of the step ran on threads, median over 200 to 300 time steps of
+      computeInterfaceFields, serial against threaded at the same team size,
+      in ms:
 
         points    2 threads     3 threads     4 threads     16 threads
         2048      0.060/0.071   0.066/0.047   0.065/0.042   0.069/0.026
@@ -100,57 +103,29 @@ protected:
 
       A cohesive point costs about 10 ns, as little as moving its data to
       the cache of another core, so a small team gains little and how much
-      depends on where the operating system puts the threads: another run
-      measured 2 threads 45% slower than serial at 8192 points and 50% slower
-      at 16384. Teams of four threads or more won in every run. The rest of
-      the time step will change (faster convolution, more threaded parts),
-      so the rule is kept on the side that has not lost. The viscoelastic
-      law follows it too: before the load reaches the strength its points
-      cost the same as those of CohesiveLaw. */
-  static constexpr UInt min_points_for_threads = 4096;
-  static constexpr UInt min_points_for_small_teams = std::numeric_limits<UInt>::max();
+      depends on where the operating system puts the threads. The
+      viscoelastic law follows the same rule: before the load reaches the
+      strength its points cost the same as those of CohesiveLaw. */
+  static constexpr UInt min_points_for_threads = cRacklet::point_loop_threshold.points;
+  static constexpr UInt min_points_for_small_teams =
+      cRacklet::point_loop_threshold.points_for_small_teams;
 
   /** True when a loop over n_points interface points should run on the
       threads of the next parallel region (omp_get_max_threads() of them): a
       team of four threads or more from min_points_large_team points on, a
       team of two or three threads from min_points_small_team points on. */
   static inline bool useThreadsFor(UInt n_points, UInt min_points_small_team,
-                                   UInt min_points_large_team);
+                                   UInt min_points_large_team) {
+    return cRacklet::useThreads(n_points, {min_points_small_team, min_points_large_team, 0});
+  }
 
   /** Contiguous block [begin, end) of the n_points interface points handled
       by the calling thread: blocks of equal size in thread order inside a
-      parallel region, all points outside of one. */
-  static inline void getPointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end);
+      parallel region, all points outside of one (cRacklet::pointBlockOfThisThread). */
+  static inline void getPointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
+    cRacklet::pointBlockOfThisThread(n_points, begin, end);
+  }
 };
-
-/* -------------------------------------------------------------------------- */
-inline bool InterfaceLaw::useThreadsFor(UInt n_points, UInt min_points_small_team,
-                                        UInt min_points_large_team) {
-#if defined (_OPENMP)
-  int team_size = omp_get_max_threads();
-  if (team_size < 2)
-    return false;
-  return n_points >= (team_size < 4 ? min_points_small_team : min_points_large_team);
-#else
-  (void)n_points;
-  (void)min_points_small_team;
-  (void)min_points_large_team;
-  return false;
-#endif
-}
-
-/* -------------------------------------------------------------------------- */
-inline void InterfaceLaw::getPointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
-#if defined (_OPENMP)
-  std::size_t nb_threads = omp_get_num_threads();
-  std::size_t thread = omp_get_thread_num();
-#else
-  std::size_t nb_threads = 1;
-  std::size_t thread = 0;
-#endif
-  begin = n_points * thread / nb_threads;
-  end = n_points * (thread + 1) / nb_threads;
-}
 
 /* -------------------------------------------------------------------------- */
 /* inline functions                                                           */
