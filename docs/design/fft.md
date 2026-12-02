@@ -149,3 +149,13 @@ parallel region runs on the calling thread and gives the same bits, so
 transforming the top and bottom fields side by side pays only for profiles
 whose `getFFTThreads()` is 1. When the two sides run side by side, and how the other
 stages of the time step use threads, is in [threading.md](threading.md).
+
+The number is fixed when `initFFT` runs, from `omp_get_max_threads()` at that
+moment, and `SpectralModel::initModel` calls `initFFT`. A program that raises
+the number of threads after building the model, with `omp_set_num_threads`,
+keeps the old number for the transforms of planes of 2^16 points or more:
+if it had one thread at `initModel`, each of these transforms runs on one
+thread, and the two sides can then run side by side on two threads. A lower
+number takes effect, since each transform runs in a parallel region of the
+current team. The results are the same in every case. To use all the threads
+for the FFTs, set their number before `initModel`.

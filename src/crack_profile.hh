@@ -76,7 +76,10 @@ public:
   // initialize fftw library objects (only needed if fft transforms are wanted)
   // crack_profile in initialized to perform eihter forward (forward_fft=true)
   // or backward ((forward_fft=false) operations. A previous set-up of this
-  // profile is finalized first.
+  // profile is finalized first. The number of threads of the transforms is
+  // fixed here, from omp_get_max_threads() at this call (see
+  // getFFTThreads): set the number of threads before initFFT, or before
+  // SpectralModel::initModel, which calls it.
   void initFFT(bool forward_fft, UInt dim);
   // finalize and free fftw library objects. Calling it again does nothing,
   // and the destructor calls it, so a profile needs no call before it is
@@ -105,11 +108,16 @@ public:
   void backwardFFT();
   // number of OpenMP threads each FFT of this profile runs on: 1 before
   // initFFT, without OpenMP, or when the grid is too small to gain from more.
-  // The number of threads never changes the results. The transforms of two
-  // profiles can run at the same time from two threads; a transform started
-  // inside a parallel region runs on the thread that calls it (OpenMP does
-  // not nest parallel regions by default) and gives the same results, so
-  // running the two sides side by side only pays when this is 1.
+  // initFFT fixes it from omp_get_max_threads() at that moment. A program
+  // that raises the number of threads afterwards (omp_set_num_threads) keeps
+  // the old number for these transforms until initFFT runs again; a lower
+  // number takes effect, since each transform runs in a parallel region of
+  // the current team. The number of threads never changes the results, only
+  // the speed. The transforms of two profiles can run at the same time from
+  // two threads; a transform started inside a parallel region runs on the
+  // thread that calls it (OpenMP does not nest parallel regions by default)
+  // and gives the same results, so running the two sides side by side only
+  // pays when this is 1.
   UInt getFFTThreads() const {return fft_threads;}
   // complex buffer of the FFT (output of the forward FFT, input of the backward FFT),
   // stored as {re,im} pairs, component by component: [component][mode][re,im].
