@@ -101,13 +101,10 @@ struct ThreadThreshold {
   UInt points;
   UInt points_per_thread;
 };
-// Passes over all the fields of each point: displacement update with the
-// displacement jumps, both jump fields at the end of the step, stress
-constexpr ThreadThreshold full_pass_threshold = {262144, 4096, 512};
-// Single loops over one field: the jump fields alone, the loads
-constexpr ThreadThreshold short_loop_threshold = {262144, 4096, 8192};
+// The loops over the interface points
+constexpr ThreadThreshold points_threshold = {262144, 4096, 512};
 // The transforms of both sides at the same time, one on each of two threads
-constexpr ThreadThreshold transforms_threshold = {4096, 4096, 1024};
+constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
 
 // True when a stage over n_points interface points should run on the threads
 // of a new parallel region (omp_get_max_threads() of them)
@@ -246,7 +243,7 @@ void InterfaceFields::computeJumpFields() {
   allocateJumpFields(*this);
   const UInt n_points = fields[0]->getValues().size()/dim;
 
-  forEachPointBlock(n_points, short_loop_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(n_points, points_threshold, [&](UInt begin, UInt end) {
     computeJumpFieldsOfPoints(*this, begin, end);
   });
 }
@@ -556,7 +553,7 @@ void SpectralModel::setLoadingShape(std::vector<Real> shape) {
 void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
   
   // loads are stored as [(x+z*n_ele[0])*dim + direction]; walk them in memory order
-  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt p = begin; p < end; ++p) {
         loads[side][p*dim+loading_direction] += increment;
@@ -569,7 +566,7 @@ void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::updateLoads(Real * loading_per_dim) {
     
-  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt p = begin; p < end; ++p) {
         for (UInt j = 0; j < dim; ++j) {
@@ -583,7 +580,7 @@ void SpectralModel::updateLoads(Real * loading_per_dim) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
     
-  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt k = begin*dim; k < end*dim; ++k) {
         loads[side][k] = loading[k];
@@ -595,7 +592,7 @@ void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::perturbLoadingFromVector(std::vector<Real> perturbation) {
 
-  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt k = begin*dim; k < end*dim; ++k) {
         loads[side][k] += perturbation[k];
@@ -653,7 +650,7 @@ void SpectralModel::updateDisplacements() {
   // The jumps of a point only depend on the displacements of that point, so
   // each thread updates both for its block of points without waiting for
   // the others.
-  forEachPointBlock(total_n_ele, full_pass_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
     for (UInt i = 0; i < 2; ++i) {
       Real * displ = displacements[i].getValues().data();
       const Real * veloc = velocities[i].getValues().data();
@@ -899,7 +896,7 @@ void SpectralModel::computeStress() {
     }
   };
 
-  const bool parallel_points = useThreads(total_n_ele, full_pass_threshold);
+  const bool parallel_points = useThreads(total_n_ele, points_threshold);
   // false for multi-threaded plans
   const bool sides_concurrently =
     transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
@@ -957,7 +954,7 @@ void SpectralModel::computeStress() {
   for (UInt side = 0; side < 2; ++side)
     transformSide(side);
 
-  forEachPointBlock(total_n_ele, full_pass_threshold, addLoadsOfPoints);
+  forEachPointBlock(total_n_ele, points_threshold, addLoadsOfPoints);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -965,7 +962,7 @@ void SpectralModel::increaseTimeStep() {
 
  allocateJumpFields(*displ_jump);
  allocateJumpFields(*veloc_jump);
- forEachPointBlock(total_n_ele, full_pass_threshold, [&](UInt begin, UInt end) {
+ forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
    computeJumpFieldsOfPoints(*displ_jump, begin, end);
    computeJumpFieldsOfPoints(*veloc_jump, begin, end);
  });
