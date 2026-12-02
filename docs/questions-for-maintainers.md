@@ -260,9 +260,9 @@ Where: [`src/spectral_convolution_manager.hh`](https://gitlab.com/cracklet/crack
 
 Observed: the header has no include guard; including it twice is an error.
 
-Fork: unchanged (the file is kept byte-identical as the reference implementation).
+Fork: adds an include guard in the style of the other headers. The class is unchanged.
 
-Needed: nothing; a one-line fix upstream.
+Needed: nothing; a three-line fix upstream.
 
 ### 26. `DataDumper::dump` with an unknown name
 
