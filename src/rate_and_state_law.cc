@@ -1036,7 +1036,8 @@ void RateAndStateLaw::restart(bool pausing, UInt nele_2d) {
 
   std::vector<Real> *state = datas[_state_variable];
   DataRegister::restartData(*state, "restart_state.cra", pausing, nele_2d);
-  DataRegister::restartData(V_0, "restart_V0.cra", pausing, nele_2d);
+  // V_0 holds two values (x, z) per element
+  DataRegister::restartData(V_0, "restart_V0.cra", pausing, 2 * nele_2d);
 }
 
 /* --------------------------------------------------------------------------
