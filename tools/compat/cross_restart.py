@@ -27,7 +27,12 @@ compare_test_outputs.sh.
 Usage:
   tools/compat/cross_restart.py --upstream BUILD_A --fork BUILD_B --work DIR
         [--cases c1,c2,...] [--steps N] [--tolerance REL] [--history-tolerance REL]
-        [--threads N]
+        [--threads N] [--upstream-launcher CMD] [--fork-launcher CMD]
+
+--upstream-launcher and --fork-launcher put a command in front of every run of
+A or of B, for example an emulator: with the same build as A and B and
+--fork-launcher "sde64 -icx --", the check compares the native instruction set
+with the emulated one, restart files included, in both directions.
 
 Exit status 0 if every comparison passed, 1 otherwise. The run directories
 stay in DIR for inspection.
@@ -37,6 +42,7 @@ import argparse
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -245,6 +251,10 @@ def main():
     ap.add_argument("--history-tolerance", type=float, default=0.0,
                     help="the same for restart_U_<side>.cra (default 0: byte-identical)")
     ap.add_argument("--threads", type=int, default=1, help="OMP_NUM_THREADS of the runs")
+    ap.add_argument("--upstream-launcher", default="",
+                    help="command put in front of every run of A (split like a shell command line)")
+    ap.add_argument("--fork-launcher", default="",
+                    help="command put in front of every run of B")
     ap.add_argument("--verbose", action="store_true", help="list identical files too")
     args = ap.parse_args()
 
@@ -252,6 +262,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     builds = {"A": Path(args.upstream).resolve(), "B": Path(args.fork).resolve()}
     drivers = {k: build_driver(v, work / ("driver-" + k)) for k, v in builds.items()}
+    launchers = {"A": shlex.split(args.upstream_launcher), "B": shlex.split(args.fork_launcher)}
     env = dict(os.environ, OMP_NUM_THREADS=str(args.threads))
 
     failures = 0
@@ -277,14 +288,14 @@ def main():
         print("\n== %s" % case)
         try:
             for x in "AB":
-                run([str(drivers[x]), case, "pause", "pause-" + x, str(args.steps)], cwd=cdir, env=env,
+                run(launchers[x] + [str(drivers[x]), case, "pause", "pause-" + x, str(args.steps)], cwd=cdir, env=env,
                     log=cdir / ("pause-%s.log" % x))
             for x in "AB":
                 for y in "AB":
                     out = "restart-%s-%s" % (x, y)
                     rel = os.path.relpath(cdir / ("pause-" + x) / "restart_files", cdir / out)
                     (cdir / out).mkdir()
-                    run([str(drivers[y]), case, "restart", out, rel, str(args.steps)], cwd=cdir,
+                    run(launchers[y] + [str(drivers[y]), case, "restart", out, rel, str(args.steps)], cwd=cdir,
                         env=env, log=cdir / (out + ".log"))
         except RuntimeError as error:
             # A crashed run fails this case; the other cases still run.
