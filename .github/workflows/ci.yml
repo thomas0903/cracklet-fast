@@ -437,8 +437,20 @@ jobs:
     # old versions (9.48 and older answer 403), so a cold cache needs the
     # pinned version to still be on the mirror; the download step says what
     # to change when it is not.
-    name: Linux GCC, AVX2 and AVX-512 CPUs under Intel SDE
+    #
+    # The second entry builds with GCC 11, which cannot dispatch target_clones
+    # on arch=x86-64-v3; the sweep then has a target("avx2,fma") version
+    # instead, which must run under both emulated CPUs as well.
+    name: Linux GCC${{ matrix.name_suffix }}, AVX2 and AVX-512 CPUs under Intel SDE
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: ''
+            name_suffix: ''
+          - compiler: '11'
+            name_suffix: ' 11'
     timeout-minutes: 30
     env:
       SDE_VERSION: 9.58.0-2025-06-16
@@ -478,12 +490,17 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             g++ gfortran cmake ninja-build ccache libfftw3-dev libgsl-dev
+          if [ -n "${{ matrix.compiler }}" ]; then
+            sudo apt-get install -y -qq --no-install-recommends g++-${{ matrix.compiler }}
+            echo "CC=gcc-${{ matrix.compiler }}" >> "$GITHUB_ENV"
+            echo "CXX=g++-${{ matrix.compiler }}" >> "$GITHUB_ENV"
+          fi
 
       - uses: actions/cache@v6
         with:
           path: .ccache
-          key: ccache-avx512-sde-${{ github.run_id }}
-          restore-keys: ccache-avx512-sde-
+          key: ccache-avx512-sde${{ matrix.compiler }}-${{ github.run_id }}
+          restore-keys: ccache-avx512-sde${{ matrix.compiler }}-
 
       - name: Configure
         run: |
