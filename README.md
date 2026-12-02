@@ -27,7 +27,7 @@ Optional dependencies are:
 - a Fortran compiler to generate new kernels
 - [python 3+](https://www.python.org/), for python binding.
 - [pybind11](https://github.com/pybind/pybind11), for python binding, automatically installed if not found on the system.
-- FFTW3 with OpenMP support, for multi-threaded parallel computing
+- a compiler with OpenMP support (with Apple clang, Homebrew's libomp), for multi-threaded computing; FFTW3 does not need its OpenMP library
 - [pytest](https://docs.pytest.org/en/latest/) (for tests)
 - [Doxygen](http://doxygen.nl/) (for documentation)
 - [Sphinx](https://www.sphinx-doc.org/en/stable/) (for documentation)
@@ -49,9 +49,11 @@ cRacklet never reads `errno`, and without this flag the compiler has to keep
 prevents the vectorization of loops that call them. The flag changes no
 result.
 
-With OpenMP, the FFTs run on all threads on 3D grids of at least 2^18 points
-(512x512) whose two sides are powers of two, and on one thread otherwise. The
-number of threads does not change their result (checked with FFTW 3.3.10).
+With OpenMP, the FFTs of 3D grids of at least 2^16 points (512x128), of any
+size, run on all threads as 1D transforms over fixed blocks of rows and of
+columns; smaller grids and 2D models use FFTW's plan for the whole grid on one
+thread. The number of threads never changes the results
+([docs/design/fft.md](docs/design/fft.md)).
 
 The option `CRACKLET_OPTIMIZE_FOR_HOST_CPU` (default `OFF`) compiles for the
 CPU of the build machine (`-march=native` on x86-64, `-mcpu=native` on ARM),

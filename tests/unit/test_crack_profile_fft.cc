@@ -305,6 +305,31 @@ TEST(CrackProfileFFT, CopiesDoNotShareTheFFTSetUp) {
 }
 
 /* -------------------------------------------------------------------------- */
+// A moved-from profile has no FFT set-up any more, whichever method the
+// original used: transforming it is an error, as before initFFT, and the
+// profile it was moved to transforms as the original would have.
+TEST(CrackProfileFFT, MovedFromProfileHasNoFFTs) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (const Grid &g : {Grid{256, 64}, Grid{512, 512}}) {
+    SCOPED_TRACE(::testing::Message() << g.nex << "x" << g.nez);
+    const std::vector<Real> input = randomValues(nbPoints(g) * dim, 9);
+    FFTProfile reference(g, true);
+    const std::vector<Real> expected = forward(reference.profile, g, input);
+
+    FFTProfile original(g, true);
+    CrackProfile moved(std::move(original.profile));
+    EXPECT_EQ(original.profile.getSpectrum(), nullptr);
+    EXPECT_EQ(original.profile.getFFTThreads(), 1u);
+    std::vector<Real> spectrum(2 * dim * (nbModes(g) - 1));
+    EXPECT_DEATH(original.profile.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
+    EXPECT_DEATH(original.profile.backwardFFT(), "backwardFFT called before initFFT");
+
+    EXPECT_TRUE(sameBits(forward(moved, g, input), expected));
+    moved.finalizeFFT();
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 // The model transforms the top and the bottom fields. Running both at once,
 // from two threads, must give what running them one after the other gives.
 TEST(CrackProfileFFT, TwoProfilesCanTransformAtTheSameTime) {

@@ -144,12 +144,26 @@ private:
   // blocks of columns, run by our own OpenMP loop.
   enum class FFTMethod { whole_grid, rows_then_columns };
   FFTMethod fft_method;
-  // the FFTW plans of the chosen method
-  std::vector<fftw_plan> plans;
+  // the plan of the whole_grid method (NULL otherwise)
+  fftw_plan whole_grid_plan;
+  // The plans of the rows_then_columns method for one component: for a full
+  // block of rows or columns, and for the last, partial block. A plan is NULL
+  // when its block does not exist (no partial block, or fewer rows or
+  // columns than a full block).
+  struct ComponentPlans {
+    fftw_plan full_rows = NULL;
+    fftw_plan partial_rows = NULL;
+    fftw_plan full_columns = NULL;
+    fftw_plan partial_columns = NULL;
+  };
+  // one entry per component with the rows_then_columns method, empty otherwise
+  std::vector<ComponentPlans> component_plans;
   // number of threads the transforms run on
   UInt fft_threads;
   // run the transforms of the rows_then_columns method
   void transformRowsThenColumns(bool forward_fft);
+  // take over the FFT set-up of other, leaving other without one
+  void takeFFTSetUp(CrackProfile & other) noexcept;
 };
 
 
@@ -160,6 +174,7 @@ inline CrackProfile::CrackProfile(){
 
   data_fft=NULL;
   fft_method=FFTMethod::whole_grid;
+  whole_grid_plan=NULL;
   fft_threads=1;
 }
 
@@ -171,9 +186,11 @@ inline CrackProfile::CrackProfile(std::vector<UInt> a, UInt total_lgth) : CrackP
 }
 
 /* -------------------------------------------------------------------------- */
-inline CrackProfile::CrackProfile(const CrackProfile & other) :
-  heights(other.heights), n(other.n), data_fft(NULL), fft_method(FFTMethod::whole_grid),
-  plans(), fft_threads(1) {}
+inline CrackProfile::CrackProfile(const CrackProfile & other) : CrackProfile() {
+
+  heights = other.heights;
+  n = other.n;
+}
 
 /* -------------------------------------------------------------------------- */
 inline CrackProfile & CrackProfile::operator=(const CrackProfile & other) {
@@ -188,13 +205,9 @@ inline CrackProfile & CrackProfile::operator=(const CrackProfile & other) {
 
 /* -------------------------------------------------------------------------- */
 inline CrackProfile::CrackProfile(CrackProfile && other) noexcept :
-  heights(std::move(other.heights)), n(std::move(other.n)),
-  data_fft(other.data_fft), fft_method(other.fft_method),
-  plans(std::move(other.plans)), fft_threads(other.fft_threads) {
+  heights(std::move(other.heights)), n(std::move(other.n)) {
 
-  other.data_fft = NULL;
-  other.plans.clear();
-  other.fft_threads = 1;
+  takeFFTSetUp(other);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -204,15 +217,25 @@ inline CrackProfile & CrackProfile::operator=(CrackProfile && other) {
     finalizeFFT();
     heights = std::move(other.heights);
     n = std::move(other.n);
-    data_fft = other.data_fft;
-    fft_method = other.fft_method;
-    plans = std::move(other.plans);
-    fft_threads = other.fft_threads;
-    other.data_fft = NULL;
-    other.plans.clear();
-    other.fft_threads = 1;
+    takeFFTSetUp(other);
   }
   return *this;
+}
+
+/* -------------------------------------------------------------------------- */
+inline void CrackProfile::takeFFTSetUp(CrackProfile & other) noexcept {
+
+  data_fft = other.data_fft;
+  fft_method = other.fft_method;
+  whole_grid_plan = other.whole_grid_plan;
+  component_plans = std::move(other.component_plans);
+  fft_threads = other.fft_threads;
+
+  other.data_fft = NULL;
+  other.fft_method = FFTMethod::whole_grid;
+  other.whole_grid_plan = NULL;
+  other.component_plans.clear();
+  other.fft_threads = 1;
 }
 
 /* -------------------------------------------------------------------------- */
