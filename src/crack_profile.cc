@@ -79,11 +79,31 @@ UInt fftw_profiles_alive = 0;
 //    16 threads than on one), and they scale worse.
 //
 // FFTW's plan for the whole grid also works row by row and then column by
-// column, so both methods often give the same bits (1024x1024, 1000x1000,
-// 640x160); on other sizes they differ by about 2e-16 of the largest value.
-// Which method a profile uses depends on its grid size only.
+// column, so with FFTW 3.3.10 both methods give the same bits on most grids
+// (from 256x256 to 2048x2048, odd and prime sides included); on wide grids
+// with few rows (512x128, 768x128, 1024x64, 4096x64) up to a thousandth of
+// the values differ, by at most 3e-16 of the largest value. Which method a
+// profile uses depends on its grid size only, never on the threads.
 //
-// MEASUREMENTS_TBD
+// The blocks pay off from 2^16 points. Time per step of the four transforms
+// (forward and backward, top and bottom) inside SpectralModel time steps of
+// the 3D asperity case, FFTW 3.3.10, 16-core AMD EPYC Milan, whole grid
+// (as before) / rows then columns, with the default OpenMP wait policy and
+// with OMP_WAIT_POLICY=passive, where idle threads sleep:
+//                         default               passive
+//   256x64     1 thread   0.48 / 0.52 ms        0.49 / 0.54 ms
+//   256x64    16 threads  0.62 / 0.24 ms        0.61 / 1.75 ms
+//   512x128    1 thread   2.38 / 2.42 ms        2.38 / 2.48 ms
+//   512x128   16 threads  2.62 / 0.54 ms        2.15 / 2.01 ms
+//   1000x1000 16 threads  72   / 8.7  ms        72   / 14.8 ms
+//   1024x1024  1 thread   70.1 / 72.3 ms        71.6 / 70.3 ms
+//   1024x1024 16 threads  10.6 / 9.5  ms        21.6 / 15.4 ms
+//   2048x2048 16 threads  59   / 52   ms        92   / 56   ms
+// (the whole-grid times on 16 threads for 1024x1024 and 2048x2048 are those
+// of FFTW's multi-threaded plans, used until then on such grids). Below 2^16
+// points the blocks are slower on one thread and lose when threads sleep, so
+// those grids keep the plan for the whole grid; above, the one-thread times
+// agree within the noise between runs (about 2%).
 const std::uint64_t min_points_for_rows_then_columns = 1u << 16;
 
 // The blocks of the rows_then_columns method. A plan made on one block runs
