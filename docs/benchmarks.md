@@ -2,7 +2,7 @@
 
 How the speed and correctness numbers of the fork are produced, what they mean, and the results against upstream cRacklet `64520a3`. The mechanics (building, running, file formats, every option) are in [../benchmarks/README.md](../benchmarks/README.md) and are not repeated here.
 
-Status, 2 December 2026. The results below are interim: they come from the first official run of the harness on `main` at `de76b0e`, which has the convolution engine (#16) but not the blocked FFTs (#18) or the two pull requests still in review, [#17](https://github.com/thomas0903/cracklet-fast/pull/17) and [#19](https://github.com/thomas0903/cracklet-fast/pull/19). The final numbers will come from one more official run after those merges and will replace the blocks marked `FINAL-RESULTS`. Statements that depend on #17 or #19 carry "[pending #17]" or "[pending #19]".
+Status, 2 December 2026. The results below are interim: they come from the first official run of the harness on `main` at `de76b0e`, which has the convolution engine (#16) but not the blocked FFTs (#18), the threads for the rest of the step ([#19](https://github.com/thomas0903/cracklet-fast/pull/19), merged since) or [#17](https://github.com/thomas0903/cracklet-fast/pull/17), still in review. The final numbers will come from one more official run after #17 merges and will replace the blocks marked `FINAL-RESULTS`. Statements that depend on #17 carry "[pending #17]".
 
 ## Where the targets stand
 
@@ -10,7 +10,7 @@ The goal is at least 10x shorter end-to-end wall time than upstream at every thr
 
 - Interim official run (`main` at `de76b0e`): 8.5x to 10.3x at one thread and 4.5x to 9.8x at 16 threads. The target is met only by `asperity_restart_3d` and its output variant at one thread (10.1x and 10.3x). It is not met by any case at 2, 4, 8 or 16 threads.
 - With #17 [pending #17], measured by its author with the harness against the same upstream baseline: at one thread every 3D case passes 10x (10.05x to 12.1x), and the three 2D cases stay below it (8.8x to 9.7x).
-- With #19 [pending #19], measured by its author against `main` with #18 in one session: 0.80 s for `asperity_3d` at 16 threads, against 9.41 s for upstream in the committed baseline (11.8x, computed here across sessions, so not a harness verdict). #17 and #19 have not been measured together.
+- With #19 (merged), measured by its author against `main` with #18 in one session: 0.80 s for `asperity_3d` at 16 threads, against 9.41 s for upstream in the committed baseline (11.8x, computed here across sessions, so not a harness verdict). #17 and #19 have not been measured together.
 - The small 2D cases at 16 threads are the furthest from 10x and may not reach it: upstream itself scales there (`viscoelastic_2d` 24.0 s at one thread, 4.9 s at 16), and the fork's runs there already take about a second. #19 does not change them; what limits them has not been profiled.
 
 ## The machine
@@ -62,7 +62,7 @@ Interim measured differences, `main` at `de76b0e` against upstream, same at one 
 | `rate_state_2d` | bottom velocities | 1.31e-12 | 3.96e-13 | 7.03e-13 |
 | `viscoelastic_2d` | bottom velocities | 5.34e-13 | 1.46e-13 | 9.48e-14 |
 
-Every field and observable passes. The crack state (`id_crack`) is identical in every case. The verdict line of that comparison reads "correctness: FAIL" for a reason unrelated to the values: the upstream baseline has field dumps at 2, 4 and 8 threads and the fork run dumped only at 1 and 16, and `compare.py` counts a missing dump as a failure. The final run has to dump at every thread count (`--dump-threads all`) or compare with `--threads 1,16`. #17 and #19 are bitwise identical to `main` on every harness field [pending #17, #19].
+Every field and observable passes. The crack state (`id_crack`) is identical in every case. The verdict line of that comparison reads "correctness: FAIL" for a reason unrelated to the values: the upstream baseline has field dumps at 2, 4 and 8 threads and the fork run dumped only at 1 and 16, and `compare.py` counts a missing dump as a failure. The final run has to dump at every thread count (`--dump-threads all`) or compare with `--threads 1,16`. #17 and #19 are each bitwise identical on every harness field to the `main` they started from [pending #17].
 
 ## Results, standard tier
 
@@ -128,9 +128,9 @@ These come from pull request texts. They used other sessions, other code states 
 | `bimaterial_3d` 128x128, 1 thread, harness | 23.57 s | 2.08 s (11.3x) | #17 head | #17 [pending #17] |
 | `rate_state_3d` 128x128, 1 thread, harness | 34.60 s | 3.44 s (10.05x) | #17 head | #17 [pending #17] |
 | `bimaterial_2d`, `rate_state_2d`, `viscoelastic_2d`, 1 thread, harness | 37.78 s, 33.59 s, 23.97 s | 3.89 s (9.7x), 3.84 s (8.8x), 2.65 s (9.1x) | #17 head | #17 [pending #17] |
-| `asperity_3d` 256x64, 16 threads, harness | 9.41 s (baseline) | 0.80 s | #19 head with #18, without #17 | #19 [pending #19] |
-| `bimaterial_3d` 128x128, 16 threads, harness | 6.68 s (baseline) | 0.55 s | #19 head | #19 [pending #19] |
-| `rough_surface_3d` 256x256, 16 threads, harness | 133.97 s (baseline) | 9.6 s | #19 head | #19 [pending #19] |
+| `asperity_3d` 256x64, 16 threads, harness | 9.41 s (baseline) | 0.80 s | #19 head with #18, without #17 | #19 |
+| `bimaterial_3d` 128x128, 16 threads, harness | 6.68 s (baseline) | 0.55 s | #19 head | #19 |
+| `rough_surface_3d` 256x256, 16 threads, harness | 133.97 s (baseline) | 9.6 s | #19 head | #19 |
 | `onset_of_sliding` 512x512, 800 requested steps (400 solver steps), 16 threads | 101.2 s | 12.6 s (8.0x) | #16 as merged | #16 |
 | same, 16 threads | 101.2 s | 11.8 s | #17 with $B = 16$, before the fused sweep | #17 [pending #17] |
 | same, peak RSS | 5.80 GB | 4.14 GB (#16), 4.34 GB (#17) | | #16, #17 |

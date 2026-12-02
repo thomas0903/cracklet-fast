@@ -1,6 +1,6 @@
 # cracklet-fast documentation
 
-Status: 2 December 2026. The process and technical documents are written. The benchmark results are interim until the final harness run after pull requests #17 and #19; the places to update are marked in each document.
+Status: 2 December 2026. The process and technical documents are written. The benchmark results are interim until the final harness run after pull request #17; the places to update are marked in each document.
 
 cracklet-fast is a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) (upstream commit `64520a3`) whose goal is the same results at least ten times faster, with the same C++ API, Python bindings, output files and restart files.
 

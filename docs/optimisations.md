@@ -2,7 +2,7 @@
 
 One section per pull request: what it does, what it measurably changed, what it did to the results, and the files it touched. "Bitwise" means every output file of the 20 upstream test programs is byte-identical to the previous `main` (the comparison script on the Linux machines), at the thread counts given. Unless stated otherwise, timings are from the benchmark machine (16-core AMD EPYC Milan, GCC 13.3, Release with OpenMP). The convolution engine has its own page, [design/convolution-engine.md](design/convolution-engine.md); the FFTs have [design/fft.md](design/fft.md); end-to-end results are in [benchmarks.md](benchmarks.md).
 
-Two pull requests are in review and described here as if merged: [#17](https://github.com/thomas0903/cracklet-fast/pull/17) and [#19](https://github.com/thomas0903/cracklet-fast/pull/19). Their sections and every number that depends on them carry "[pending #17]" or "[pending #19]".
+One pull request is in review and described here as if merged: [#17](https://github.com/thomas0903/cracklet-fast/pull/17). Its section and every number that depends on it carry "[pending #17]".
 
 Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/cracklet-fast/pull/1) imported upstream `64520a3` with its history; [#11](https://github.com/thomas0903/cracklet-fast/pull/11) added the process documents; neither changes code.
 
@@ -26,8 +26,8 @@ Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/c
 | [#21](https://github.com/thomas0903/cracklet-fast/pull/21) | 01:56 | macOS jobs on every pull request | trust | none |
 | [#16](https://github.com/thomas0903/cracklet-fast/pull/16) | 02:22 | Block convolution engine | speed, memory | roundoff (largest 1.3e-12 relative) |
 | [#18](https://github.com/thomas0903/cracklet-fast/pull/18) | 03:05 | Blocked row and column FFTs on large planes | speed at 2+ threads | bitwise on most grids, at most 3e-16 on four |
+| [#19](https://github.com/thomas0903/cracklet-fast/pull/19) | 04:49 | Threads for the rest of the time step | speed at 4+ threads | bitwise at any thread count |
 | [#17](https://github.com/thomas0903/cracklet-fast/pull/17) | [pending #17] | Engine: block buffer, three-pass sweep, huge pages | speed at 1 thread | bitwise |
-| [#19](https://github.com/thomas0903/cracklet-fast/pull/19) | [pending #19] | Threads for the rest of the time step | speed at 4+ threads | bitwise at any thread count |
 
 ## #2 GitHub Actions CI
 
@@ -161,7 +161,7 @@ Measured, harness standard tier against `main` at `de76b0e` (another session in 
 
 Files: `src/modal_convolution_engine.{hh,cc}`, `src/spectral_model.cc`, `tests/unit/test_modal_convolution_engine.cc`.
 
-## #19 Threads for the rest of the time step [pending #19]
+## #19 Threads for the rest of the time step
 
 After #12, #16 and #18 most of a step outside the convolutions still ran on one thread, and each serial loop had to fetch fields from the caches of the cores that had just written them: at 256x64 on 16 threads the serial parts took about 1.9 ms of a 2.1 ms step. The PR runs the displacement update, the jump fields, the velocity jumps, the stress normalisation with the load and the load setters on the threads, each thread on the same block of points as the interface laws; `computeStress` becomes one parallel region (traction spectra, the two backward FFTs side by side, then the points); the forward FFTs of the two sides run side by side when their plans are serial. One rule decides when a stage uses threads: four threads or more from 4096 points and 512 points per thread; on two or three threads only the transforms.
 
@@ -179,13 +179,13 @@ Files: `src/spectral_model.cc`, `tests/unit/test_spectral_model_threads.cc`.
 | kernel pre-integration | 5.1% (Bessel $J_1$ 3.9%, `sincos` 1.2%) | 3.3% | serial | in parallel, per block |
 | storing samples (`storeFields`) | 2.0% | in the 29.5% above | serial | on threads |
 | traction assembly | 1.0% | 3.6% | serial | on threads |
-| FFTs | negligible | 6% | FFTW threaded plans | side by side [pending #19] |
+| FFTs | negligible | 6% | FFTW threaded plans | side by side (#19) or blocked (#18) |
 | interface law | about 0.9% | 4.6% | serial | on threads (#12) |
-| jump fields, displacement update, normalisation | about 1.9% | jump fields 2.4% | serial | on threads [pending #19] |
+| jump fields, displacement update, normalisation | about 1.9% | jump fields 2.4% | serial | on threads (#19) |
 | threads waiting | | | 56% (51.9% + 4.3% in libgomp) | |
-| wall time per step | 62.7 ms | 6.8 ms | 15.6 ms | 1.33 ms [pending #19] |
+| wall time per step | 62.7 ms | 6.8 ms | 15.6 ms | 1.33 ms |
 
 (a) `perf`, 300 steps, upstream; law and spatial-field shares from the profiles in #7 and #6 (600 steps). Wall time per step: the project baseline, 37.6 s for 600 steps.
 (b) `perf` by the second reviewer of #16, on the engine branch with #12 and #15 merged (run length not recorded); the review also lists 3.8% "kernel time" without saying whether it means the operating system kernel or the convolution kernels. Wall time per step from its 4.09 s run. With #17, `pushMode` and `completeLane` went from 1.13 s to 0.69 s per run and the run takes 3.44 s, 5.7 ms per step (harness) [pending #17]; not profiled by stage.
 (c) `perf` at 16 threads, upstream; 9.33 s for 600 steps.
-(d) Not profiled by stage. Before #19 about 1.9 ms of a 2.1 ms step ran serially outside the engine; with #19 the median step takes 0.92 ms (the transforms of the two sides side by side) and the whole run 0.80 s, 1.33 ms per step including set-up [pending #19]. What stays serial: the energy integrators (about 40 µs per step) and the copy of the spectrum in `CrackProfile::stridedFFT`.
+(d) Not profiled by stage. Before #19 about 1.9 ms of a 2.1 ms step ran serially outside the engine; with #19 the median step takes 0.92 ms (the transforms of the two sides side by side) and the whole run 0.80 s, 1.33 ms per step including set-up (#19's harness run, without #17). What stays serial: the energy integrators (about 40 µs per step) and the copy of the spectrum in `CrackProfile::stridedFFT`.

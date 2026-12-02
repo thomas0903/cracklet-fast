@@ -2,7 +2,7 @@
 
 This page is for readers who know the spectral boundary integral method and want to know what the fork changed in the history convolutions, why it is faster, what it costs and why the results are still upstream's. The code is in `src/modal_convolution_engine.{hh,cc}` (the engine), `src/preintegrated_kernels.{hh,cc}` (the kernel table) and `SpectralModel::assembleTractionSpectrum` in `src/spectral_model.cc` (the traction).
 
-Status, 2 December 2026. The engine was merged in [#16](https://github.com/thomas0903/cracklet-fast/pull/16) on top of the kernel table of [#4](https://github.com/thomas0903/cracklet-fast/pull/4). Two follow-ups are in review: [#17](https://github.com/thomas0903/cracklet-fast/pull/17) (block buffer, partial sums by lane, three-pass sweep, huge pages) and [#19](https://github.com/thomas0903/cracklet-fast/pull/19) (threads for the rest of the time step). This page describes the code with both merged. Every statement or number that depends on one of them carries the tag "[pending #17]" or "[pending #19]"; search for the tag if either changes before it merges. The end-to-end results are in [../benchmarks.md](../benchmarks.md).
+Status, 2 December 2026. The engine was merged in [#16](https://github.com/thomas0903/cracklet-fast/pull/16) on top of the kernel table of [#4](https://github.com/thomas0903/cracklet-fast/pull/4); [#19](https://github.com/thomas0903/cracklet-fast/pull/19) (threads for the rest of the time step) is merged too. One follow-up is in review, [#17](https://github.com/thomas0903/cracklet-fast/pull/17) (block buffer, partial sums by lane, three-pass sweep, huge pages). This page describes the code with #17 merged; every statement or number that depends on it carries the tag "[pending #17]", so it can be found and corrected if #17 changes before it merges. The end-to-end results are in [../benchmarks.md](../benchmarks.md).
 
 ## Contents
 
@@ -236,11 +236,11 @@ Each mode is processed by exactly one thread, always in the same order, and no s
 - The traction assembly gives each thread an equal share of the modes of each side and writes the two sides into separate buffers, the inputs of each side's backward FFT ([#6](https://github.com/thomas0903/cracklet-fast/pull/6) made the assembly write there directly).
 - The kernel table is filled in parallel over rows; each entry is computed by the same expression whatever the thread count.
 
-The rest of the time step (FFTs, interface laws, point loops) follows the same rule: each value is computed by one thread with the same operations, so results do not depend on the thread count anywhere in the fork. [../optimisations.md](../optimisations.md) describes those changes ([#12](https://github.com/thomas0903/cracklet-fast/pull/12), [#15](https://github.com/thomas0903/cracklet-fast/pull/15), [#18](https://github.com/thomas0903/cracklet-fast/pull/18), [#19]). Upstream's own results do depend on the thread count on small grids and on grids whose sides are not powers of two, through FFTW's multi-threaded plans (see [../questions-for-maintainers.md](../questions-for-maintainers.md)).
+The rest of the time step (FFTs, interface laws, point loops) follows the same rule: each value is computed by one thread with the same operations, so results do not depend on the thread count anywhere in the fork. [../optimisations.md](../optimisations.md) describes those changes ([#12](https://github.com/thomas0903/cracklet-fast/pull/12), [#15](https://github.com/thomas0903/cracklet-fast/pull/15), [#18](https://github.com/thomas0903/cracklet-fast/pull/18), [#19](https://github.com/thomas0903/cracklet-fast/pull/19)). Upstream's own results do depend on the thread count on small grids and on grids whose sides are not powers of two, through FFTW's multi-threaded plans (see [../questions-for-maintainers.md](../questions-for-maintainers.md)).
 
 ![One time step before and after: which stages exist, which run on threads, and where the time went](../diagrams/time-step.svg)
 
-[HTML version](../diagrams/time-step.html). The threading shown for the fork is the state with #19 merged [pending #19]; the time shares are the 1-thread profiles of upstream and of #16.
+[HTML version](../diagrams/time-step.html). The threading shown for the fork is the state of `main` with #19; the time shares are the 1-thread profiles of upstream and of #16.
 
 ## Memory
 
@@ -289,7 +289,7 @@ The blank estimate printed by `initModel(beta, true)` keeps upstream's line of t
 - Restart. Bitwise continuation in all four combinations of pausing with upstream or the fork and restarting with either (the first review of #16), and `tools/compat/cross_restart.py` passes with a tolerance of 1e-12 (63 checks).
 - Thread count. Bitwise identical at every thread count tested (see [Threads](#threads)), with ThreadSanitizer and Archer reporting no race (review of #16).
 - Mutations. Dropping lag 0, skipping the tail of live lanes in the replay, or flipping the sign of $s$ in $u_T$ each make 7 to 9 tests fail; the first review of #16 ran 9 mutations of its own, all caught.
-- #17 and #19 are bitwise identical to `main` on all upstream test outputs and all harness fields [pending #17, #19].
+- #17 and #19 are each bitwise identical to the `main` they started from on all upstream test outputs and all harness fields [pending #17].
 
 ## Tried and rejected
 
