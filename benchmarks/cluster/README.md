@@ -32,11 +32,11 @@ Variants, one row each in the report (`UPSTREAM_VARIANTS`, `FORK_VARIANTS`):
 | `site` | yes | yes | nothing: thread binding as the site leaves it. The runs start directly in the batch step without `srun`, so SLURM confines them to the allocated cores without binding threads |
 | `bound` | yes | yes | `OMP_PROC_BIND=close OMP_PLACES=cores` |
 | `interleave` | | yes | bound, and `numactl --interleave=all`, which spreads every memory page over all NUMA nodes; skipped, with a line under "Notes" in the report, when `numactl` is not installed |
-| `hugepages` | | yes | bound, and `CRACKLET_HUGE_PAGES=1` |
+| `nohugepages` | | yes | bound, and `CRACKLET_HUGE_PAGES=0` |
 
-Each run gets `OMP_NUM_THREADS` equal to its thread count. The cracklet-fast variants `bound`, `interleave` and `hugepages` are compared with upstream `bound`, `site` with `site`.
+Each run gets `OMP_NUM_THREADS` equal to its thread count. The cracklet-fast variants `bound`, `interleave` and `nohugepages` are compared with upstream `bound`, `site` with `site`.
 
-Why these: on a 96-core single-socket AMD EPYC 9654 with four NUMA nodes (`../results/many-threads-epyc9654.md`), bound threads were about 10% faster than unbound ones on quiet cores, and interleaving the memory gained another 12 to 14% at 32 and 64 threads. On a two-socket node a remote access costs more and the link between the sockets has less bandwidth, so interleaving may help less or lose there; the `interleave` row settles that for Jed. On the same server the fork's hint to back its arrays with transparent huge pages cost 13 to 16 s of set-up per run, because the kernel tried to compact fragmented memory on every page fault. A later pull request turns that hint into a run-time switch that is off by default and on with `CRACKLET_HUGE_PAGES=1`. On a fork commit with the switch, the `hugepages` row shows what the hint costs or gains on Jed's nodes; on a commit without it the variable does nothing, the hint is always on, and the row only repeats `bound`. The report gives set-up time and time-loop time separately for every row, because the hint moves time between them, and it prints the node's transparent huge page settings.
+Why these: on a 96-core single-socket AMD EPYC 9654 with four NUMA nodes (`../results/many-threads-epyc9654.md`), bound threads were about 10% faster than unbound ones on quiet cores, and interleaving the memory gained another 12 to 14% at 32 and 64 threads. On a two-socket node a remote access costs more and the link between the sockets has less bandwidth, so interleaving may help less or lose there; the `interleave` row settles that for Jed. The fork advises the kernel to back its large arrays with transparent huge pages. On a freshly started machine this hint made the time loop 4 to 22% faster (most at 16 threads on larger grids), but on the EPYC 9654, whose memory was fragmented, it cost 13 to 16 s of set-up per run, because the kernel tried to compact memory on every page fault. The hint therefore stays on, and the pull request that merges right after this one adds a switch to turn it off: `CRACKLET_HUGE_PAGES=0`. On a fork commit with the switch, the `nohugepages` row shows what the hint gains in the time loop and costs in set-up on Jed's nodes; on a commit without it the variable does nothing, the hint stays on, and the row only repeats `bound`. The report gives set-up time and time-loop time separately for every row, because the hint moves time between them, and it prints the node's transparent huge page settings.
 
 Everything is written under `WORK_DIR`:
 
@@ -73,7 +73,7 @@ Rerunning `job` keeps the runs already made (`run.py --resume`) and makes only t
 | `CASES` | `mode2_slip_weakening_3d mode2_rate_state_3d` | cases to run |
 | `NX`, `NZ`, `STEPS` | `1024`, `1024`, `1000` | grid and number of time steps |
 | `REPS` | `1` | repetitions of each timed run |
-| `UPSTREAM_VARIANTS`, `FORK_VARIANTS` | `site bound`, `site bound interleave hugepages` | the variants above |
+| `UPSTREAM_VARIANTS`, `FORK_VARIANTS` | `site bound`, `site bound interleave nohugepages` | the variants above |
 | `MIN_SPEEDUP` | `10` | speedup a row needs to pass in `compare.py` |
 | `RUN_TIMEOUT` | `43200` | seconds before one run is killed |
 

@@ -87,11 +87,11 @@
 #   bound       OMP_PROC_BIND=close OMP_PLACES=cores
 #   interleave  bound, and memory interleaved over all NUMA nodes with
 #               numactl --interleave=all (skipped if numactl is missing)
-#   hugepages   bound, with CRACKLET_HUGE_PAGES=1 (the fork's switch for its
-#               transparent huge page hint; no effect on builds without it)
+#   nohugepages bound, with CRACKLET_HUGE_PAGES=0, which turns off the fork's
+#               transparent huge page hint (no effect on builds without the switch)
 # Each fork variant is compared with the upstream variant of the same binding.
 : "${UPSTREAM_VARIANTS:=site bound}"
-: "${FORK_VARIANTS:=site bound interleave hugepages}"
+: "${FORK_VARIANTS:=site bound interleave nohugepages}"
 # Required speedup for the PASS line of each row (the project's goal is 10).
 : "${MIN_SPEEDUP:=10}"
 # Seconds before a single run is killed.
@@ -286,8 +286,8 @@ set_variant() {
       fi
       export OMP_PROC_BIND=close OMP_PLACES=cores
       VARIANT_PREFIX="${TIMING_WRAPPER:+$TIMING_WRAPPER }numactl --interleave=all" ;;
-    hugepages) export OMP_PROC_BIND=close OMP_PLACES=cores CRACKLET_HUGE_PAGES=1 ;;
-    *) failed "unknown variant $1 (use site, bound, interleave or hugepages)"; return 1 ;;
+    nohugepages) export OMP_PROC_BIND=close OMP_PLACES=cores CRACKLET_HUGE_PAGES=0 ;;
+    *) failed "unknown variant $1 (use site, bound, interleave or nohugepages)"; return 1 ;;
   esac
 }
 
