@@ -443,6 +443,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
   // Lowest index of an element that failed in the current pass, n_ele if none
   UInt first_failed_element = n_ele;
   bool pass_succeeded = false;
+  // The same for the block of each thread
+  std::vector<UInt> first_failed_in_blocks(cRacklet::maxTeamSize(), n_ele);
 
 #if defined (_OPENMP)
 #pragma omp parallel if (cRacklet::useThreads(n_ele, element_loop_threshold))
@@ -457,9 +459,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
     while (!pass_succeeded) {
 
-      // Each thread finds the lowest failed element of its own block; the
-      // lowest of all is combined below. The minimum of integers does not
-      // depend on the order in which the threads combine it.
+      // Each thread finds the lowest failed element of its own block; one
+      // thread takes the lowest of all below.
       UInt first_failed_in_block = n_ele;
       for (UInt element_idx = begin; element_idx < end; ++element_idx) {
         long double failed_state = 0.;
@@ -472,18 +473,14 @@ void RateAndStateLaw::updateInterfaceConditions() {
           break;
         }
       }
-#if defined (_OPENMP)
-#pragma omp critical (rate_and_state_first_failed_element)
-#endif
-      first_failed_element = std::min(first_failed_element, first_failed_in_block);
+      first_failed_in_blocks[cRacklet::threadNumber()] = first_failed_in_block;
 #if defined (_OPENMP)
 #pragma omp barrier
-#endif
-
-#if defined (_OPENMP)
 #pragma omp single
 #endif
       {
+        for (UInt thread = 0; thread < cRacklet::teamSize(); ++thread)
+          first_failed_element = std::min(first_failed_element, first_failed_in_blocks[thread]);
         if (first_failed_element == n_ele) {
           pass_succeeded = true;
         } else {

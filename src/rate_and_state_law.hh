@@ -236,11 +236,17 @@ protected:
 
       Threads won at every size; a team of two or three threads waits for
       1024 elements, four times the smallest interface where it won, to stay
-      clear of a loss (see InterfaceLaw::min_points_for_threads). */
+      clear of a loss (see InterfaceLaw::min_points_for_threads).
+
+      When idle threads sleep (OMP_WAIT_POLICY=passive, see point_threads.hh)
+      a team of four threads or more also needs 64 elements per thread. Solve
+      time of the rate_state_2d benchmark case (256 elements, 20001 steps,
+      median of three runs) with the elements serial / on threads, in s:
+      4 threads 3.58 / 3.18, 8 threads 2.75 / 3.55, 16 threads 2.75 / 5.32. */
   static constexpr UInt min_elements_for_threads = 256;
   static constexpr UInt min_elements_for_small_teams = 1024;
   static constexpr cRacklet::ThreadThreshold element_loop_threshold = {
-      min_elements_for_small_teams, min_elements_for_threads, 256};
+      min_elements_for_small_teams, min_elements_for_threads, 64};
 
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 

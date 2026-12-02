@@ -105,17 +105,37 @@ inline bool useThreads(UInt n_points, ThreadThreshold threshold) {
 #endif
 }
 
+// Number of the calling thread in its team, number of threads of the team
+// (0 and 1 outside of a parallel region), and the largest team of the next
+// parallel region
+inline UInt threadNumber() {
+#if defined(_OPENMP)
+  return omp_get_thread_num();
+#else
+  return 0;
+#endif
+}
+inline UInt teamSize() {
+#if defined(_OPENMP)
+  return omp_get_num_threads();
+#else
+  return 1;
+#endif
+}
+inline UInt maxTeamSize() {
+#if defined(_OPENMP)
+  return omp_get_max_threads();
+#else
+  return 1;
+#endif
+}
+
 // Contiguous block [begin, end) of the n_points interface points handled by
 // the calling thread: blocks of equal size in thread order inside a parallel
 // region, all the points outside of one.
 inline void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
-#if defined(_OPENMP)
-  const std::uint64_t nb_threads = omp_get_num_threads();
-  const std::uint64_t thread = omp_get_thread_num();
-#else
-  const std::uint64_t nb_threads = 1;
-  const std::uint64_t thread = 0;
-#endif
+  const std::uint64_t nb_threads = teamSize();
+  const std::uint64_t thread = threadNumber();
   begin = n_points * thread / nb_threads;
   end = n_points * (thread + 1) / nb_threads;
 }
