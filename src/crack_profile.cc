@@ -93,17 +93,19 @@ UInt fftw_profiles_alive = 0;
 //                         default               passive
 //   256x64     1 thread   0.48 / 0.52 ms        0.49 / 0.54 ms
 //   256x64    16 threads  0.62 / 0.24 ms        0.61 / 1.75 ms
-//   512x128    1 thread   2.38 / 2.42 ms        2.38 / 2.48 ms
-//   512x128   16 threads  2.62 / 0.54 ms        2.15 / 2.01 ms
-//   1000x1000 16 threads  72   / 8.7  ms        72   / 14.8 ms
-//   1024x1024  1 thread   70.1 / 72.3 ms        71.6 / 70.3 ms
-//   1024x1024 16 threads  10.6 / 9.5  ms        21.6 / 15.4 ms
-//   2048x2048 16 threads  59   / 52   ms        92   / 56   ms
+//   512x128    1 thread   2.38 / 2.43 ms        2.39 / 2.43 ms
+//   512x128   16 threads  2.51 / 0.52 ms        2.52 / 1.96 ms
+//   1000x1000 16 threads  73   / 10.2 ms        72   / 17.7 ms
+//   1024x1024  1 thread   71.0 / 71.6 ms        72.1 / 71.6 ms
+//   1024x1024 16 threads  10.6 / 9.7  ms        28.7 / 18.6 ms
+//   2048x2048  1 thread   369  / 368  ms
+//   2048x2048 16 threads  57   / 50   ms        76   / 60   ms
 // (the whole-grid times on 16 threads for 1024x1024 and 2048x2048 are those
-// of FFTW's multi-threaded plans, used until then on such grids). Below 2^16
-// points the blocks are slower on one thread and lose when threads sleep, so
-// those grids keep the plan for the whole grid; above, the one-thread times
-// agree within the noise between runs (about 2%).
+// of FFTW's multi-threaded plans, used until then on such grids; 1024x1024
+// on one thread is the mean of five runs). Below 2^16 points the blocks are
+// slower on one thread and lose when threads sleep, so those grids keep the
+// plan for the whole grid; above, the one-thread times agree within the
+// spread between runs (1 to 3%).
 const std::uint64_t min_points_for_rows_then_columns = 1u << 16;
 
 // The blocks of the rows_then_columns method. A plan made on one block runs
