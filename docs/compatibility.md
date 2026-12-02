@@ -84,6 +84,7 @@ Additions:
 | Protected in `Dumper`: `forFieldData`, `dumpValues`, nested class `ChunkWriter`, `output_chunk_size` | #9 |
 | Protected virtual in `CohesiveLaw`, overridden in `CohesiveLawViscoelastic`: `updateStrengthOfPoints`, `computeVelocitiesOfPoints`, `canUpdatePointsConcurrently`; protected `hasBuiltInContactLaw` | #12 |
 | Protected static in `InterfaceLaw`: `min_points_for_threads`, `getPointBlockOfThisThread` | #12 |
+| `UInt CrackProfile::getFFTThreads() const`; user-declared copy and move constructors and assignments of `CrackProfile` | #15 |
 
 Additions are source compatible, except in three unlikely cases:
 
@@ -396,6 +397,20 @@ needed only a compiler that accepts `-fopenmp` at link time.
   `phi_after_step` (the new state variables of a step, copied into `phi` once
   every element succeeded). The class size is unchanged.
 
+#15 FFT threads and compiler flags.
+- The Release flags gain `-fno-math-errno` with GCC and Clang; no result
+  changes. New option `CRACKLET_OPTIMIZE_FOR_HOST_CPU` (default OFF).
+- `CrackProfile` sets up FFTW itself instead of `DataRegister`.
+  `fftw_cleanup` runs when the last profile with FFTs is finalized, so
+  destroying one model no longer invalidates the plans of another.
+- A copy of a `CrackProfile` no longer shares the FFT buffer and plans of the
+  original; assignment finalizes the target's FFTs; `initFFT` on a profile
+  that already has FFTs replaces them instead of leaking them.
+- Upstream ran every FFT on all OpenMP threads, and on grids whose sides are
+  not powers of two its results depended on the thread count
+  (`test_asperity_restart` differs in nine restart files between 1 and 16
+  threads). The fork's FFT results do not depend on the thread count.
+
 #16 Block convolution engine. `SpectralModel` computes its history
 convolutions with `ModalConvolutionEngine` (`src/modal_convolution_engine.*`,
 not installed) and the kernel table of #4; `ConvolutionManager`,
@@ -433,6 +448,26 @@ by `SpectralModel`.
   basis whose terms include `0 * u`; an infinite or NaN displacement component
   therefore reaches the other traction components, where upstream kept it out.
   This only matters once a run has already gone non-finite.
+
+#18 Blocked row and column FFTs.
+- On planes of at least 2^16 points the 2D FFTs are computed as 1D
+  transforms over fixed blocks of rows and of columns, on all threads. With
+  FFTW 3.3.10 the results are bitwise those of upstream's serial plan on most
+  grids; on wide grids with few rows (512x128, 768x128, 1024x64, 4096x64)
+  some values differ, by at most 3e-16 of the largest value. Lines and
+  smaller grids, which include every upstream test, use upstream's plan.
+- FFTW's multi-threaded plans are no longer used, and cRacklet no longer
+  calls `fftw_init_threads`. A host program that makes multi-threaded FFTW
+  plans of its own has to call it itself, as FFTW requires.
+- On one thread, a plane of at least 2^16 points costs a little more than
+  with upstream's plan: the FFTs alone take 2.5% longer on 512x128, 1.3% on
+  1000x1000 and 0.9% on 1024x1024 (0.1 to 0.3% of the run time). This was
+  accepted: using upstream's plan when only one thread is available would
+  make results depend on the thread count on the wide grids where the two
+  methods differ in bits.
+- The library no longer links `libfftw3_omp` (nothing calls it any more), so
+  the exported package needs FFTW3 without its OpenMP library, and a build
+  with clang and libomp no longer loads GCC's libgomp through FFTW.
 
 ## Upstream issues found on the way
 
