@@ -59,12 +59,12 @@ struct PointThreshold {
 };
 
 /* THRESHOLDS_PLACEHOLDER */
-#if defined (_OPENMP)
 constexpr PointThreshold displacement_update_threshold = {16384, 4096};
 constexpr PointThreshold jump_fields_threshold = {16384, 4096};
 constexpr PointThreshold time_step_jumps_threshold = {16384, 4096};
 constexpr PointThreshold stress_threshold = {16384, 4096};
 constexpr PointThreshold loads_threshold = {16384, 4096};
+#if defined (_OPENMP)
 constexpr UInt min_points_for_concurrent_transforms = 65536;
 #endif
 
@@ -854,15 +854,16 @@ void SpectralModel::computeStress() {
   };
 
   const bool parallel_points = usePointThreads(total_n_ele, stress_threshold);
+  // false for multi-threaded plans
+  const bool sides_concurrently =
+    transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
   const bool serial_fft_plans =
     stresses[0].getFFTThreads() == 1 && stresses[1].getFFTThreads() == 1;
 
-  if (parallel_points && serial_fft_plans) {
-    // The whole stage in one parallel region: the threads share the modes,
-    // the sides' transforms run on one or two of them, and they share the
-    // points.
-    const bool sides_concurrently =
-      transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
+  if (serial_fft_plans && (parallel_points || sides_concurrently)) {
+    // The stage in one parallel region: the threads share the modes, the
+    // sides' transforms run on one or two of them, and the threads share the
+    // points if there are enough of them.
 #pragma omp parallel
     {
       computeSpectra();
@@ -881,10 +882,14 @@ void SpectralModel::computeStress() {
         }
       }
       // (implicit barrier at the end of the for and of the single)
-      UInt begin, end;
-      pointBlockOfThisThread(total_n_ele, begin, end);
-      addLoadsOfPoints(begin, end);
+      if (parallel_points) {
+        UInt begin, end;
+        pointBlockOfThisThread(total_n_ele, begin, end);
+        addLoadsOfPoints(begin, end);
+      }
     }
+    if (!parallel_points)
+      addLoadsOfPoints(0, total_n_ele);
     return;
   }
 
