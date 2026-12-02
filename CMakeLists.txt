@@ -160,15 +160,15 @@ endif()
 # Release
 #===============================================================================
 
-add_custom_command(
-  OUTPUT ${RELEASE_FILE}
-  COMMAND ${GET_RELEASE_INFO} ${PROJECT_BINARY_DIR} > ${RELEASE_FILE}
-  DEPENDS ${GET_RELEASE_INFO}
+# Runs at every build, so that the information follows new commits and local
+# changes. release.cc is rewritten, and recompiled, only when it changes.
+add_custom_target(RELEASE_INFO
+  COMMAND ${GET_RELEASE_INFO} ${PROJECT_BINARY_DIR} > ${RELEASE_FILE}.new
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RELEASE_FILE}.new ${RELEASE_FILE}
+  BYPRODUCTS ${RELEASE_FILE}
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
   COMMENT "Generating the Release files"
    )
-
-add_custom_target(RELEASE_INFO DEPENDS ${RELEASE_FILE})
 
 #===============================================================================
 # Examples and tests

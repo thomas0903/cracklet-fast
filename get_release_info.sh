@@ -6,7 +6,7 @@ echo "Remote origin info: \\n \\"
 # A remote URL can carry a user name and a password or token
 # (https://user:token@host/...): keep only the part after the @
 git config --get remote.origin.url | sed 's#://[^/]*@#://#' | sed 's/\\/bed/g' | sed 's/$/ \\n\\/'
-git log origin/master -1 --pretty=fuller  | sed 's/\\/bed/g' | sed 's/"/\\"/g' | sed 's/$/ \\n\\/'
+git log origin/master -1 --pretty=fuller 2>/dev/null | sed 's/\\/bed/g' | sed 's/"/\\"/g' | sed 's/$/ \\n\\/'
 echo "\\n \\"
 echo "Local branch info: \\n \\"
 git log -1 --pretty=fuller  | sed 's/\\/bed/g' | sed 's/"/\\"/g' | sed 's/$/ \\n\\/'
