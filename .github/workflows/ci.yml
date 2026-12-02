@@ -9,6 +9,9 @@
 #   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan.
 #   macos         Apple clang without OpenMP and with Homebrew libomp, and
 #                 Homebrew GCC with OpenMP, on ARM.
+#   avx512-sde    GCC Release with OpenMP, run under Intel SDE as an AVX2
+#                 and as an AVX-512 machine, which must give the same bits
+#                 (tools/check_instruction_sets.sh).
 #
 # Upstream's own CI is .gitlab-ci.yml with the Dockerfile; this workflow uses
 # the same CMake options.
@@ -414,3 +417,91 @@ jobs:
         env:
           OMP_NUM_THREADS: 4
         run: ctest --output-on-failure --timeout 900
+
+  avx512-sde:
+    # The library picks code paths from the CPUID when it is loaded: the
+    # clone of the convolution sweep (baseline x86-64 or x86-64-v3, see
+    # src/modal_convolution_engine.cc), and libm and FFTW their own. The
+    # maintainers' cluster nodes are Ice Lake servers with AVX-512, which
+    # GitHub's runners do not reliably have. Intel's Software Development
+    # Emulator (SDE) emulates the CPUID and the instructions of a given CPU,
+    # so this job runs the build as a Haswell ("sde64 -hsw", AVX2) and as an
+    # Ice Lake server ("sde64 -icx") on any runner, and requires the same
+    # bits from both. It also checks which sweep clone each one runs, so a
+    # clone added for AVX-512 later is run and compared here.
+    #
+    # SDE is pinned by version and SHA-256 and cached. Intel's mirror drops
+    # old versions (9.48 and older answer 403), so a cold cache needs the
+    # pinned version to still be on the mirror; the download step says what
+    # to change when it is not.
+    name: Linux GCC, AVX2 and AVX-512 CPUs under Intel SDE
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SDE_VERSION: 9.58.0-2025-06-16
+      SDE_URL: https://downloadmirror.intel.com/859732/sde-external-9.58.0-2025-06-16-lin.tar.xz
+      SDE_SHA256: f849acecad4c9b108259c643b2688fd65c35723cd23368abe5dd64b917cc18c0
+      OMP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache@v6
+        id: sde-cache
+        with:
+          path: .sde
+          key: sde-${{ env.SDE_VERSION }}-${{ env.SDE_SHA256 }}
+
+      - name: Download Intel SDE
+        if: steps.sde-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .sde
+          if ! curl -fsSL --retry 3 --retry-delay 10 -o .sde/sde.tar.xz "$SDE_URL"; then
+            echo "::error::Intel SDE $SDE_VERSION could not be downloaded from $SDE_URL. Intel removes old versions from its mirror. Take the current Linux version from https://www.intel.com/content/www/us/en/download/684897/intel-software-development-emulator.html and update SDE_VERSION, SDE_URL and SDE_SHA256 in this job."
+            exit 1
+          fi
+
+      - name: Check and unpack Intel SDE
+        # The checksum is checked on every run, cached archive or not.
+        run: |
+          echo "$SDE_SHA256  .sde/sde.tar.xz" | sha256sum --check --strict \
+            || { echo "::error::SHA-256 of the SDE archive differs from SDE_SHA256"; exit 1; }
+          tar -xJf .sde/sde.tar.xz -C "$RUNNER_TEMP"
+          sde="$RUNNER_TEMP/sde-external-$SDE_VERSION-lin/sde64"
+          "$sde" -version | head -n 2
+          echo "SDE=$sde" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            g++ gfortran cmake ninja-build ccache libfftw3-dev libgsl-dev
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-avx512-sde-${{ github.run_id }}
+          restore-keys: ccache-avx512-sde-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCRACKLET_TESTS=ON \
+            -DCRACKLET_MULTI_THREADED=ON \
+            -DCRACKLET_PYTHON_INTERFACE=OFF \
+            -DCRACKLET_BENCHMARKS=ON \
+            -DCRACKLET_EXAMPLES=OFF
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Haswell and Ice Lake server under SDE
+        # Which clone runs under each emulated CPU, the engine and kernel unit
+        # tests under -icx, and test programs and a benchmark case byte for
+        # byte under -hsw and -icx. About one minute.
+        run: tools/check_instruction_sets.sh "$SDE" build "$RUNNER_TEMP/sde-runs"
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true
