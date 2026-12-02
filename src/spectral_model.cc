@@ -52,20 +52,62 @@ namespace {
 
 /* When the stages of the time step run on the threads of a parallel region.
 
-   MEASUREMENTS_PLACEHOLDER */
+   Each stage that runs on threads splits the interface points into the same
+   blocks as the point loops of the interface laws, so that from one stage to
+   the next a thread mostly reads what it wrote itself. When the cohesive law
+   runs on threads (teams of four or more, see
+   InterfaceLaw::min_points_for_threads), a serial loop over the points has to
+   fetch the fields from the caches of the other cores: on 16 threads the
+   serial displacement update took 0.20 ms per step at 256x64 points instead
+   of 0.07 ms on one thread, and the four serial transforms 1.0 ms instead of
+   0.45 ms.
+
+   Starting a parallel region costs a few microseconds while idle threads
+   spin (the default) and about 10 microseconds per thread when they sleep
+   (OMP_WAIT_POLICY=passive), hence a threshold in points per thread. On a
+   team of two or three threads the cohesive laws run serially, and moving
+   the fields they read into the caches of other cores makes them slower
+   (0.26 ms to 0.60 ms per step at 256x64 on two threads), so only the
+   transforms run on threads there, unless the model is very large.
+
+   Median time per step of the 3D asperity case (nez = nex/4, one case
+   512x128), 16-core AMD EPYC Milan, GCC 13.3, in ms: every stage serial
+   (the code before these thresholds) / every stage on threads / the
+   thresholds below, with the default wait policy and with
+   OMP_WAIT_POLICY=passive:
+
+     points   team   default               passive
+       4096      2   0.49 / 0.52 / 0.49    0.60 / 0.81 / 0.58
+       4096      4   0.61 / 0.38 / 0.38    0.71 / 0.55 / 0.55
+       4096     16   0.59 / 0.32 /         0.86 / 1.00 /
+       9216     16   1.38 / 0.65 /         2.00 / 1.42 /
+      16384      2   2.36 / 2.60 / 2.24    2.44 / 2.85 / 2.38
+      16384      3   2.16 / 2.47 / 2.11    2.29 / 2.78 / 2.24
+      16384     16   2.13 / 0.96 /         2.91 / 1.69 /
+      65536      3   11.0 / 10.5 / 9.9     11.5 / 10.8 / 10.2
+      65536     16   8.87 / 4.14 /         10.6 / 6.10 /
+     131072      3   23.9 / 22.8 / 20.6    24.3 / 22.8 / 21.1
+     262144      3   43.4 / 43.7 /         43.9 / 41.7 /
+
+   The single loops over one field (the velocity jumps after the interface
+   law, the loads) cost 2 to 3 ns per point, little against the start of a
+   region when threads sleep: on 16 threads the velocity jumps of 65536
+   points took 0.24 ms serial and 0.28 ms threaded with passive waiting. */
 struct ThreadThreshold {
-  // on a team of four threads or more: smallest number of points per thread
-  UInt points_per_thread;
   // on a team of two or three threads: smallest number of points
   UInt points_for_small_teams;
+  // on a team of four threads or more: smallest number of points, and
+  // smallest number of points per thread
+  UInt points;
+  UInt points_per_thread;
 };
 // Passes over all the fields of each point: displacement update with the
 // displacement jumps, both jump fields at the end of the step, stress
-constexpr ThreadThreshold full_pass_threshold = {512, 131072};
-// Shorter loops: one jump field, loads
-constexpr ThreadThreshold short_loop_threshold = {8192, 131072};
+constexpr ThreadThreshold full_pass_threshold = {262144, 4096, 512};
+// Single loops over one field: the jump fields alone, the loads
+constexpr ThreadThreshold short_loop_threshold = {262144, 4096, 8192};
 // The transforms of both sides at the same time, one on each of two threads
-constexpr ThreadThreshold transforms_threshold = {512, 131072};
+constexpr ThreadThreshold transforms_threshold = {4096, 4096, 1024};
 
 // True when a stage over n_points interface points should run on the threads
 // of a new parallel region (omp_get_max_threads() of them)
@@ -76,7 +118,8 @@ bool useThreads(UInt n_points, ThreadThreshold threshold) {
     return false;
   if (team_size < 4)
     return n_points >= threshold.points_for_small_teams;
-  return n_points >= threshold.points_per_thread * team_size;
+  return n_points >= threshold.points &&
+    n_points >= threshold.points_per_thread * team_size;
 #else
   (void)n_points;
   (void)threshold;
