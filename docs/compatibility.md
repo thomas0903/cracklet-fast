@@ -5,9 +5,10 @@ It compares cracklet-fast `main` with upstream commit
 `64520a3cec59c8c3db0bd5d5636395d969005c71` and lists every difference we
 found, compatible or not, with the pull request that introduced it.
 
-State audited: `main` at `70800bc` (pull requests #1 to #10). Pull request #11,
-merged afterwards, added documentation only. Checks ran on 1 and 2 December
-2026, on x86-64 Linux (Ubuntu 24.04, GCC 13.3, Release, OpenMP) unless noted,
+State audited: `main` at `70800bc` (pull requests #1 to #10). Every later
+pull request through #30 added its own entry under "Observable differences, by
+pull request" and kept the guards of `tests/compat/` passing, so the document
+describes `main` at `23fa345`. Checks ran on 1 and 2 December 2026, on x86-64 Linux (Ubuntu 24.04, GCC 13.3, Release, OpenMP) unless noted,
 with the macOS ARM build (Apple clang 21, Homebrew libomp and pybind11 3) as a
 second platform for the API checks.
 
@@ -284,6 +285,42 @@ of 90 seconds, and compared stdout and every file written:
 `onset_of_sliding` ran one build at a time: two copies side by side did not fit
 in the 8 GB of the test machine.
 
+## Environment variables and run-time settings
+
+Upstream reads no environment variable of its own. The fork reads four, and
+none of them changes results, restart files or output files; they change which
+thread does which work, or how memory is backed.
+
+| Variable | Read since | Effect |
+|---|---|---|
+| `OMP_WAIT_POLICY` | #23 | `passive` tells the library that idle OpenMP threads sleep; a team of four threads or more then needs 512 interface points per thread before a cohesive or model point loop uses threads, and 64 elements per thread for the rate and state law. Anything else, or nothing, gives the rule for spinning threads. |
+| `GOMP_SPINCOUNT` | #23 | `0` means the same as `OMP_WAIT_POLICY=passive` (GCC's runtime). An empty value makes libgomp print a warning; unset the variable instead. |
+| `KMP_BLOCKTIME` | #23 | `0` (also `0ms`, `0us`, `0s`) means the same (LLVM's runtime). |
+| `CRACKLET_HUGE_PAGES` | #30 | `0` stops the engine from advising the kernel to back its arrays with transparent huge pages. Any other value, or none, keeps the hint. Read once, when the first engine is built. Turn it off for short runs on machines whose memory is fragmented, where the hint made set-up take 13 to 16 s longer; leave it on for long runs ([design/convolution-engine.md](design/convolution-engine.md#known-limits)). |
+
+The three OpenMP variables are read once, at the first point loop that needs
+them, with case and surrounding blanks ignored (details under #23 below).
+
+Settings the library does not read but that matter on many-core nodes, from
+measurements on a 96-core single-socket server with four NUMA nodes
+([../benchmarks/results/many-threads-epyc9654.md](../benchmarks/results/many-threads-epyc9654.md)):
+
+- `OMP_NUM_THREADS` equal to the number of cores the job has, one thread per core.
+- `OMP_PROC_BIND=close` and `OMP_PLACES=cores`. Unbound threads were 10% slower
+  on idle cores and many times slower when other jobs shared some of the cores,
+  because every barrier waits for the slowest thread. GCC's runtime does not bind
+  threads by default, and SLURM confines a job to its cores without ordering the
+  threads within them.
+- `numactl --interleave=all` (or the list of the threads' NUMA nodes) gained 12%
+  at 32 threads and 14% at 64 on that server. On a two-socket node it may help less
+  or lose; compare one run with it and one without on each kind of machine.
+  `benchmarks/cluster/bench_node.sh` does that comparison.
+
+Build options that change which code runs: `CRACKLET_OPTIMIZE_FOR_HOST_CPU`
+(#15, default off, adds `-march=native` and changes results at roundoff level),
+`CRACKLET_HAVE_TARGET_CLONES` and `CRACKLET_HAVE_SWEEP_AVX2_FMA` (#16, #30,
+set by configure probes; both off gives the baseline sweep on every machine).
+
 ## Observable differences, by pull request
 
 Every difference we found between upstream and `main`. Each was checked in
@@ -477,6 +514,10 @@ by `SpectralModel`.
   the exported package needs FFTW3 without its OpenMP library, and a build
   with clang and libomp no longer loads GCC's libgomp through FFTW.
 
+#19 Threads for the rest of the time step. No observable difference: the
+displacement update, jump fields, normalisation and load setters run on
+threads above a size threshold, with results bitwise those of the serial code.
+
 #17 Block buffer. The samples of the current block are kept in a buffer laid
 out mode after mode (engines of at least 4097 modes), the partial sums are
 laid out lane by lane, the sweep reads each tile in three passes, and the
@@ -580,6 +621,22 @@ output files are bitwise those of `main`.
   versions off (ThreadSanitizer builds that CMake does not recognise), set
   both `CRACKLET_HAVE_TARGET_CLONES=OFF` and `CRACKLET_HAVE_SWEEP_AVX2_FMA=OFF`.
 
+#27 AVX-512 clone removed. The convolution sweep is compiled for baseline
+x86-64 and `x86-64-v3` only, so AVX-512 machines run the AVX2 clone (see #16
+above). The removed clone gave the same bits, so results on those machines are
+unchanged. `tools/compat/cross_restart.py` gains `--upstream-launcher` and
+`--fork-launcher`, which put a command such as an emulator in front of the runs
+of each build.
+
+#29 Tests only. Upstream's `test_constant_speed_writing_time_ctrl` and
+`test_constant_speed_writing_space_ctrl` share a ctest `RESOURCE_LOCK`,
+because both write and read `./test_time_loading_file.txt`.
+
+#26 and #28 Benchmarks only (`benchmarks/`). No effect on the library.
+
+Pull requests #11, #13, #14, #21, #22 and #25 changed tests, tools, CI or
+documentation only, and #20 was closed without merging.
+
 ## Upstream issues found on the way
 
 They behave the same in upstream and in the fork.
@@ -595,6 +652,7 @@ They behave the same in upstream and in the fork.
 - `single_asp_3d.cc` uses an undeclared variable in its OpenMP blocks (fixed
   in the fork, see above).
 - `mode_III_rate_and_state` and `mode_II_rate_and_state` read `input_PMMA.dat`
-  by default, which is not in the repository.
+  by default, which is not in the repository (question 4 in
+  [questions-for-maintainers.md](questions-for-maintainers.md)).
 - `examples/python/002-bimaterial/bimaterial.py` passes a NumPy integer array
   to `initPointsDumper`, which the binding does not accept.

@@ -2,9 +2,7 @@
 
 One section per pull request: what it does, what it measurably changed, what it did to the results, and the files it touched. "Bitwise" means every output file of the 20 upstream test programs is byte-identical to the previous `main` (the comparison script on the Linux machines), at the thread counts given. Unless stated otherwise, timings are from the benchmark machine (16-core AMD EPYC Milan, GCC 13.3, Release with OpenMP). The convolution engine has its own page, [design/convolution-engine.md](design/convolution-engine.md); the FFTs have [design/fft.md](design/fft.md); end-to-end results are in [benchmarks.md](benchmarks.md).
 
-One pull request is in review and described here as if merged: [#17](https://github.com/thomas0903/cracklet-fast/pull/17). Its section and every number that depends on it carry "[pending #17]".
-
-Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/cracklet-fast/pull/1) imported upstream `64520a3` with its history; [#11](https://github.com/thomas0903/cracklet-fast/pull/11) added the process documents; neither changes code.
+Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/cracklet-fast/pull/1) imported upstream `64520a3` with its history; [#11](https://github.com/thomas0903/cracklet-fast/pull/11), [#22](https://github.com/thomas0903/cracklet-fast/pull/22) and [#25](https://github.com/thomas0903/cracklet-fast/pull/25) added documentation; [#20](https://github.com/thomas0903/cracklet-fast/pull/20) was closed without merging. None of them changes code. The list ends with #30, the last pull request before the final benchmark run of `main` at `23fa345`.
 
 ## Summary
 
@@ -27,10 +25,14 @@ Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/c
 | [#16](https://github.com/thomas0903/cracklet-fast/pull/16) | 02:22 | Block convolution engine | speed, memory | roundoff (largest 1.3e-12 relative) |
 | [#18](https://github.com/thomas0903/cracklet-fast/pull/18) | 03:05 | Blocked row and column FFTs on large planes | speed at 2+ threads | bitwise on most grids, at most 3e-16 on four |
 | [#19](https://github.com/thomas0903/cracklet-fast/pull/19) | 04:49 | Threads for the rest of the time step | speed at 4+ threads | bitwise at any thread count |
-| [#17](https://github.com/thomas0903/cracklet-fast/pull/17) | [pending #17] | Engine: block buffer, three-pass sweep, huge pages | speed at 1 thread | bitwise |
-| [#23](https://github.com/thomas0903/cracklet-fast/pull/23) | [pending #23] | One threading rule for laws and step; threaded FFT copy; viscoelastic law on threads | speed at 2+ threads | bitwise at any thread count |
-| [#24](https://github.com/thomas0903/cracklet-fast/pull/24) | [pending #24] | Engine: skip inputs that are exactly zero in the sweep; uT pass over all lanes | speed at 1 thread | bitwise |
-| [#30](https://github.com/thomas0903/cracklet-fast/pull/30) | [pending #30] | Switch to turn huge pages off; AVX2 sweep with GCC 11 | set-up on fragmented memory (opt-in); speed of GCC 11 builds | bitwise (GCC 11 builds: roundoff, to the bits of newer compilers) |
+| [#17](https://github.com/thomas0903/cracklet-fast/pull/17) | 06:48 | Engine: block buffer, three-pass sweep, huge pages | speed at 1 thread | bitwise |
+| [#23](https://github.com/thomas0903/cracklet-fast/pull/23) | 09:45 | One threading rule for laws and step; threaded FFT copy; viscoelastic law on threads | speed at 2+ threads | bitwise at any thread count |
+| [#27](https://github.com/thomas0903/cracklet-fast/pull/27) | 12:13 | AVX-512 sweep clone removed; CI job under Intel SDE; tests up to 100 threads | speed on AVX-512 machines; trust | bitwise (the AVX-512 clone gave the AVX2 clone's bits) |
+| [#24](https://github.com/thomas0903/cracklet-fast/pull/24) | 13:47 | Engine: skip inputs that are exactly zero in the sweep; uT pass over all lanes | speed at 1 thread | bitwise |
+| [#29](https://github.com/thomas0903/cracklet-fast/pull/29) | 13:54 | Two upstream tests that share a file no longer run at the same time | trust | none |
+| [#28](https://github.com/thomas0903/cracklet-fast/pull/28) | 16:00 | Measurements at 16 to 64 threads on a 96-core server | measurement | none |
+| [#30](https://github.com/thomas0903/cracklet-fast/pull/30) | 17:27 | Switch to turn huge pages off; AVX2 sweep with GCC 11 | set-up on fragmented memory (opt-in); speed of GCC 11 builds | bitwise (GCC 11 builds: roundoff, to the bits of newer compilers) |
+| [#26](https://github.com/thomas0903/cracklet-fast/pull/26) | 18:17 | The maintainers' production cases, their upstream baseline, a cluster job script | measurement | none |
 
 ## #2 GitHub Actions CI
 
@@ -86,7 +88,7 @@ Small `std::vector` temporaries per point became `std::array` or scalars; the co
 
 Measured: cohesive law functions from about 0.39 s to 0.19 s per 256x64 run (1 thread, `perf`); `RateAndStateLaw::updateInterfaceConditions` from about 0.31 s to 0.20 s in the hybrid rate and state test. End to end within noise. Results: bitwise at 1 and 4 threads, with two behaviour changes:
 
-- With `preventSurfaceOverlapping(nullptr)`, a closed crack point now has a shear strength of 0 (frictionless contact). Upstream read an uninitialised variable there. The upstream tests give identical output, so none of them depends on it; six `005_friction` examples, `single_asp_3d` and five Python examples take this path. This is open question 1 in [questions-for-maintainers.md](questions-for-maintainers.md).
+- With `preventSurfaceOverlapping(nullptr)`, a closed crack point now has a shear strength of 0 (frictionless contact). Upstream read an uninitialised variable there. The upstream tests give identical output, so none of them depends on it; six `005_friction` examples, `single_asp_3d` and five Python examples take this path. The maintainers confirmed that frictionless contact is intended (question 1 in [questions-for-maintainers.md](questions-for-maintainers.md#answered)).
 - `CohesiveLawViscoelastic` with overlap prevention and no contact law dereferenced a null pointer; it now behaves like `CohesiveLaw`.
 - In 3D a user `ContactLaw` is called in memory order (x fastest) instead of z fastest; `contact_law.hh` now says the order is unspecified.
 
@@ -156,14 +158,6 @@ Measured, the four FFTs per step inside real time steps, `main` against the PR, 
 
 Files: `src/crack_profile.{hh,cc}`, `src/CMakeLists.txt`, `tests/unit/test_crack_profile_fft.cc`, `docs/design/fft.md`, `docs/compatibility.md`, `README.md`.
 
-## #17 Engine: block buffer, three-pass sweep, huge pages [pending #17]
-
-The samples of the current block go into a buffer laid out mode after mode, moved into the rings at the next block start; partial sums are laid out by lane; the sweep reads each tile in three passes instead of five; kernel row pointers are looked up once; `madvise(MADV_HUGEPAGE)` on the engine arrays on Linux. Described in [design/convolution-engine.md](design/convolution-engine.md#the-block-buffer-pending-17).
-
-Measured, harness standard tier against `main` at `de76b0e` (another session in the same hour): `asperity_3d` 256x64 4.26 to 3.44 s at 1 thread (1.24x) and 1.54 to 1.47 s at 16 threads; `rough_surface_3d` 256x256 73.1 to 58.7 s at 1 thread and 23.0 to 21.6 s at 16; all 3D cases 1.04x to 1.24x; the 2D cases within 4% of `main` either way (`viscoelastic_2d` 0.96x to 0.98x at 4 to 16 threads). `madvise` alone: 3.41 to 3.49 s against 3.54 to 3.65 s at 1 thread (256x64). Peak RSS about 5% above #16 on the 3D cases (262 against 249 MiB on `asperity_3d`). Results: bitwise identical to `main` on all upstream test outputs and all harness fields.
-
-Files: `src/modal_convolution_engine.{hh,cc}`, `src/spectral_model.cc`, `tests/unit/test_modal_convolution_engine.cc`.
-
 ## #19 Threads for the rest of the time step
 
 After #12, #16 and #18 most of a step outside the convolutions still ran on one thread, and each serial loop had to fetch fields from the caches of the cores that had just written them: at 256x64 on 16 threads the serial parts took about 1.9 ms of a 2.1 ms step. The PR runs the displacement update, the jump fields, the velocity jumps, the stress normalisation with the load and the load setters on the threads, each thread on the same block of points as the interface laws; `computeStress` becomes one parallel region (traction spectra, the two backward FFTs side by side, then the points); the forward FFTs of the two sides run side by side when their plans are serial. One rule decides when a stage uses threads: four threads or more from 4096 points and 512 points per thread; on two or three threads only the transforms. #23 replaced this rule by one shared with the interface laws.
@@ -172,7 +166,15 @@ Measured, harness standard tier, `main` (with #18) and the PR in the same sessio
 
 Files: `src/spectral_model.cc`, `tests/unit/test_spectral_model_threads.cc`.
 
-## #23 One threading rule for the laws and the step [pending #23]
+## #17 Engine: block buffer, three-pass sweep, huge pages
+
+The samples of the current block go into a buffer laid out mode after mode, moved into the rings at the next block start; partial sums are laid out by lane; the sweep reads each tile in three passes instead of five; kernel row pointers are looked up once; `madvise(MADV_HUGEPAGE)` on the engine arrays on Linux. Described in [design/convolution-engine.md](design/convolution-engine.md#the-block-buffer).
+
+Measured, harness standard tier against `main` at `de76b0e` (another session in the same hour): `asperity_3d` 256x64 4.26 to 3.44 s at 1 thread (1.24x) and 1.54 to 1.47 s at 16 threads; `rough_surface_3d` 256x256 73.1 to 58.7 s at 1 thread and 23.0 to 21.6 s at 16; all 3D cases 1.04x to 1.24x; the 2D cases within 4% of `main` either way (`viscoelastic_2d` 0.96x to 0.98x at 4 to 16 threads). `madvise` alone: 3.41 to 3.49 s against 3.54 to 3.65 s at 1 thread (256x64). Peak RSS about 5% above #16 on the 3D cases (262 against 249 MiB on `asperity_3d`). Results: bitwise identical to `main` on all upstream test outputs and all harness fields.
+
+Files: `src/modal_convolution_engine.{hh,cc}`, `src/spectral_model.cc`, `tests/unit/test_modal_convolution_engine.cc`.
+
+## #23 One threading rule for the laws and the step
 
 After #12 and #19 the cohesive law used threads from 4096 points on four threads or more while the loops of the step around it also required 512 points per thread, so at 4096 points on 16 threads the law ran on threads between serial loops, and on two or three threads the law stayed serial while the transforms did not. `src/point_threads.hh` now holds one rule for the cohesive laws and the step (from 8192 points on two or three threads, from 4096 on four or more), with the per-thread minimum (512 points) applied only when idle threads sleep, which the library reads from `OMP_WAIT_POLICY`, `GOMP_SPINCOUNT` and `KMP_BLOCKTIME` (see [compatibility.md](compatibility.md), #23). The decision and the block split live in a header that is not installed and are shared by `SpectralModel`, the cohesive laws and the rate and state law, which now splits its elements in the same blocks. The viscoelastic law, whose points cost about 270 ns, uses threads from 512 points; the rate and state law needs 64 elements per thread when threads sleep. The blocked forward FFT copies the spectrum on its own threads instead of serially after the transform.
 
@@ -180,7 +182,20 @@ Measured, harness standard tier, `main` with #17 and the PR in the same session:
 
 Files: `src/point_threads.hh`, `src/point_threads_internal.hh`, `src/spectral_model.cc`, `src/cohesive_law*`, `src/rate_and_state_law.{hh,cc}`, `src/interface_law.hh`, `src/crack_profile.{hh,cc}`, `src/CMakeLists.txt`, `tests/unit/test_interface_law_threads.cc`, `tests/unit/test_spectral_model_threads.cc`.
 
-## #24 Engine: zero inputs skipped in the sweep, uT pass over all lanes [pending #24]
+## #27 AVX-512 clone removed, CI under Intel SDE, more than 16 threads
+
+The maintainers' nodes have AVX-512, so they would have run the sweep's `x86-64-v4` clone, which no machine of the project had executed. Under Intel SDE (as an Ice Lake and a Skylake server) and natively on a 4-core Intel Ice Lake cloud machine (Xeon Platinum 8375C), that clone gave the bits of the AVX2 clone on every test program (256 files), on field dumps of five harness cases and across restarts in both directions. It was slower: median solve time over six interleaved runs, `asperity_3d` 256x64 4.43 against 4.80 s at one thread and 1.14 against 1.24 s at 8, `rough_surface_3d` 256x256 73.36 against 80.42 s at one thread, 7 to 10% at 1 to 8 threads. The clock right after 512-bit multiply-adds was 3.17 GHz against 3.36 GHz after 256-bit ones, and the clone limited to 256-bit vectors tied the AVX2 clone. The PR removes the clone, so AVX-512 machines run the AVX2 clone. With it, `asperity_3d`, `rate_state_3d` and `rough_surface_3d` ran 10.2x to 14.4x faster than upstream on that machine at 1, 4 and 8 threads, where `main` with the AVX-512 clone had been at 9.67x and 9.61x on one thread for the first two.
+
+- A CI job `avx512-sde` (`tools/check_instruction_sets.sh`) runs the library under SDE 9.58 as a Haswell and as an Ice Lake server and requires the same bits from both, with the `.verified` outputs.
+- `tests/unit/test_large_teams.cc` compares the engine, the blocked FFT and the kernel table at 24 to 100 threads with one thread, bitwise, including teams larger than the items they share. Every test program and field dumps of four cases were also bitwise identical to one thread at 24, 32, 36, 64 and 72 threads under both wait policies (on 2 to 4 cores, so for correctness only), and ThreadSanitizer with Archer reported no race at 32 and 64 threads.
+- `tools/compat/cross_restart.py` takes a launcher per build (`--upstream-launcher`, `--fork-launcher`), such as `sde64 -icx --`.
+- Found by an instrumented build: each engine first writes its arrays with its own work split over the whole team, while the pushes split both engines together, so 50% of the engine memory is first written by the other half of the team at 16 to 72 threads. On two sockets with bound threads that half sits on the other socket. Placement was left as it is; #28 measured a fix on one socket ([design/convolution-engine.md](design/convolution-engine.md#known-limits)).
+
+Results: bitwise identical to `main` (the AVX-512 clone gave the same bits).
+
+Files: `src/modal_convolution_engine.cc`, `src/CMakeLists.txt`, `tests/unit/test_large_teams.cc`, `tools/check_instruction_sets.sh`, `tools/compat/cross_restart.py`, `.github/workflows/ci.yml`, `docs/design/convolution-engine.md`.
+
+## #24 Engine: zero inputs skipped in the sweep, uT pass over all lanes
 
 The sweep skips the passes of an input of the convolutions (uL, u2, uT) that has been exactly zero in every sample so far: u3 in an in-plane 2D run (the H33 pass), u2 with the rate and state law, which never sets the normal velocities (the H12 and H22 passes of u2, two of the five products). Skipping gives the same bits because a sum of zero terms that starts at +0 is +0, with finite kernel values. The threads of a push check the entries they store, inline and only for the inputs still flagged; a restart sets the flags by a scan of the rings over the modes on the threads. The tail of the sweep and the lane completion add the zero terms as before. The uT pass, which has one kernel, runs over the 16 lanes of a block at once instead of two groups of 8, so that enough vector sums are in flight. Described in [design/convolution-engine.md](design/convolution-engine.md#inputs-that-are-exactly-zero).
 
@@ -188,13 +203,33 @@ Measured, harness standard tier against `main` at `e4cfadc` (five interleaved re
 
 Files: `src/modal_convolution_engine.{hh,cc}`, `tests/unit/test_modal_convolution_engine.cc`.
 
-## #30 Switch for huge pages, AVX2 sweep with GCC 11 [pending #30]
+## #29 Two upstream tests that share a file
+
+`test_constant_speed_writing_time_ctrl` and `test_constant_speed_writing_space_ctrl` both write and then read `./test_time_loading_file.txt` in the same build directory. Under parallel ctest one could read the other's file and fail against its reference, which happened once in CI on #24. The two tests now share a ctest `RESOURCE_LOCK`; the test sources and reference files are unchanged. This is question 9 in [questions-for-maintainers.md](questions-for-maintainers.md).
+
+Files: `tests/cst_speed/CMakeLists.txt`.
+
+## #28 Measurements at 16 to 64 threads
+
+Upstream and `main` at `5ae6f6c` on a shared 96-core AMD EPYC 9654 with four NUMA nodes, in pinned containers: 11.3x at 16 threads, 12.2x at 32 and 11.8x at 64 with bound threads on `rough_surface_3d` 1024x1024, the fork's scaling curve and profiles, NUMA placements, the huge-page cost on fragmented memory, the AVX-512 clone on Zen 4 and a GCC 11 build. No change to `src/`, `tests/` or `docs/`. Summary in [benchmarks.md](benchmarks.md#16-to-64-threads-on-a-96-core-server), full record in [../benchmarks/results/many-threads-epyc9654.md](../benchmarks/results/many-threads-epyc9654.md). Its findings led to #30 and to the advice to bind threads.
+
+Files: `benchmarks/many_threads/*`, `benchmarks/results/many-threads-epyc9654.md`.
+
+## #30 Switch for huge pages, AVX2 sweep with GCC 11
 
 The `madvise(MADV_HUGEPAGE)` hint of #17 stays on by default; `CRACKLET_HUGE_PAGES=0` turns it off. On a shared 96-core server with fragmented memory the hint made every first write in the engine arrays try compaction: `rough_surface_3d` 1024x1024 for 600 steps took 55.1 s instead of 39.6 s at 16 threads and 40.2 s instead of 22.4 s at 64 threads, nearly all of it in the set-up (16.0 against 1.3 s, 13.2 against 1.2 s). On the benchmark machine, where huge pages are available, turning the hint off cost 4 to 22% in the time loop (`rough_surface_3d` 256x256 at 16 threads 5.94 against 7.09 s, 512x512 26.2 against 32.0 s; `asperity_3d` 3.06 against 3.37 s at 1 thread). A one-time set-up cost against a gain in every step: the default serves long runs, the switch short runs on long-running machines. Advising the arrays after their first write gained nothing and was not kept.
 
 GCC 11 cannot dispatch `target_clones` on `arch=x86-64-v3`, so its builds ran the baseline sweep (7 to 8% slower in the time loop at 16 threads on the EPYC 9654). When that probe fails, the sweep is built as two `target` versions, `default` and `avx2,fma`, with the same body; GCC 12 and newer and clang keep `target_clones`. The GCC 11 version gives the bits of GCC 13's `x86-64-v3` clone (256 test files and three field dumps byte-identical, natively on an AMD EPYC Milan and under Intel SDE as Haswell and Ice Lake server). The SDE CI job runs a GCC 11 build too. Described in [design/convolution-engine.md](design/convolution-engine.md#vectorisation-without-intrinsics), with the advice for many-core and multi-socket nodes in its threads section.
 
 Files: `src/modal_convolution_engine.{hh,cc}`, `src/CMakeLists.txt`, `tools/check_instruction_sets.sh`, `.github/workflows/ci.yml`.
+
+## #26 The production cases and a cluster job script
+
+The two programs the maintainers named, `examples/005_friction/mode_II_slip_weakening.cc` and `mode_II_rate_and_state.cc`, as benchmark cases in 2D and as 3D analogues with full histories, tcut 100 and beta 0.2 (`mode2_slip_weakening_2d`, `_3d`, `mode2_rate_state_2d`, `_3d`); their upstream baseline in all three tiers (3.3 hours of machine time); the wall time of the last fifth of the steps in the cases and a speedup for it in `compare.py`; `run.py --grid` for sizes outside the tiers; and `benchmarks/cluster/bench_node.sh`, which builds both codes on a cluster node and times them at 16, 32 and 64 threads with several placements, with defaults for the maintainers' cluster. The review found that `run.py` loaded the OpenMP runtime into its own process to read library versions; with `OMP_PROC_BIND` exported, every case it started then inherited a one-core affinity mask. `run.py` now reads the versions in a child process and starts every case with the affinity it had at start-up, and `selftest_run.py` checks that in CI.
+
+Measured, upstream and the fork in one session: every 3D row 10.1x to 23.8x, whole run and last fifth; the 2D rows below 10x from 4 or 8 threads up. Peak memory 0.75 of upstream per grid point, so 4096x4096 needs the 64-core request with either code. Details in [benchmarks.md](benchmarks.md#the-production-cases-measured-in-26).
+
+Files: `benchmarks/cases/mode2_*.cc`, `benchmarks/cases/bench_common.hh`, `benchmarks/cases/CMakeLists.txt`, `benchmarks/run.py`, `benchmarks/compare.py`, `benchmarks/selftest_compare.py`, `benchmarks/selftest_run.py`, `benchmarks/results/*`, `benchmarks/cluster/*`, `benchmarks/README.md`, `.github/workflows/ci.yml`.
 
 ## Where the time goes in one step
 
@@ -213,6 +248,8 @@ Files: `src/modal_convolution_engine.{hh,cc}`, `src/CMakeLists.txt`, `tools/chec
 | wall time per step | 62.7 ms | 6.8 ms | 15.6 ms | 1.33 ms |
 
 (a) `perf`, 300 steps, upstream; law and spatial-field shares from the profiles in #7 and #6 (600 steps). Wall time per step: the project baseline, 37.6 s for 600 steps.
-(b) `perf` by the second reviewer of #16, on the engine branch with #12 and #15 merged (run length not recorded); the review also lists 3.8% "kernel time" without saying whether it means the operating system kernel or the convolution kernels. Wall time per step from its 4.09 s run. With #17, `pushMode` and `completeLane` went from 1.13 s to 0.69 s per run and the run takes 3.44 s, 5.7 ms per step (harness) [pending #17]; not profiled by stage.
+(b) `perf` by the second reviewer of #16, on the engine branch with #12 and #15 merged (run length not recorded); the review also lists 3.8% "kernel time" without saying whether it means the operating system kernel or the convolution kernels. Wall time per step from its 4.09 s run. With #17, `pushMode` and `completeLane` went from 1.13 s to 0.69 s per run and the run took 3.44 s, 5.7 ms per step (harness); not profiled by stage.
 (c) `perf` at 16 threads, upstream; 9.33 s for 600 steps.
 (d) Not profiled by stage. Before #19 about 1.9 ms of a 2.1 ms step ran serially outside the engine; with #19 the median step takes 0.92 ms (the transforms of the two sides side by side) and the whole run 0.80 s, 1.33 ms per step including set-up (#19's harness run, without #17). What stays serial: the energy integrators (about 40 µs per step) and the copy of the spectrum in `CrackProfile::stridedFFT`.
+
+Later profiles cover other cases and machines, so they are not columns of this table. With `main` at `5ae6f6c`, `rough_surface_3d` 1024x1024 for 600 steps on a 96-core AMD EPYC 9654 with bound threads spent, at 16, 32 and 64 threads, 19.6, 16.6 and 14.5% of its samples in the sweep, 18.6, 17.5 and 18.0% in the in-block pushes, 10.3, 8.9 and 5.0% in the interface law and point loops, 2.2, 4.7 and 9.9% waiting in the OpenMP runtime and 18.2, 25.7 and 28.9% in page faults of the operating system kernel (#28). At 1024x1024 on the benchmark machine at 16 threads the slip-weakening production case spent 29% of its samples in the lane completion and 22% in the sweep (#26). On one thread the 2D cases spend about two thirds of their solve time in the sweep; the interface law is next for `rate_state_2d` and `viscoelastic_2d` (0.69 s and 0.64 s), only 1.2x and 1.4x faster than upstream's (#24).
