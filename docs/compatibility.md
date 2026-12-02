@@ -490,6 +490,7 @@ still 27% below upstream).
   bitwise results for this case (all 1445 comparisons above) compared two
   builds reading the same wrong bytes. The driver now pauses a 2D model, and
   the case checks the import it was meant to check.
+
 #23 One threading rule for the laws and the time step.
 - The point loops of `SpectralModel` and of `CohesiveLaw` use threads from
   8192 interface points on teams of two or three threads and from 4096

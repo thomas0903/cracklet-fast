@@ -575,10 +575,6 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
     const Idx past = std::min(nb_pushes, e->history_length[mode] - 1);
     return past * 2 * nb_convolutions * B + in_block;
   };
-  // Before the modes: the in-block completion of this push reads the new sample
-  for (UInt e = 0; e < engines.size(); ++e)
-    engines[e]->updateZeroInputs(spectra[e]);
-
   auto push_mode = [&spectra](ModalConvolutionEngine * e, UInt engine_index, UInt mode) {
     e->pushMode(mode, spectra[engine_index]);
   };
@@ -588,8 +584,12 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
   else
     forEachModeEvenly(engines, 2 * nb_convolutions * B, push_mode);
 
-  for (auto * engine : engines)
+  // Only the sweep reads the flags, and it sums samples of earlier pushes:
+  // the samples of this push are taken into account for the next ones
+  for (auto * engine : engines) {
+    engine->updateZeroInputs();
     ++engine->nb_pushes;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -618,6 +618,7 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
     entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
     entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
   }
+  noteNonzeroInputs(mode, entry);
 
   completeLane(mode, block_start, h);
 }
@@ -755,27 +756,25 @@ void ModalConvolutionEngine::rebuildPendingSums() {
 }
 
 /* -------------------------------------------------------------------------- */
-void ModalConvolutionEngine::updateZeroInputs(const Real * spectrum) {
+void ModalConvolutionEngine::noteNonzeroInputs(UInt mode, const Real * entry) {
 
-  // Scans only the inputs still flagged, and stops at the first nonzero one:
-  // once an input has been nonzero this costs nothing
-  if (!skip_zero_inputs)
-    input_zero[0] = input_zero[1] = input_zero[2] = false;
   if (!input_zero[0] && !input_zero[1] && !input_zero[2])
     return;
-  const Idx nb_modes = getNbModes();
-  for (Idx mode = 0; mode < nb_modes; ++mode) {
-    Real entry[entry_size];
-    for (UInt component = 0; component < 3; ++component) {
-      entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
-      entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
-    }
-    bool zero[3];
-    zeroInputsOf(entry, cos_angle[mode], sin_angle[mode], zero[0], zero[1], zero[2]);
-    for (UInt k = 0; k < 3; ++k)
-      input_zero[k] = input_zero[k] && zero[k];
-    if (!input_zero[0] && !input_zero[1] && !input_zero[2])
-      return;
+  bool zero[3];
+  zeroInputsOf(entry, cos_angle[mode], sin_angle[mode], zero[0], zero[1], zero[2]);
+  for (UInt k = 0; k < 3; ++k) {
+    if (input_zero[k] && !zero[k] && !input_nonzero[k].load(std::memory_order_relaxed))
+      input_nonzero[k].store(true, std::memory_order_relaxed);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::updateZeroInputs() {
+
+  for (UInt k = 0; k < 3; ++k) {
+    if (!skip_zero_inputs || input_nonzero[k].load(std::memory_order_relaxed))
+      input_zero[k] = false;
+    input_nonzero[k].store(false, std::memory_order_relaxed);
   }
 }
 

@@ -31,6 +31,7 @@
 #define __MODAL_CONVOLUTION_ENGINE__
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
+#include <atomic>
 #include <complex>
 #include <memory>
 #include <string>
@@ -262,10 +263,12 @@ private:
   void moveBlockToHistory(UInt mode, UInt block_start);
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
-  // Clear the flag of each input (uL, u2, uT) that is not zero in a sample:
-  // the new samples of all modes (spectrum, as given to push), or the whole
-  // history (after a restart)
-  void updateZeroInputs(const Real * spectrum);
+  // Note in input_nonzero the flagged inputs (uL, u2, uT) that are not zero
+  // in the entry just stored for a mode (called on the threads of push)
+  void noteNonzeroInputs(UInt mode, const Real * entry);
+  // Clear the flags of the inputs noted in input_nonzero (after the modes of a push)
+  void updateZeroInputs();
+  // Set the flags from the whole history (after a restart)
   void updateZeroInputsFromHistory();
 
   // Run body(engine, mode) for every mode of every engine, the modes being split
@@ -327,6 +330,11 @@ private:
   // tested per term they ran slower at 8 and 16 threads, where they lie on
   // the critical path. A flag only goes from true to false.
   bool input_zero[3] = {true, true, true};
+  // Set during the modes of a push for the flagged inputs found nonzero, and
+  // turned into input_zero after them, so that no pass over the modes runs on
+  // one thread. Written only while an input is still flagged and the first
+  // nonzero samples arrive, so the threads rarely write it at all.
+  std::atomic<bool> input_nonzero[3] = {false, false, false};
   // Kernel rows of each mode, looked up once
   std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far
