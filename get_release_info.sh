@@ -3,7 +3,9 @@
 echo "#include <string>" 
 echo "std::string cR_release_info =  \" \\n \\" 
 echo "Remote origin info: \\n \\"
-git config --get remote.origin.url | sed 's/\\/bed/g' | sed 's/$/ \\n\\/'
+# A remote URL can carry a user name and a password or token
+# (https://user:token@host/...): keep only the part after the @
+git config --get remote.origin.url | sed 's#://[^/]*@#://#' | sed 's/\\/bed/g' | sed 's/$/ \\n\\/'
 git log origin/master -1 --pretty=fuller  | sed 's/\\/bed/g' | sed 's/"/\\"/g' | sed 's/$/ \\n\\/'
 echo "\\n \\"
 echo "Local branch info: \\n \\"
