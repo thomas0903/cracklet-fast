@@ -42,13 +42,17 @@
 #endif
 /* -------------------------------------------------------------------------- */
 
-// Compile a hot function once per x86-64 instruction set level (baseline,
-// AVX2+FMA, AVX-512) and let the loader pick the best one for the machine.
+// Compile a hot function for baseline x86-64 and for x86-64-v3 (AVX2 and
+// FMA) and let the loader pick the best one for the machine; AVX-512 machines
+// run the x86-64-v3 clone. An x86-64-v4 (AVX-512) clone gave the same bits but
+// was 7 to 10% slower on whole runs at 1 to 8 threads on an Ice Lake server
+// CPU (GCC 13 used 512-bit registers; the clock drops after 512-bit work), and
+// as fast as the AVX2 clone when limited to 256-bit vectors.
 // CRACKLET_USE_TARGET_CLONES is defined by src/CMakeLists.txt after checking
 // that the compiler and the linker support it (GCC or Clang on x86-64 ELF).
 #if defined(CRACKLET_USE_TARGET_CLONES) && defined(__x86_64__) && defined(__ELF__)
 #define CRACKLET_TARGET_CLONES \
-  __attribute__((target_clones("default", "arch=x86-64-v3", "arch=x86-64-v4")))
+  __attribute__((target_clones("default", "arch=x86-64-v3")))
 #else
 #define CRACKLET_TARGET_CLONES
 #endif
