@@ -81,24 +81,24 @@ class PreintegratedKernels;
  *              + sum_{h <= r}  K[r-h]      * U^{p0+1+h}   (samples in the block)
  *
  * with only the terms whose lag (the index of K) is at most N-1 and whose
- * sample exists (p0-back >= 1). The engine evaluates the two parts at different times:
+ * sample exists (p0-back >= 1). The engine evaluates the two parts at
+ * different times:
  *
  *  - Block sweep, at the first push of a block, before the new sample is
  *    stored: the first part for all B lanes at once. This is the expensive
  *    step. The history of the mode is cut into tiles of lag_tile entries
- *    that fit in the L1/L2 cache, and each tile is read by five passes, one
- *    per convolution, while it stays in cache. The history therefore comes
- *    from main memory once per B steps instead of eight times per step,
- *    which is the point of the scheme. The inner loop runs over the lanes:
- *    one history value times B consecutive kernel entries, added to B
- *    independent sums, which compilers vectorise without any change to the
- *    floating-point semantics.
+ *    that fit in the L1/L2 cache, and each tile is read by three passes
+ *    (uL with H11 and H12, u2 with H12 and H22, uT with H33) while it stays
+ *    in cache. The history therefore comes from main memory once per B steps
+ *    instead of eight times per step, which is the point of the scheme. The
+ *    inner loops run over the lanes: one history value times B consecutive
+ *    kernel entries, added to B independent sums, which compilers vectorise
+ *    without any change to the floating-point semantics.
  *  - Lane completion, at every push: after sample U^{p0+1+h} is stored, lane
  *    h receives the second part, the samples U^{p0+1} (lag h) to U^{p0+1+h}
- *    (lag 0) read back from the history, oldest first. Adding the new sample
- *    to the lanes h..B-1 instead would give the same sums, but reads and
- *    writes the B partial sums of every mode at every push, which measured
- *    slower.
+ *    (lag 0) of the current block, oldest first. Adding the new sample to
+ *    the lanes h..B-1 instead would give the same sums, but reads and writes
+ *    the B partial sums of every mode at every push, which measured slower.
  *
  * The output of push p0+1+h is then pending[h]. Reading it (convolution())
  * changes nothing, so SpectralModel::computeStress can be called any number of
@@ -113,16 +113,36 @@ class PreintegratedKernels;
  * lanes form the vectorised main loop; the last B-1 lags, valid only for some
  * lanes, are summed lane by lane.
  *
+ * Where the data lives
+ *
+ *  - The history ring of each mode: N entries of six values (u1, u2, u3,
+ *    real and imaginary parts), sample j in entry (j-1) mod N, as upstream.
+ *  - The samples of the current block: for a mode longer than a block, in
+ *    the block buffer, B entries per mode, laid out mode after mode. Every
+ *    push writes the new sample there and lane completion reads the block's
+ *    samples from there, so both walk through memory in order instead of
+ *    jumping between rings. At the next block start, just before the sweep,
+ *    the B samples move into the ring, which the sweep reads anyway. Modes no
+ *    longer than a block, and every mode of an engine with few modes (see
+ *    min_modes_for_block_buffer), put their samples straight into the ring.
+ *  - The partial sums: [lane][mode][real or imaginary part of each of the
+ *    five convolutions]. A push reads and writes lane h of every mode, which
+ *    are adjacent.
+ *
  * Restart
  *
  * Nothing about blocks is written to disk: restart files hold the history in
- * upstream's layout (see writeRestart). After reading a file at push count
- * p = p0+1+h, the engine runs the same block sweep that the uninterrupted run
- * executed for the current block, limited to the lanes h..B-1 that are still
- * to be read, and completes lane h as the last push did. Those lanes only need
- * samples newer than p-N, which are all still in the history, and they are
- * built from the same terms in the same order. Continuing after a restart is
- * therefore bitwise identical to an uninterrupted run.
+ * upstream's layout. writeRestart overlays the samples still in the block
+ * buffer on the rings it writes, so the file holds every sample as if it had
+ * been stored in the ring at its push. After reading a file at push count
+ * p = p0+1+h, readRestart copies the samples of the current block back from
+ * the rings into the block buffer, then runs the same block sweep that the
+ * uninterrupted run executed for the current block, limited to the lanes
+ * h..B-1 that are still to be read, and completes lane h as the last push
+ * did. Those lanes only need samples newer than p-N, which are all still in
+ * the history, and they are built from the same terms in the same order.
+ * Continuing after a restart is therefore bitwise identical to an
+ * uninterrupted run.
  *
  * Threads
  *
@@ -142,12 +162,19 @@ public:
   // Number of pushes per block (B)
   static constexpr UInt block_length = 16;
   // Number of lags the sweep processes at once, so that the history and
-  // kernel entries of a tile stay in the L1/L2 cache across its five passes
+  // kernel entries of a tile stay in the L1/L2 cache across its three passes
   static constexpr UInt lag_tile = 256;
   // A history entry: one sample (u1, u2, u3), real and imaginary parts
   static constexpr UInt entry_size = 6;
   // Below this amount of work (roughly in multiply-adds) a phase runs serially
   static Idx parallel_work_threshold;
+  // An engine with fewer modes keeps no block buffer. With few modes the steps
+  // between block starts run on one thread and the rings of the current block
+  // fit in the L2 cache, so copying the block costs time and saves nothing:
+  // the 2D harness cases (at most 1023 modes per side) were about 3% slower
+  // with the buffer at 4 and 16 threads, while the 3D cases (more than 8000
+  // modes per side) gain from it. Read when an engine is constructed.
+  static UInt min_modes_for_block_buffer;
 
   /* ------------------------------------------------------------------------ */
   /* Constructors/Destructors                                                 */
@@ -212,8 +239,11 @@ private:
     return pending.get() + ((Idx)l * history_length.size() + mode) * nb_streams;
   }
   // A mode keeps the samples of the current block in the block buffer when its
-  // history is longer than a block; otherwise they go straight into its ring
-  inline bool hasBlockBuffer(UInt mode) const { return history_length[mode] > block_length; }
+  // history is longer than a block and the engine has enough modes
+  // (min_modes_for_block_buffer); otherwise they go straight into its ring
+  inline bool hasBlockBuffer(UInt mode) const {
+    return use_block_buffer && (history_length[mode] > block_length);
+  }
   inline Real * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
   inline const Real * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
 
@@ -276,6 +306,8 @@ private:
   // then walk through memory in order; the rings are only written at block starts.
   std::vector<Idx> block_offset;
   std::unique_ptr<Real[]> block;
+  // False for an engine with fewer modes than min_modes_for_block_buffer
+  bool use_block_buffer;
   // Kernel rows of each mode, looked up once
   std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far

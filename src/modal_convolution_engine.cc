@@ -55,6 +55,10 @@
 
 // Below about 0.1 ms of single-thread work, starting threads costs more than it saves
 Idx ModalConvolutionEngine::parallel_work_threshold = 200000;
+// Measured with the benchmark harness: viscoelastic_2d (511 modes per side),
+// bimaterial_2d (1023) and rate_state_2d (127) are faster without the block
+// buffer, every 3D case (8000 to 33000 modes per side) faster with it
+UInt ModalConvolutionEngine::min_modes_for_block_buffer = 4097;
 
 namespace {
 
@@ -153,8 +157,10 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
 // ([lane][real or imaginary part of a convolution]) are accumulated into.
 //
 // This function takes most of the run time, hence the per-instruction-set clones.
-// It calls no other function on purpose: compilers do not inline a function
-// compiled for the baseline instruction set into a clone compiled for another.
+// It calls no other function on purpose: GCC does not inline a function
+// compiled for the baseline instruction set into a clone compiled for another
+// (arch=...), so the three passes below are written out one after the other
+// instead of calling a helper, and the sums are indexed directly.
 CRACKLET_TARGET_CLONES
 void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
                            const Real * const * kernel_rows, Real c, Real s, Real * sums) {
@@ -170,8 +176,7 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
   const Real * K22 = kernel_rows[Engine::_h22];
   const Real * K33 = kernel_rows[Engine::_h33];
   const Real minus_s = -s;
-  // sums: [lane][real or imaginary part of a convolution]; written out as
-  // plain indexing (a lambda would not be inlined into the clones)
+  // sums: [lane][real or imaginary part of a convolution]
 
   UInt back = 0; // samples before the newest one already swept
   while (back < nb_past) {
@@ -321,7 +326,6 @@ void visitItems(const std::vector<ModalConvolutionEngine *> & engines, Idx begin
 }
 } // namespace
 
-
 /* -------------------------------------------------------------------------- */
 template <class Work, class Body>
 void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngine *> & engines,
@@ -426,7 +430,8 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
                                                const std::vector<Real> & cos_angle,
                                                const std::vector<Real> & sin_angle)
   : kernels(kernels), history_length(history_lengths), cos_angle(cos_angle),
-    sin_angle(sin_angle), nb_pushes(0) {
+    sin_angle(sin_angle),
+    use_block_buffer(history_lengths.size() >= min_modes_for_block_buffer), nb_pushes(0) {
 
   const UInt nb_modes = history_length.size();
   if ((cos_angle.size() != nb_modes) || (sin_angle.size() != nb_modes))
@@ -441,8 +446,6 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
     size += (Idx)entry_size * history_length[mode];
   }
 
-  // Not initialised here: each mode is zeroed below by the thread that will
-  // later process it, so that memory pages land near that thread
   block_offset.resize(nb_modes);
   Idx block_size = 0;
   for (UInt mode = 0; mode < nb_modes; ++mode) {
@@ -456,6 +459,8 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
     for (UInt k = 0; k < nb_kernels; ++k)
       kernel_rows[mode].k[k] = this->kernels->row(k, mode);
 
+  // Not initialised here: each mode is zeroed below by the thread that will
+  // later process it, so that memory pages land near that thread
   history.reset(new Real[size]);
   pending.reset(new Real[(Idx)nb_modes * pending_size]);
   block.reset(new Real[block_size]);
@@ -507,9 +512,10 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
   const Idx nb_modes = history_lengths.size();
   Idx nb_entries = 0;
   Idx nb_block_entries = 0;
+  const bool use_block_buffer = (history_lengths.size() >= min_modes_for_block_buffer);
   for (UInt N : history_lengths) {
     nb_entries += N;
-    if (N > B)
+    if (use_block_buffer && (N > B))
       nb_block_entries += B;
   }
   return sizeof(Real) * (entry_size * (nb_entries + nb_block_entries)  // history, block
