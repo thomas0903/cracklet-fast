@@ -31,6 +31,8 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "spectral_model.hh"
+#include "modal_convolution_engine.hh"
+#include "preintegrated_kernels.hh"
 #include <vector>
 #include <fstream>
 #include <iostream>
@@ -42,6 +44,9 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <algorithm>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 /* -------------------------------------------------------------------------- */
 InterfaceFields::InterfaceFields(const std::vector<CrackProfile> * in_fields, UInt dimension) {
 
@@ -176,19 +181,9 @@ void SpectralModel::initModel(Real reset_beta, bool blank) {
     initFrequency<1>();
 
   if(!blank) {
-    h11u1 = new Real[2*(total_nele_fft-1)];
-    h22u2 = new Real[2*(total_nele_fft-1)];
-    h33u3 = new Real[2*(total_nele_fft-1)];
-    h12u1 = new Real[2*(total_nele_fft-1)];
-    h12u2 = new Real[2*(total_nele_fft-1)];
-
     U_top = new Real[2*(total_nele_fft-1)*dim]();
     U_bot = new Real[2*(total_nele_fft-1)*dim]();
-    // computeStress writes the stress spectrum into the FFT buffer of stresses
-    F_k = NULL;
   }
-  else
-    h11u1 = NULL;
   
   this->nb_kernels = 4;
 
@@ -257,26 +252,45 @@ void SpectralModel::initConvolutionManagers(bool blank){
   std::string name2;
  
   std::vector<Real> kside = {1, ksi};
-  std::vector<Real> mod_numb;
+  std::vector<Real> mod_numb[2];
+  std::vector<UInt> history_lengths[2];
+  std::shared_ptr<PreintegratedKernels> kernels[2];
   Real nu_f;
+  Idx size = 0; // memory in bytes
 
-  SpectralConvolutionManager ** convo_manager;
-  Idx size = 0;
- 
+  // Direction of the wavevector of each mode (see ModalConvolutionEngine)
+  cos_angle.assign(total_nele_fft-1, 1.);
+  sin_angle.assign(total_nele_fft-1, 0.);
+  if (interface_dim==2) {
+    for (UInt m = 0; m < total_nele_fft-1; ++m) {
+      cos_angle[m] = kk[m]/q00[m];
+      sin_angle[m] = mm[m]/q00[m];
+    }
+  }
+
   for (UInt side = 0; side < 2; ++side) {
-    mod_numb.resize(total_nele_fft-1);
+    mod_numb[side].resize(total_nele_fft-1);
     
     for (UInt m = 0; m < total_nele_fft-1; ++m) {
-      mod_numb[m] = q00[m]/kside[side];
+      mod_numb[side][m] = q00[m]/kside[side];
     }
 
-    if (side==0)
-      convo_manager = &convo_manager_top;
-    else
-      convo_manager = &convo_manager_bot;
+    history_lengths[side] = ModalConvolutionEngine::historyLengths(t_cut[side], ntim, beta*dxmin,
+                                                                    mod_numb[side]);
 
-    (*convo_manager) = new SpectralConvolutionManager(beta*dxmin, mod_numb, dim, nb_kernels);
-    size += (*convo_manager)->init(t_cut[side],ntim,blank);
+    // A homogeneous model has the same kernel rows on both sides: one table is enough
+    bool same_kernels_as_top = (side == 1) && (nu[0] == nu[1]) && (mu[0] == mu[1])
+      && (mod_numb[1] == mod_numb[0]) && (history_lengths[1] == history_lengths[0]);
+
+    if (same_kernels_as_top)
+      kernels[side] = kernels[0];
+    else {
+      size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side], nb_kernels, 0);
+      if (!blank)
+        kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
+                                                               history_lengths[side], nb_kernels, 0);
+    }
+    size += ModalConvolutionEngine::memoryInBytes(history_lengths[side]);
 
     for (UInt i = 0; i < (nb_kernels-1); ++i) {
       
@@ -286,7 +300,8 @@ void SpectralModel::initConvolutionManagers(bool blank){
       nuk << nu_int;
       name2 = nuk.str();
       std::string f90file = name1+name2+name3[2*i+side];
-      nu_f = (*convo_manager)->loadKernel(f90file,i);
+      auto functor = std::make_unique<ConvolutionManager::KernelFunctor>();
+      nu_f = functor->loadKernelFromFile(f90file);
       
       if (fabs(nu_f - nu[side]) > 1e-4) { 
 	std::stringstream err;
@@ -296,27 +311,50 @@ void SpectralModel::initConvolutionManagers(bool blank){
 	cRacklet::error(err);
       }
       std::cout << "Convolution kernel correctly loaded from " << f90file << std::endl;
+      if (kernels[side] && !same_kernels_as_top)
+        kernels[side]->setFunctor(i, std::move(functor));
     }
-    ConvolutionManager::KernelFunctor ** funct = (*convo_manager)->getKernelFunctor(3);
-    (*funct) = new ConvolutionManager::H_33();
+    if (kernels[side] && !same_kernels_as_top)
+      kernels[side]->setFunctor(ModalConvolutionEngine::_h33,
+                                std::make_unique<ConvolutionManager::H_33>());
+
+    if (!blank) {
+      ModalConvolutionEngine *& convolutions = (side == 0) ? convolutions_top : convolutions_bot;
+      convolutions = new ModalConvolutionEngine(kernels[side], history_lengths[side],
+                                                cos_angle, sin_angle);
+    }
   }
   
   if(blank)
-    std::cout << "Required memory size would be: " << size*sizeof(Real)*1e-6 << " MB " << std::endl;
+    std::cout << "Required memory size would be: " << size*1e-6 << " MB " << std::endl;
+}
+
+/* -------------------------------------------------------------------------- */
+// Restart file of the convolution history of one side (same name as upstream's
+// SpectralConvolutionManager::restart)
+static std::string convolutionRestartFile(UInt side) {
+
+  std::stringstream filename;
+  filename << DataRegister::output_dir << DataRegister::restart_dir << "restart_U_" << side << ".cra";
+  return filename.str();
 }
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::restartModel(bool from_2dto3d) {
 
-  std::vector<UInt> nfft;
   UInt nx;
+  // The modes of a 2D model are the modes (k, 0) of the 3D one, scaled by nz
+  UInt nb_2d_modes;
+  Real scaling_2d;
   
   if(from_2dto3d) {
-    nfft = nele_fft;
     nx = n_ele[0];
+    nb_2d_modes = nele_fft[0]-1;
+    scaling_2d = nele_fft[1];
   } else {
-    nfft = {0,0};
     nx = 0;
+    nb_2d_modes = 0;
+    scaling_2d = 1.;
   } 
   
   this->restart(false,nx);
@@ -324,8 +362,8 @@ void SpectralModel::restartModel(bool from_2dto3d) {
   if(interface_law)
     interface_law->restart(false,nx);
   
-  UInt step_top = convo_manager_top->restart(0,false,nfft);
-  UInt step_bot = convo_manager_bot->restart(1,false,nfft);
+  UInt step_top = convolutions_top->readRestart(convolutionRestartFile(0), nb_2d_modes, scaling_2d);
+  UInt step_bot = convolutions_bot->readRestart(convolutionRestartFile(1), nb_2d_modes, scaling_2d);
 
   if(step_top==step_bot)
     it = step_top+1;
@@ -349,8 +387,8 @@ void SpectralModel::pauseModel() {
   if(interface_law)
     interface_law->restart(true);
   
-  convo_manager_top->restart(0,true);
-  convo_manager_bot->restart(1,true);
+  convolutions_top->writeRestart(convolutionRestartFile(0));
+  convolutions_bot->writeRestart(convolutionRestartFile(1));
 }
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingCase(Real load, Real psi, Real phi, bool write) {
@@ -502,34 +540,187 @@ void SpectralModel::computeInterfaceFields(){
 void SpectralModel::fftOnDisplacements() {
 
   Real *it_U;
-  SpectralConvolutionManager * convo_manager;
   for (UInt side = 0; side < 2; ++side){
-    if (side==0) {
+    if (side==0)
       it_U = U_top;
-      convo_manager = convo_manager_top;}
-    else {
+    else
       it_U = U_bot;
-      convo_manager = convo_manager_bot;}
     displacements[side].stridedFFT(it_U, dim);
-    convo_manager->storeFields(it_U);
+  }
+  // Store the new spectra in the convolution histories of both sides
+  ModalConvolutionEngine::push({convolutions_top, convolutions_bot}, {U_top, U_bot});
+}
+
+/* -------------------------------------------------------------------------- */
+namespace cRacklet {
+  // Product of a complex number by i and by -i
+  inline std::complex<Real> timesI(std::complex<Real> z) { return {-z.imag(), z.real()}; }
+  inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), -z.real()}; }
+}
+
+/* -------------------------------------------------------------------------- */
+template<>
+void SpectralModel::assembleTractionSpectrum<1>(Real * F_it, UInt side,
+                                                  UInt first_mode, UInt end_mode) {
+
+  /* Traction spectrum of a 2D interface. For each mode with wavenumber q,
+     with sigma = +1 on top and -1 at the bottom, D = 2 - eta, U1, U2 the
+     current displacement spectrum and Cab(u) the convolution of the history
+     of u with the kernel Hab (computed by ModalConvolutionEngine):
+
+       F1 = mu*q * ( -sigma*C11(u1) + i*(C12(u2) + D*U2) )
+       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(u1) + D*U1) )
+       F3 = mu*q * ( -sigma*C33(u3) )
+
+     F_it is laid out as [component][mode][re|im] with the mean (mode 0) first. */
+
+  using Engine = ModalConvolutionEngine;
+  const Engine & convolutions = (side == 0) ? *convolutions_top : *convolutions_bot;
+  const Real * U = (side == 0) ? U_top : U_bot;
+  const Real sigma = (side == 0) ? 1. : -1.;
+  const Real D = 2 - eta[side];
+  const UInt nb_modes = total_nele_fft-1;
+
+  auto displacement = [&](UInt component, UInt mode) {
+    const Real * value = U + 2*(component*nb_modes + mode);
+    return std::complex<Real>(value[0], value[1]);
+  };
+  auto setTraction = [&](UInt component, UInt mode, std::complex<Real> value) {
+    Real * traction = F_it + 2*(component*total_nele_fft + mode + 1);
+    traction[0] = value.real();
+    traction[1] = value.imag();
+  };
+
+  for (UInt mode = first_mode; mode < end_mode; ++mode) {
+    const Real mu_q = mu[side]*q00[mode];
+    const std::complex<Real> U1 = displacement(0, mode);
+    const std::complex<Real> U2 = displacement(1, mode);
+
+    const std::complex<Real> F1 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
+                                          + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
+    const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
+                                          + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*U1));
+    const std::complex<Real> F3 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
+
+    setTraction(0, mode, F1);
+    setTraction(1, mode, F2);
+    setTraction(2, mode, F3);
   }
 }
+/* -------------------------------------------------------------------------- */
+template<>
+void SpectralModel::assembleTractionSpectrum<2>(Real * F_it, UInt side,
+                                                  UInt first_mode, UInt end_mode) {
+
+  /* Traction spectrum of a 3D interface. For each mode with wavevector (k, m),
+     q = |(k, m)|, c = k/q and s = m/q, the in-plane displacement is split into
+     its components along and across the wavevector,
+
+       uL = c*u1 + s*u3,   uT = -s*u1 + c*u3,
+
+     the 2D formula is applied to (uL, u2, uT) and the result is rotated back.
+     With the notation of assembleTractionSpectrum<1>:
+
+       FL = mu*q * ( -sigma*C11(uL) + i*(C12(u2) + D*U2) )
+       FT = mu*q * ( -sigma*C33(uT) )
+       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
+       F1 = c*FL - s*FT
+       F3 = s*FL + c*FT
+
+     Expanding F1 and F3 gives the eight convolution products of the Cartesian
+     formula (C11(u1), C11(u3), C33(u1), C33(u3), C12(u1), C12(u3), ...). */
+
+  using Engine = ModalConvolutionEngine;
+  const Engine & convolutions = (side == 0) ? *convolutions_top : *convolutions_bot;
+  const Real * U = (side == 0) ? U_top : U_bot;
+  const Real sigma = (side == 0) ? 1. : -1.;
+  const Real D = 2 - eta[side];
+  const UInt nb_modes = total_nele_fft-1;
+
+  auto displacement = [&](UInt component, UInt mode) {
+    const Real * value = U + 2*(component*nb_modes + mode);
+    return std::complex<Real>(value[0], value[1]);
+  };
+  auto setTraction = [&](UInt component, UInt mode, std::complex<Real> value) {
+    Real * traction = F_it + 2*(component*total_nele_fft + mode + 1);
+    traction[0] = value.real();
+    traction[1] = value.imag();
+  };
+
+  for (UInt mode = first_mode; mode < end_mode; ++mode) {
+    const Real mu_q = mu[side]*q00[mode];
+    const Real c = cos_angle[mode];
+    const Real s = sin_angle[mode];
+    const std::complex<Real> UL = c*displacement(0, mode) + s*displacement(2, mode);
+    const std::complex<Real> U2 = displacement(1, mode);
+
+    const std::complex<Real> FL = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
+                                          + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
+    const std::complex<Real> FT = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
+    const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
+                                          + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
+
+    setTraction(0, mode, c*FL - s*FT);
+    setTraction(1, mode, F2);
+    setTraction(2, mode, s*FL + c*FT);
+  }
+}
+/* -------------------------------------------------------------------------- */
+SpectralModel::~SpectralModel(){
+
+  for (UInt side = 0; side < 2; ++side) {
+    displacements[side].finalizeFFT();
+    stresses[side].finalizeFFT();
+  }
+
+  this->data_finalize();
+  
+  delete displ_jump;
+  delete veloc_jump;
+
+  delete[] U_top;
+  delete[] U_bot;
+
+  delete convolutions_top;
+  delete convolutions_bot;
+
+};
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::computeStress() {
   
   Real normalize = 1/(Real)total_n_ele; //manuel FFTW
 
+  // Traction spectra of both sides, in one parallel loop over the modes if
+  // the model is large enough (about 50 operations per mode)
+  const bool parallel_spectra =
+    2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
+  (void)parallel_spectra; // only read by OpenMP
+#pragma omp parallel if(parallel_spectra)
+  {
+    // Each thread takes an equal share of the modes of each side. The two sides
+    // are written into separate buffers (the input of each side's backward FFT)
+    // and every mode is written by one thread only.
+    Idx thread = 0, nb_threads = 1;
+#if defined(_OPENMP)
+    thread = omp_get_thread_num();
+    nb_threads = omp_get_num_threads();
+#endif
+    const Idx nb_modes = total_nele_fft-1;
+    const UInt first_mode = nb_modes*thread/nb_threads;
+    const UInt end_mode = nb_modes*(thread+1)/nb_threads;
+    for (UInt side = 0; side < 2; ++side) {
+      Real * F_it = stresses[side].getSpectrum();
+      if (interface_dim==2)
+        assembleTractionSpectrum<2>(F_it, side, first_mode, end_mode);
+      else if (interface_dim==1)
+        assembleTractionSpectrum<1>(F_it, side, first_mode, end_mode);
+    }
+  }
+
   for (UInt side = 0; side < 2; ++side) {
    
-    // The stress spectrum is written straight into the input buffer of the
-    // backward FFT, which saves a copy.
     Real * F_it = stresses[side].getSpectrum();
-
-    if (interface_dim==2)
-      computeConvolutions<2>(F_it, side);
-    else if (interface_dim==1)
-      computeConvolutions<1>(F_it, side);
 
     for (UInt d = 0; d < dim; ++d) {
       for (UInt img = 0; img < 2; ++img) {
