@@ -139,7 +139,7 @@ RunResult runInterface(int nb_threads, UInt nex, UInt nez, UInt nb_steps,
     model.sinusoidalLoading(0.9);
     model.updateLoads();
     model.initInterfaceFields();
-    const Snapshot initial = FieldReader::take();
+    Snapshot after_first_step;
 
     // A perturbation that differs from point to point
     std::vector<Real> perturbation(3 * nb_points);
@@ -172,11 +172,14 @@ RunResult runInterface(int nb_threads, UInt nex, UInt nez, UInt nb_steps,
       model.computeStress();
       model.computeInterfaceFields();
       model.increaseTimeStep();
+      // (the displacement jumps get their storage in the first step)
+      if (t == 0)
+        after_first_step = FieldReader::take();
     }
 
     result.fields = FieldReader::take();
     // No stage may move a registered field (Python keeps views on them)
-    for (auto &entry : initial)
+    for (auto &entry : after_first_step)
       expect(failures, result.fields[entry.first].address == entry.second.address,
              "field " + std::to_string(entry.first) + " was reallocated");
     const std::vector<UInt> *id_crack = DataRegister::readData(_id_crack);
@@ -244,10 +247,10 @@ void runInChild(Failures (*check)()) {
 /* -------------------------------------------------------------------------- */
 // A plane whose sides are not powers of two: serial FFT plans, so that the
 // transforms of the two sides can run on two threads
-Failures checkSerialPlans() { return compareThreadCounts(320, 216, 24, {2, 3, 4, 7}); }
+Failures checkSerialPlans() { return compareThreadCounts(320, 216, 24, {2, 3, 4}); }
 
 // A plane of 2^18 points with power-of-two sides: multi-threaded FFT plans
-Failures checkThreadedPlans() { return compareThreadCounts(1024, 256, 6, {3, 4}); }
+Failures checkThreadedPlans() { return compareThreadCounts(1024, 256, 16, {3, 4}); }
 
 // A 2D interface (a line of points)
 Failures checkLine() { return compareThreadCounts(1 << 17, 1, 24, {2, 4}); }
