@@ -31,6 +31,43 @@ well.
 
 Which method a profile uses depends on its grid size only.
 
+## Buffers
+
+A profile owns two buffers, and its plans are made on them. With
+`n_modes = nez * (nex/2+1)` modes per component:
+
+| buffer | size | layout | owner |
+|---|---|---|---|
+| values, `getValues()` | `nex * nez * dim` Reals | `{x, y, z}` for each point, rows of `nex` points | the profile |
+| spectrum, `getSpectrum()` | `3 * n_modes` complex values | `[component][mode][re, im]`, each component starting with its mean (mode 0) | the profile, from `initFFT` to `finalizeFFT` or its destructor |
+| output of `stridedFFT(output, dim)` | `dim * (n_modes - 1)` complex values | as the spectrum, without the means | the caller |
+| input of `backwardFFT(input, dim)` | `3 * n_modes` complex values | as the spectrum, with the means set by the caller | the caller |
+
+`initFFT` allocates the spectrum for three components whatever `dim`, and
+`backwardFFT(input, dim)` always copies three components; it does not use
+`dim`. `stridedFFT` leaves the full spectrum, means included, in
+`getSpectrum()`.
+
+`SpectralModel` uses both directions. The forward transform of the
+displacements goes through `stridedFFT` into the model's own arrays, which
+hold the modes from 1 on, the ones the convolutions use. For the backward
+transform the model writes the traction spectra straight into
+`getSpectrum()` of the stress profiles, sets the mean of each component to
+zero and calls `backwardFFT()`. Upstream filled a buffer of its own, set the
+means to zero there and passed it to `backwardFFT(input, dim)`.
+
+The plan for the whole grid keeps the addresses of both buffers, and the
+plans for blocks run on other blocks of the same buffers (see the next
+section). Values written in place keep the plans valid. Resizing the values
+through `getValues()` or `SetGridSize` may move them to new storage, and
+then the profile needs new plans: call `initFFT` again.
+
+A copy of a profile gets the values and the shape, without an FFT set-up.
+Moving a profile moves the storage of its values with it, so the plans move
+too and stay valid; the moved-from profile has no set-up left. Assigning to
+a profile releases its own set-up first, and the destructor releases what
+is left.
+
 ## Alignment
 
 A plan made on one block runs on the other blocks of its component through

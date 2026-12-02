@@ -98,13 +98,40 @@ public:
   Real getMaxValue() const {return *(max_element(heights.begin(), heights.end()));}
   // take the square root of each components
   void squareRoot();
-  // compute a strided forward FFT and store only half spectrum without mean
-  void stridedFFT(Real * output, UInt stride);
-  // compute a backward FFT from half spectrum (mean set as {0,0}) to a real strided profile
-  void backwardFFT(Real * input, UInt stride);
-  // same as above, but from the half spectrum already written to getSpectrum().
-  // The buffer content is destroyed by the transform.
-  // The profile must have been initialized with initFFT(false, dim).
+
+  // The FFT buffers. With n_modes = nez*(nex/2+1), the modes of one
+  // component in the half spectrum of the real-to-complex transform:
+  //  - the values, getValues(): the dim components of each point next to
+  //    each other, {x,y,z}, rows of nex points one after the other. Owned
+  //    by the profile.
+  //  - the spectrum, getSpectrum(): 3*n_modes complex values, 6*n_modes
+  //    Reals, stored as {re,im} pairs, component after component, each
+  //    component starting with its mean (mode 0). initFFT allocates it for
+  //    three components whatever dim, the profile owns it, and finalizeFFT
+  //    frees it.
+  // The plans are made on these two buffers: the plan for the whole grid
+  // keeps their addresses, and the plans for blocks of rows and columns run
+  // on other blocks of the same buffers, which FFTW allows only at the
+  // alignment the plan was made on (see crack_profile.cc). Writing values in
+  // place keeps the plans valid; resizing the values through getValues() or
+  // SetGridSize may move them and requires new plans: call initFFT again.
+
+  // Forward transform of the values to getSpectrum(), then a copy of the
+  // spectrum of each of the first dim components without its mean to
+  // output: dim*(n_modes-1) complex values, 2*dim*(n_modes-1) Reals,
+  // component after component. output belongs to the caller. The profile
+  // must have been initialized with initFFT(true, dim).
+  void stridedFFT(Real * output, UInt dim);
+  // Copies a complete spectrum, laid out as getSpectrum() and with the means
+  // set by the caller, from input to getSpectrum(), then transforms it back
+  // to the values. input holds 6*n_modes Reals, three components whatever
+  // dim (dim is not used), stays with the caller and is not modified. The
+  // profile must have been initialized with initFFT(false, dim).
+  void backwardFFT(Real * input, UInt dim);
+  // Backward transform of the spectrum already written to getSpectrum(),
+  // means included, to the values. The buffer content is destroyed by the
+  // transform. The profile must have been initialized with
+  // initFFT(false, dim).
   void backwardFFT();
   // number of OpenMP threads each FFT of this profile runs on: 1 before
   // initFFT, without OpenMP, or when the grid is too small to gain from more.
@@ -119,11 +146,11 @@ public:
   // and gives the same results, so running the two sides side by side only
   // pays when this is 1.
   UInt getFFTThreads() const {return fft_threads;}
-  // complex buffer of the FFT (output of the forward FFT, input of the backward FFT),
-  // stored as {re,im} pairs, component by component: [component][mode][re,im].
-  // NULL until initFFT has been called.
+  // the spectrum buffer described above (output of the forward FFT, input of
+  // the backward FFT): [component][mode][re,im], means included.
+  // NULL until initFFT has been called and after finalizeFFT.
   Real * getSpectrum() {return reinterpret_cast<Real *>(data_fft);}
-  // return the array of values
+  // return the array of values (resizing it requires a new initFFT, see above)
   std::vector<Real> & getValues(){return heights;}
   const std::vector<Real> & getValues() const {return heights;}
   // access to the i-th value in the array
