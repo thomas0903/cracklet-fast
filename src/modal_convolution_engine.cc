@@ -44,19 +44,33 @@
 #endif
 /* -------------------------------------------------------------------------- */
 
-// Compile a hot function for baseline x86-64 and for x86-64-v3 (AVX2 and
-// FMA) and let the loader pick the best one for the machine; AVX-512 machines
-// run the x86-64-v3 clone. An x86-64-v4 (AVX-512) clone gave the same bits but
-// was 7 to 10% slower on whole runs at 1 to 8 threads on an Ice Lake server
-// CPU (GCC 13 used 512-bit registers; the clock drops after 512-bit work), and
-// as fast as the AVX2 clone when limited to 256-bit vectors.
-// CRACKLET_USE_TARGET_CLONES is defined by src/CMakeLists.txt after checking
-// that the compiler and the linker support it (GCC or Clang on x86-64 ELF).
-#if defined(CRACKLET_USE_TARGET_CLONES) && defined(__x86_64__) && defined(__ELF__)
-#define CRACKLET_TARGET_CLONES \
-  __attribute__((target_clones("default", "arch=x86-64-v3")))
+// The sweep below is compiled for baseline x86-64 and for AVX2 with FMA, and
+// the loader picks one for the machine; AVX-512 machines run the AVX2 code.
+// src/CMakeLists.txt defines one of the following after checking that the
+// compiler and the linker accept it (x86-64 ELF only):
+//  - CRACKLET_SWEEP_TARGET_CLONES (GCC 12 and newer, clang): target_clones
+//    for "default" and "arch=x86-64-v3".
+//  - CRACKLET_SWEEP_AVX2_FMA (GCC 11, which has no dispatcher for
+//    arch=x86-64-v3): two versions of the function, target("default") and
+//    target("avx2,fma"), dispatched on both features, with the same body
+//    inlined into each. The AVX2 version gives the same bits as the
+//    x86-64-v3 clone: the sweep only needs 256-bit registers and fused
+//    multiply-adds.
+// Without either, the sweep is compiled for the baseline only.
+// An x86-64-v4 (AVX-512) clone gave the same bits but was 7 to 10% slower on
+// whole runs at 1 to 8 threads on an Ice Lake server CPU (GCC 13 used
+// 512-bit registers; the clock drops after 512-bit work), and as fast as the
+// AVX2 clone when limited to 256-bit vectors (#27 removed it).
+#if defined(__x86_64__) && defined(__ELF__) && defined(CRACKLET_SWEEP_TARGET_CLONES)
+#define CRACKLET_SWEEP_NAME modalConvolutionSweep
+#define CRACKLET_SWEEP_ATTRIBUTES __attribute__((target_clones("default", "arch=x86-64-v3")))
+#elif defined(__x86_64__) && defined(__ELF__) && defined(CRACKLET_SWEEP_AVX2_FMA)
+#define CRACKLET_SWEEP_TWO_VERSIONS
+#define CRACKLET_SWEEP_NAME modalConvolutionSweepBody
+#define CRACKLET_SWEEP_ATTRIBUTES __attribute__((always_inline)) inline
 #else
-#define CRACKLET_TARGET_CLONES
+#define CRACKLET_SWEEP_NAME modalConvolutionSweep
+#define CRACKLET_SWEEP_ATTRIBUTES
 #endif
 
 // Below about 0.1 ms of single-thread work, starting threads costs more than it saves
@@ -214,15 +228,16 @@ inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool
 // kernel_rows are indexed by ModalConvolutionEngine::Kernel. The sums
 // ([lane][real or imaginary part of a convolution]) are accumulated into.
 //
-// This function takes most of the run time, hence the per-instruction-set clones.
-// It calls no other function on purpose: GCC does not inline a function
-// compiled for the baseline instruction set into a clone compiled for another
-// (arch=...), so the three passes below are written out one after the other
-// instead of calling a helper, and the sums are indexed directly.
-CRACKLET_TARGET_CLONES
-void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
-                           const Real * const * kernel_rows, Real c, Real s,
-                           const bool * input_zero, Real * sums) {
+// This function takes most of the run time, hence the per-instruction-set
+// versions (see CRACKLET_SWEEP_ATTRIBUTES above). It calls no other function
+// on purpose: GCC does not inline a function compiled for the baseline
+// instruction set into a clone compiled for another (arch=...), so the three
+// passes below are written out one after the other instead of calling a
+// helper, and the sums are indexed directly.
+CRACKLET_SWEEP_ATTRIBUTES
+void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past,
+                         const Real * const * kernel_rows, Real c, Real s,
+                         const bool * input_zero, Real * sums) {
 
   using Engine = ModalConvolutionEngine;
   // Lanes are summed in groups of G, so that the sums of one pass (four
@@ -352,6 +367,22 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
     back += nb;
   }
 }
+
+#if defined(CRACKLET_SWEEP_TWO_VERSIONS)
+// The two versions, picked by an ifunc resolver when the library is loaded
+__attribute__((target("default"))) void
+modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
+                      const Real * const * kernel_rows, Real c, Real s, const bool * input_zero,
+                      Real * sums) {
+  modalConvolutionSweepBody(history, N, newest, nb_past, kernel_rows, c, s, input_zero, sums);
+}
+__attribute__((target("avx2,fma"))) void
+modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
+                      const Real * const * kernel_rows, Real c, Real s, const bool * input_zero,
+                      Real * sums) {
+  modalConvolutionSweepBody(history, N, newest, nb_past, kernel_rows, c, s, input_zero, sums);
+}
+#endif
 
 } // namespace
 
