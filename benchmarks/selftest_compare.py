@@ -12,6 +12,9 @@ original and the copy:
   every float64 field and output scaled by 1+1e-8   must fail: fields over tolerance
   one NaN in a field of both sets                 must fail: non-finite field
   one output file removed from the candidate      must fail: output missing
+  a failed dump run, then a successful one, in the candidate (as a resumed
+  run.py leaves them)                             must fail: failed dump run
+  the same for a timing repetition                must fail: failed repetition
   one case removed from the candidate             must fail: missing in candidate,
                                                   once for the dumps and once
                                                   for the timing rows
@@ -94,6 +97,22 @@ def drop_case(root):
     for key in ("runs", "summary", "dumps"):
         results[key] = [r for r in results[key] if r["case"] != case]
     write_results(root, results)
+
+
+def fail_before_rerun(root, key):
+    """Put a failed copy of the first dump or run before it, as a resumed run.py leaves it."""
+    results = read_results(root)
+    failed = dict(results[key][0], returncode=-11)
+    results[key].insert(0, failed)
+    write_results(root, results)
+
+
+def fail_dump_before_rerun(root):
+    fail_before_rerun(root, "dumps")
+
+
+def fail_run_before_rerun(root):
+    fail_before_rerun(root, "runs")
 
 
 def change_tier(root):
@@ -189,6 +208,10 @@ def main():
         ("NaN in both sets", put_nan, True, ["--correctness-only"], 1, r"^field .*: non-finite$", None),
         ("one output file missing in the candidate", drop_output, False, ["--correctness-only"], 1,
          r"^outputs/.* missing in candidate$", None),
+        ("candidate dump failed once before a successful rerun", fail_dump_before_rerun, False,
+         ["--correctness-only"], 1, r"^candidate dump run failed 1 time\(s\) before a successful rerun$", None),
+        ("candidate repetition failed once before a successful rerun", fail_run_before_rerun, False, TIMING, 1,
+         r"^1 failed repetition\(s\) in candidate$", None),
         ("one case missing in the candidate, dumps", drop_case, False, ["--correctness-only"], 1,
          r"^missing in candidate$", None),
         ("one case missing in the candidate, timing", drop_case, False, TIMING, 1,

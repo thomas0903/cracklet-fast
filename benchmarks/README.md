@@ -6,7 +6,7 @@ This directory measures how fast a cRacklet build runs and checks that its resul
 - `run.py`: runs a matrix of case, size, thread count and repetition and writes one `results.json`
 - `compare.py`: compares two result sets for speed, memory and numerical agreement
 - `selftest_compare.py`: checks that `compare.py` catches small perturbations, NaN, missing cases and output files, mismatched result sets and a slow last fifth of the steps, each for the reason the check provokes and no other
-- `selftest_run.py`: checks that `run.py` starts a case with all the CPUs it was given when `OMP_PROC_BIND` is set in its own environment
+- `selftest_run.py`: checks that `run.py` starts a case with all the CPUs it was given when `OMP_PROC_BIND` is set in its own environment, and that a resumed run keeps its failed runs on record
 - `build_baseline.sh`: builds upstream at the pinned commit and the cases against it
 - `results/`: committed baseline results for upstream
 - `cluster/`: a job script that measures upstream against this fork on one cluster node, with or without SLURM (see `cluster/README.md`)
@@ -40,7 +40,7 @@ A speedup verdict needs upstream and the fork timed on the same machine with the
 
 On a shared machine, give `run.py` a command that makes each run wait for exclusive use, for example `--exclusive-prefix "flock /path/to/lockfile"`. It is put in front of every timing run; `--shared-prefix` does the same for the untimed field dump runs. The measured time starts only when the prefix command lets the run start: `run.py` runs itself under the prefix and measures the case from inside. With a per-run prefix each process holds the machine only while it runs, so other jobs can use it in between.
 
-If a long run gets interrupted, rerun the same command with `--resume` to keep the successful runs already in the output directory and run only the rest. `--resume` with a higher `--reps` adds repetitions. Every resumed run is recorded as a new session in `results.json`, and `run.py` refuses to resume when the build (compiler, build type, flags, OpenMP setting, cRacklet commit) or the machine (CPU model, core counts) differs from the first session.
+If a long run gets interrupted, rerun the same command with `--resume` to run what is missing in the output directory: the repetitions and dumps not yet run, and those that failed. A failed run stays in `results.json` after its rerun succeeds, so the summary row still counts it, `run.py` still exits 1, and `compare.py` fails the row or the dump. A crash that happened once is a result too. `--resume` with a higher `--reps` adds repetitions. Every resumed run is recorded as a new session in `results.json`, and `run.py` refuses to resume when the build (compiler, build type, flags, OpenMP setting, cRacklet commit) or the machine (CPU model, core counts) differs from the first session.
 
 CI runs the smoke tier of upstream and of the pull request at 1 and at 4 threads, fails when `compare.py --correctness-only` fails, and runs `selftest_compare.py` and `selftest_run.py` (see `.github/workflows/ci.yml`).
 

@@ -506,7 +506,8 @@ def markdown_summary(results):
              f"{b.get('build_type')} `{b.get('cxx_flags')}`, OpenMP {'on' if b.get('multi_threaded') else 'off'}.",
              "",
              "Median wall time of the whole process in seconds (min to max over the repetitions in brackets "
-             "when they differ by more than 5%), and the largest peak RSS over all runs of the row.",
+             "when they differ by more than 5%, and the number of failed runs, which a resumed run repeats), "
+             "and the largest peak RSS over all runs of the row.",
              "",
              "| case | size | " + " | ".join(f"{t} thr" for t in threads) + " | peak RSS MiB |",
              "|---|---|" + "---:|" * (len(threads) + 1)]
@@ -522,6 +523,8 @@ def markdown_summary(results):
                 cell = f"{s['wall_median_s']:.2f}"
                 if s["wall_max_s"] > 1.05 * s["wall_min_s"]:
                     cell += f" ({s['wall_min_s']:.2f} to {s['wall_max_s']:.2f})"
+                if s["failed"]:
+                    cell += f", {s['failed']} failed"
                 cells.append(cell)
         rss = max((s.get("max_rss_mib", 0) for s in by_t.values()), default=0)
         lines.append(f"| {case} | {size} | " + " | ".join(cells) + f" | {rss:.0f} |")
@@ -587,7 +590,8 @@ def main():
                    help="command put in front of every field dump run (untimed)")
     p.add_argument("--timeout", type=float, default=3600, help="seconds before a run is killed (default 3600)")
     p.add_argument("--resume", action="store_true",
-                   help="continue an interrupted run in --out: keep its successful runs and dumps, run the rest")
+                   help="continue an interrupted run in --out: run what is missing or failed; earlier "
+                        "failures stay in the results")
     p.add_argument("--dry-run", action="store_true", help="print the matrix and exit")
     args = p.parse_args()
 
@@ -674,10 +678,13 @@ def main():
             "ended_utc": previous.get("resumed_utc"), "machine": previous["machine"],
             "build": previous["build"], "harness": previous.get("harness"), "settings": previous["settings"]}]
         results["sessions"].append(session)
-        results["runs"] = [r for r in previous["runs"] if r["returncode"] == 0]
-        results["dumps"] = [d for d in previous["dumps"] if d["returncode"] == 0]
-    done_runs = {(r["case"], r["size"], r["threads"], r["rep"]) for r in results["runs"]}
-    done_dumps = {(d["case"], d["size"], d["threads"]) for d in results["dumps"]}
+        # A failed run stays on record, so that the summary and compare.py
+        # still count it; its repetition or dump is run again below.
+        results["runs"] = previous["runs"]
+        results["dumps"] = previous["dumps"]
+    earlier_failures = sum(r["returncode"] != 0 for r in results["runs"] + results["dumps"])
+    done_runs = {(r["case"], r["size"], r["threads"], r["rep"]) for r in results["runs"] if r["returncode"] == 0}
+    done_dumps = {(d["case"], d["size"], d["threads"]) for d in results["dumps"] if d["returncode"] == 0}
 
     def write_results():
         session["ended_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -746,7 +753,8 @@ def main():
 
     shutil.rmtree(work, ignore_errors=True)
     failed = [r for r in results["runs"] + results["dumps"] if r["returncode"] != 0]
-    print(f"wrote {out / 'results.json'}" + (f", {len(failed)} failed runs" if failed else ""))
+    print(f"wrote {out / 'results.json'}" + (f", {len(failed)} failed runs" if failed else "")
+          + (f" ({earlier_failures} of them in earlier sessions)" if earlier_failures else ""))
     return 1 if failed else 0
 
 

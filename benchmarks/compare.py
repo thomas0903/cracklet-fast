@@ -15,10 +15,11 @@ Timing: per row, the speedup baseline/candidate of the median wall time and
 the ratio of peak RSS candidate/baseline. Cases that also report the wall
 time of the last fifth of their time steps (tail_s) get a second speedup for
 that part. A row fails when its speedup, or its last-fifth speedup where there
-is one, is below --min-speedup, when a repetition failed on either side, or when a run
-used more CPU time than its thread count allows or far less than it should
-(see run.py, cpu_check); --allow-cpu-flags turns the last check off. Fewer
-than 3 repetitions on either side gives a warning.
+is one, is below --min-speedup, when a repetition failed on either side (also
+one that a resumed run.py ran again successfully), or when a run used more CPU
+time than its thread count allows or far less than it should (see run.py,
+cpu_check); --allow-cpu-flags turns the last check off. Fewer than 3
+repetitions on either side gives a warning.
 
 Correctness: for every baseline dump (same case, size and thread count, or
 with --cross-threads every candidate dump of the case and size against the
@@ -31,7 +32,8 @@ for every field and every binary output file (outputs/, read with the
 dtype run.py stored in outputs/dtypes.json), and for
 every column of the observable time series max |a - b| / max |a| over the
 rows (pass: <= --obs-tol). Any NaN or infinity in either set fails unless
---allow-nonfinite is given, and a dump without fields fails.
+--allow-nonfinite is given, a dump without fields fails, and so does a dump
+whose run failed, also when a resumed run.py ran it again successfully.
 
 Prints a Markdown report, optionally writes it and a JSON summary to files,
 and exits 0 when everything passes, 1 when a check fails, 2 on usage errors
@@ -297,49 +299,70 @@ def compare_dump(base_dir, cand_dir, args):
     return fields, observables, problems
 
 
+def dump_groups(results, args):
+    """Selected dumps by (case, size, threads): the dump to compare and the number of failed runs.
+
+    A resumed run.py keeps a failed dump run on record and runs it again, so a
+    key can have several dumps; the one to compare is the last successful one,
+    or the last one when none succeeded.
+    """
+    groups = {}
+    for d in results["dumps"]:
+        if selected(d, args):
+            groups.setdefault((d["case"], d["size"], d["threads"]), []).append(d)
+    return {key: (next((d for d in reversed(g) if d["returncode"] == 0), g[-1]),
+                  sum(d["returncode"] != 0 for d in g))
+            for key, g in groups.items()}
+
+
+def dump_failure(side, dump, nb_failed):
+    """The problem with a dump of one side, or None."""
+    if dump["returncode"] != 0:
+        return f"{side} dump run failed"
+    if nb_failed:
+        return f"{side} dump run failed {nb_failed} time(s) before a successful rerun"
+    return None
+
+
 def pair_dumps(base, cand, args):
-    """(baseline dump, candidate dump or None, problem) for every selected baseline dump."""
-    base_dumps = [d for d in base["dumps"] if selected(d, args)]
-    cand_by_key = {(d["case"], d["size"], d["threads"]): d for d in cand["dumps"]}
+    """(baseline dump, candidate dump or None, problems) for every selected baseline dump."""
+    base_groups, cand_groups = dump_groups(base, args), dump_groups(cand, args)
     pairs = []
     if args.cross_threads:
         lowest = {}
-        for d in base_dumps:
-            if d["returncode"] == 0 and ((d["case"], d["size"]) not in lowest
-                                         or d["threads"] < lowest[(d["case"], d["size"])]["threads"]):
-                lowest[(d["case"], d["size"])] = d
-        for d in base_dumps:
-            if d["returncode"] != 0:
-                pairs.append((d, None, "baseline dump run failed"))
-        for (case, size), b in lowest.items():
-            mine = [d for d in cand["dumps"] if (d["case"], d["size"]) == (case, size) and selected(d, args)]
+        for (case, size, threads), (b, _) in base_groups.items():
+            if b["returncode"] == 0 and threads < lowest.get((case, size), (math.inf,))[0]:
+                lowest[(case, size)] = (threads, b)
+        compared = {(case, size, threads) for (case, size), (threads, _) in lowest.items()}
+        for key, (b, nb_failed) in base_groups.items():
+            problem = dump_failure("baseline", b, nb_failed)
+            if problem and key not in compared:
+                pairs.append((b, None, [problem]))
+        for (case, size), (threads, b) in lowest.items():
+            base_problem = dump_failure("baseline", b, base_groups[(case, size, threads)][1])
+            mine = [c for key, c in cand_groups.items() if key[:2] == (case, size)]
             if not mine:
-                pairs.append((b, None, "no candidate dump"))
-            for c in mine:
-                pairs.append((b, c, None if c["returncode"] == 0 else "candidate dump run failed"))
+                pairs.append((b, None, [p for p in (base_problem, "no candidate dump") if p]))
+            for c, nb_failed in mine:
+                pairs.append((b, c, [p for p in (base_problem, dump_failure("candidate", c, nb_failed)) if p]))
         return pairs
-    for b in base_dumps:
-        c = cand_by_key.get((b["case"], b["size"], b["threads"]))
-        if b["returncode"] != 0:
-            pairs.append((b, c, "baseline dump run failed"))
-        elif c is None:
-            pairs.append((b, None, "missing in candidate"))
-        elif c["returncode"] != 0:
-            pairs.append((b, c, "candidate dump run failed"))
-        else:
-            pairs.append((b, c, None))
+    for key, (b, nb_failed) in base_groups.items():
+        c, cand_failed = cand_groups.get(key, (None, 0))
+        cand_problem = "missing in candidate" if c is None else dump_failure("candidate", c, cand_failed)
+        pairs.append((b, c, [p for p in (dump_failure("baseline", b, nb_failed), cand_problem) if p]))
     return pairs
 
 
 def compare_correctness(base, cand, args):
     results = []
-    for b, c, problem in pair_dumps(base, cand, args):
+    for b, c, problems in pair_dumps(base, cand, args):
         entry = {"case": b["case"], "size": b["size"], "baseline_threads": b["threads"],
                  "candidate_threads": c["threads"] if c else None,
-                 "fields": [], "observables": [], "problems": [problem] if problem else []}
-        if not problem:
-            entry["fields"], entry["observables"], entry["problems"] = compare_dump(
+                 "fields": [], "observables": [], "problems": list(problems)}
+        if c is not None and b["returncode"] == 0 and c["returncode"] == 0:
+            entry["fields"], entry["observables"], dump_problems = compare_dump(
                 base["_root"] / b["dir"], cand["_root"] / c["dir"], args)
+            entry["problems"] += dump_problems
         entry["pass"] = not entry["problems"] and all(f["pass"] for f in entry["fields"] + entry["observables"])
         results.append(entry)
     results.sort(key=lambda r: (r["case"], r["size"], r["candidate_threads"] or 0))
