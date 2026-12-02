@@ -19,9 +19,9 @@ option (FORCE_COLORED_OUTPUT "Always produce ANSI-colored output (GNU/Clang only
 mark_as_advanced(FORCE_COLORED_OUTPUT)
 if(FORCE_COLORED_OUTPUT)
   if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    add_flags(cxx "-fcolor-diagnostics")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fcolor-diagnostics>)
   else()
-    add_flags(cxx "-fdiagnostics-color=always")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fdiagnostics-color=always>)
   endif()
 endif()
 
