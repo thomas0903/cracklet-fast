@@ -212,4 +212,5 @@ Found on the way and left as they are in upstream and in the fork.
 | `examples/python/002-bimaterial/bimaterial.py` | Passes a NumPy integer array to `initPointsDumper`, which the binding rejects. |
 | `src/rate_and_state_law.cc:690` | `insertCircularGaussianPerturbation` has its default `rel_locs = {0.5, 0.5}` in the `.cc` file only, so C++ callers must pass it. |
 | `src/data_register_inline_impl.hh:65` | `val` is returned uninitialised on the error path. |
+| `src/spectral_model.cc:473` | `setLoadingCase` computes `cos(M_PI/2)` (6.1e-17, not 0), so a load meant to lie on one axis puts a little on another: with `load = 0.36e6`, `psi = phi = 90` (the anti-plane rate and state cases) about 2.2e-11 Pa along x. In the 2D rate and state benchmark the displacement along x is then about 1e-20 next to 1.8e-4 along z, so it never counts as zero for the engine (#24). Curiosity, not urgent: is the small component intended, or would exact angles (0 at 90 degrees) be preferred? |
 | `cmake/cRackletTools.cmake:107` | Writes `cmake_minimum_required(VERSION 3.1)` into the pybind11 download project, which CMake 4 rejects. |

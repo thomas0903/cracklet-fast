@@ -106,7 +106,7 @@ check_cxx_source_compiles("
 #if !defined(__x86_64__) || !defined(__ELF__)
 #error only on x86-64 ELF systems
 #endif
-__attribute__((target_clones(\"default\", \"arch=x86-64-v3\", \"arch=x86-64-v4\")))
+__attribute__((target_clones(\"default\", \"arch=x86-64-v3\")))
 double cracklet_probe(const double * x, int n) { double s = 0; for (int i = 0; i < n; ++i) s += x[i]; return s; }
 int main() { double x[4] = {1, 2, 3, 4}; return cracklet_probe(x, 4) == 10. ? 0 : 1; }
 " CRACKLET_HAVE_TARGET_CLONES)
