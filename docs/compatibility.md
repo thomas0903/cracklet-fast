@@ -317,9 +317,10 @@ measurements on a 96-core single-socket server with four NUMA nodes
   `benchmarks/cluster/bench_node.sh` does that comparison.
 
 Build options that change which code runs: `CRACKLET_OPTIMIZE_FOR_HOST_CPU`
-(#15, default off, adds `-march=native` and changes results at roundoff level),
-`CRACKLET_HAVE_TARGET_CLONES` and `CRACKLET_HAVE_SWEEP_AVX2_FMA` (#16, #30,
-set by configure probes; both off gives the baseline sweep on every machine).
+(#15, default off, adds `-march=native` and changes results at roundoff level)
+and `CRACKLET_SWEEP_VERSIONS` (default on: configure probes, #16 and #30,
+choose the instruction-set versions of the sweep; off gives the baseline sweep
+on every machine).
 
 ## Observable differences, by pull request
 
@@ -619,7 +620,7 @@ output files are bitwise those of `main`.
   therefore change at roundoff level, to those of GCC 12 and newer builds.
   The configure step says which sweep versions are built. To turn the
   versions off (ThreadSanitizer builds that CMake does not recognise), set
-  both `CRACKLET_HAVE_TARGET_CLONES=OFF` and `CRACKLET_HAVE_SWEEP_AVX2_FMA=OFF`.
+  `CRACKLET_SWEEP_VERSIONS=OFF`.
 
 #27 AVX-512 clone removed. The convolution sweep is compiled for baseline
 x86-64 and `x86-64-v3` only, so AVX-512 machines run the AVX2 clone (see #16

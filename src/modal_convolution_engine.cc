@@ -46,8 +46,8 @@
 
 // The sweep below is compiled for baseline x86-64 and for AVX2 with FMA, and
 // the loader picks one for the machine; AVX-512 machines run the AVX2 code.
-// src/CMakeLists.txt defines one of the following after checking that the
-// compiler and the linker accept it (x86-64 ELF only):
+// cmake/cRackletSweepVersions.cmake defines one of the following after
+// checking that the compiler and the linker accept it (x86-64 ELF only):
 //  - CRACKLET_SWEEP_TARGET_CLONES (GCC 12 and newer, clang): target_clones
 //    for "default" and "arch=x86-64-v3".
 //  - CRACKLET_SWEEP_AVX2_FMA (GCC 11, which has no dispatcher for
