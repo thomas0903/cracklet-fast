@@ -488,6 +488,11 @@ still 27% below upstream).
   builds reading the same wrong bytes. The driver now pauses a 2D model, and
   the case checks the import it was meant to check.
 
+#24 Engine on one thread. The convolutions of an input that has been exactly
+zero in every sample so far (as u3 in an in-plane 2D run) are skipped, and
+the sweep's uT pass covers all lanes of a block at once. Results, restart and
+output files are bitwise those of #17.
+
 ## Upstream issues found on the way
 
 They behave the same in upstream and in the fork.
