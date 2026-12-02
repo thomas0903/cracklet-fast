@@ -480,8 +480,9 @@ by `SpectralModel`.
 #17 Block buffer. The samples of the current block are kept in a buffer laid
 out mode after mode (engines of at least 4097 modes), the partial sums are
 laid out lane by lane, the sweep reads each tile in three passes, and the
-engine arrays get transparent huge pages on Linux. Results, restart files and
-output files are bitwise those of #16; the engine of a 3D model needs 5% more
+engine arrays get transparent huge pages on Linux (since #30,
+`CRACKLET_HUGE_PAGES=0` turns them off). Results, restart files and output
+files are bitwise those of #16; the engine of a 3D model needs 5% more
 memory (4.32 instead of 4.11 GB at 512x512 in the production configuration,
 still 27% below upstream).
 - `tools/compat/cross_restart.py`, case `cohesive_2d_to_3d`: the driver
@@ -508,8 +509,8 @@ still 27% below upstream).
   environment, once, at the first loop that needs to know, with case and
   surrounding blanks ignored: `OMP_WAIT_POLICY=passive`, `GOMP_SPINCOUNT=0`
   (GCC's runtime), or `KMP_BLOCKTIME=0`, also written `0ms`, `0us` or `0s`
-  (LLVM's runtime). It is the only setting the library reads from the
-  environment for its own decisions. It changes which thread computes which
+  (LLVM's runtime). It was then the only setting the library reads from the
+  environment for its own decisions (#30 adds `CRACKLET_HUGE_PAGES`). It changes which thread computes which
   point, so it changes the speed, never the results.
 - Not detected: a program that calls `kmp_set_blocktime()`, a variable
   changed after the first time step, the shorter spinning of GCC's runtime
@@ -561,6 +562,23 @@ has been exactly zero in every sample so far (u3 in an in-plane 2D run, u2
 with the rate and state law), and its uT pass covers all lanes of a block at
 once. Results, restart and output files are bitwise those of `main` with #23
 and #27.
+
+#30 Switch for huge pages; AVX2 sweep with GCC 11. Results, restart files and
+output files are bitwise those of `main`.
+- New environment variable `CRACKLET_HUGE_PAGES`: when it is `0` the engine
+  no longer advises the kernel to use transparent huge pages for its arrays
+  (read once, when the first engine is built; any other value, or none,
+  keeps the hint, as before #30). Speed only: on a server with fragmented
+  memory the hint cost 13 to 16 s of set-up per run; where huge pages are
+  available it gains 4 to 22% in the time loop (see
+  design/convolution-engine.md, Known limits).
+- A GCC 11 build now has the AVX2 sweep (a `target("avx2,fma")` version),
+  with the bits of the `x86-64-v3` clone of newer compilers, where it had
+  only the baseline sweep. A GCC 11 build's results on AVX2 machines
+  therefore change at roundoff level, to those of GCC 12 and newer builds.
+  The configure step says which sweep versions are built. To turn the
+  versions off (ThreadSanitizer builds that CMake does not recognise), set
+  both `CRACKLET_HAVE_TARGET_CLONES=OFF` and `CRACKLET_HAVE_SWEEP_AVX2_FMA=OFF`.
 
 ## Upstream issues found on the way
 

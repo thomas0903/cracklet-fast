@@ -30,6 +30,7 @@ Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/c
 | [#17](https://github.com/thomas0903/cracklet-fast/pull/17) | [pending #17] | Engine: block buffer, three-pass sweep, huge pages | speed at 1 thread | bitwise |
 | [#23](https://github.com/thomas0903/cracklet-fast/pull/23) | [pending #23] | One threading rule for laws and step; threaded FFT copy; viscoelastic law on threads | speed at 2+ threads | bitwise at any thread count |
 | [#24](https://github.com/thomas0903/cracklet-fast/pull/24) | [pending #24] | Engine: skip inputs that are exactly zero in the sweep; uT pass over all lanes | speed at 1 thread | bitwise |
+| [#30](https://github.com/thomas0903/cracklet-fast/pull/30) | [pending #30] | Switch to turn huge pages off; AVX2 sweep with GCC 11 | set-up on fragmented memory (opt-in); speed of GCC 11 builds | bitwise (GCC 11 builds: roundoff, to the bits of newer compilers) |
 
 ## #2 GitHub Actions CI
 
@@ -186,6 +187,14 @@ The sweep skips the passes of an input of the convolutions (uL, u2, uT) that has
 Measured, harness standard tier against `main` at `e4cfadc` (five interleaved repetitions, same session): `rate_state_2d` 3.83 to 2.81 s at 1 thread (1.36x), `bimaterial_2d` 3.81 to 3.29 s (1.16x), `asperity_3d` 3.40 to 3.13 s, `rate_state_3d` 3.39 to 3.07 s; `viscoelastic_2d`, which has no zero input, 1.02x from the uT pass; the other rows 0.99x to 1.06x. Against `main` at `c41f402` with the final code, 20 and 15 interleaved runs in two batches: `rate_state_2d` 1.335 to 1.261 s and 1.347 to 1.295 s at 16 threads, 1.569 to 1.464 s and 1.571 to 1.483 s at 8, `viscoelastic_2d` 0.709 to 0.697 s and 0.713 to 0.706 s at 16 (not significant). `rough_surface_3d` (no zero input) at 256x256 and 512x512, 1 to 16 threads: within 2% of `main`, mostly faster. Tried and not kept: skipping in the lane completion as well (a test per term cost its vectorisation, 5 to 9% at 8 and 16 threads on the 2D cases), checking the new samples of all modes on one thread before each push (a serial pass over the modes on every push with the rate and state law), the check as an out-of-line member testing all three inputs (on the critical path of `rate_state_2d` at 16 threads, where the pushes between block starts run on one thread; a review measured +3.5% there). Results: bitwise identical to `main` on all upstream test outputs at 1 and 4 threads and all harness fields.
 
 Files: `src/modal_convolution_engine.{hh,cc}`, `tests/unit/test_modal_convolution_engine.cc`.
+
+## #30 Switch for huge pages, AVX2 sweep with GCC 11 [pending #30]
+
+The `madvise(MADV_HUGEPAGE)` hint of #17 stays on by default; `CRACKLET_HUGE_PAGES=0` turns it off. On a shared 96-core server with fragmented memory the hint made every first write in the engine arrays try compaction: `rough_surface_3d` 1024x1024 for 600 steps took 55.1 s instead of 39.6 s at 16 threads and 40.2 s instead of 22.4 s at 64 threads, nearly all of it in the set-up (16.0 against 1.3 s, 13.2 against 1.2 s). On the benchmark machine, where huge pages are available, turning the hint off cost 4 to 22% in the time loop (`rough_surface_3d` 256x256 at 16 threads 5.94 against 7.09 s, 512x512 26.2 against 32.0 s; `asperity_3d` 3.06 against 3.37 s at 1 thread). A one-time set-up cost against a gain in every step: the default serves long runs, the switch short runs on long-running machines. Advising the arrays after their first write gained nothing and was not kept.
+
+GCC 11 cannot dispatch `target_clones` on `arch=x86-64-v3`, so its builds ran the baseline sweep (7 to 8% slower in the time loop at 16 threads on the EPYC 9654). When that probe fails, the sweep is built as two `target` versions, `default` and `avx2,fma`, with the same body; GCC 12 and newer and clang keep `target_clones`. The GCC 11 version gives the bits of GCC 13's `x86-64-v3` clone (256 test files and three field dumps byte-identical, natively on an AMD EPYC Milan and under Intel SDE as Haswell and Ice Lake server). The SDE CI job runs a GCC 11 build too. Described in [design/convolution-engine.md](design/convolution-engine.md#vectorisation-without-intrinsics), with the advice for many-core and multi-socket nodes in its threads section.
+
+Files: `src/modal_convolution_engine.{hh,cc}`, `src/CMakeLists.txt`, `tools/check_instruction_sets.sh`, `.github/workflows/ci.yml`.
 
 ## Where the time goes in one step
 

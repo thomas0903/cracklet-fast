@@ -13,9 +13,9 @@
 # the CPU of the machine running this script.
 #
 #  1. Which clone runs: SDE's instruction count per function must show the
-#     x86-64-v3 clone of modalConvolutionSweep under -hsw, and under -icx the
-#     x86-64-v4 clone if the library has one, else the x86-64-v3 clone. Fails
-#     if the build has no clones.
+#     AVX2 clone of modalConvolutionSweep under -hsw (x86-64-v3, or avx2_fma
+#     in a GCC 11 build), and under -icx the x86-64-v4 clone if the library
+#     has one, else the AVX2 clone. Fails if the build has no clones.
 #  2. The unit tests of the engine, the kernel table, the convolutions of the
 #     model and the large OpenMP teams, under -icx.
 #  3. Test programs under -hsw and under -icx: stdout, exit status and every
@@ -45,15 +45,20 @@ fail() { echo "FAIL: $*"; status=1; }
 # is loaded.
 library=$(find "$build/src" -maxdepth 1 -name 'libcRacklet.*' -type f | head -n 1)
 # (grep reads all of nm's output: with grep -q, nm could fail on a closed pipe)
+if nm -C "$library" | grep 'modalConvolutionSweep.*clone \.avx2_fma' > /dev/null; then
+  avx2_clone=avx2_fma
+else
+  avx2_clone=arch_x86_64_v3
+fi
 if nm -C "$library" | grep 'modalConvolutionSweep.*clone \.arch_x86_64_v4' > /dev/null; then
   avx512_clone=arch_x86_64_v4
 else
-  avx512_clone=arch_x86_64_v3
+  avx512_clone=$avx2_clone
 fi
 for chip in icx hsw; do
   case $chip in
     icx) expected=$avx512_clone ;;
-    hsw) expected=arch_x86_64_v3 ;;
+    hsw) expected=$avx2_clone ;;
   esac
   mix="$work/mix-$chip.txt"
   (cd "$build/tests/unit" &&
