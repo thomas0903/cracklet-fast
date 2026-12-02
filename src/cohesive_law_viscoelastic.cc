@@ -168,6 +168,12 @@ void CohesiveLawViscoelastic::computeVelocities(){
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeVelocitiesOfPoints(UInt begin, UInt end){
 
+  // This loop is repeated, on purpose, in
+  // CohesiveLaw::computeVelocitiesOfPoints. The per-point methods it calls
+  // (computeIndepNormalVelocities, computeShearVelocities and those they call)
+  // are non-virtual inline members that each class defines for itself, and
+  // they must stay inlined in the loop. A fix to one copy belongs in the other.
+
   CrackProfile & top_stress = *stresses[0];
   CrackProfile & bot_stress = *stresses[1];
   CrackProfile & top_velo = *velocities[0];
