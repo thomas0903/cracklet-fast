@@ -801,8 +801,14 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
     cRacklet::error("The restart file for convolutions is shorter than this model expects");
   // A longer file comes from another grid, other history lengths, or a 3D run
   // read as 2D: its step count would be read from the wrong bytes
-  if (file.peek() != std::char_traits<char>::eof())
-    cRacklet::error("The restart file for convolutions is longer than this model expects");
+  if (file.peek() != std::char_traits<char>::eof()) {
+    const Idx expected = file.tellg();
+    file.seekg(0, std::ios::end);
+    std::stringstream err;
+    err << "The restart file for convolutions " << filename << " is longer than this model expects ("
+        << (Idx)file.tellg() << " bytes instead of " << expected << ")";
+    cRacklet::error(err);
+  }
 
   nb_pushes = step;
   rebuildPendingSums();
