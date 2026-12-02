@@ -284,31 +284,33 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
           sums[(group + l) * nb_streams + 2 * Engine::_h22_u2 + 1] = b_im[l];
         }
       }
+    }
 
-      // uT = -s*u1 + c*u3 with H33
-      if (!input_zero[2]) {
-        Real a_re[G], a_im[G];
-        for (UInt l = 0; l < G; ++l) {
-          a_re[l] = sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 0];
-          a_im[l] = sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 1];
-        }
-        for (UInt e = 0; e < nb; ++e) {
-          const Real * entry = first - (Idx)entry_size * e;
-          // Written as (-s)*u1 + c*u3, the form the sweep of #16 used: with
-          // multiply-add contraction the two forms round differently
-          const Real uT_re = minus_s * entry[0] + c * entry[4];
-          const Real uT_im = minus_s * entry[1] + c * entry[5];
-          const Real * k33 = K33 + k0 + e;
+    // uT = -s*u1 + c*u3 with H33, all B lanes at once: with only one kernel,
+    // a group of 8 lanes would keep only 4 vector sums in flight, too few to
+    // hide the latency of a multiply-add
+    if (!input_zero[2]) {
+      Real a_re[B], a_im[B];
+      for (UInt l = 0; l < B; ++l) {
+        a_re[l] = sums[l * nb_streams + 2 * Engine::_h33_uT + 0];
+        a_im[l] = sums[l * nb_streams + 2 * Engine::_h33_uT + 1];
+      }
+      for (UInt e = 0; e < nb; ++e) {
+        const Real * entry = first - (Idx)entry_size * e;
+        // Written as (-s)*u1 + c*u3, the form the sweep of #16 used: with
+        // multiply-add contraction the two forms round differently
+        const Real uT_re = minus_s * entry[0] + c * entry[4];
+        const Real uT_im = minus_s * entry[1] + c * entry[5];
+        const Real * k33 = K33 + back + 1 + e;
 #pragma omp simd
-          for (UInt l = 0; l < G; ++l) {
-            a_re[l] += k33[l] * uT_re;
-            a_im[l] += k33[l] * uT_im;
-          }
+        for (UInt l = 0; l < B; ++l) {
+          a_re[l] += k33[l] * uT_re;
+          a_im[l] += k33[l] * uT_im;
         }
-        for (UInt l = 0; l < G; ++l) {
-          sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 0] = a_re[l];
-          sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 1] = a_im[l];
-        }
+      }
+      for (UInt l = 0; l < B; ++l) {
+        sums[l * nb_streams + 2 * Engine::_h33_uT + 0] = a_re[l];
+        sums[l * nb_streams + 2 * Engine::_h33_uT + 1] = a_im[l];
       }
     }
     back += nb;
