@@ -99,7 +99,7 @@ target_include_directories(cRacklet PUBLIC ${FFTW_INCLUDE_PATH})
 target_include_directories(cRacklet PUBLIC ${GSL_INCLUDE_PATH})
 
 # Per-instruction-set clones of the convolution sweep (see CRACKLET_TARGET_CLONES
-# in cRacklet_common.hh). Only used if the compiler and the linker accept them.
+# in modal_convolution_engine.cc). Only used if the compiler and the linker accept them.
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("
 #if !defined(__x86_64__) || !defined(__ELF__)

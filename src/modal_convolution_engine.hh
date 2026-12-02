@@ -224,6 +224,10 @@ private:
   template <class Work, class Body>
   static void forEachMode(const std::vector<ModalConvolutionEngine *> & engines, Work work,
                           Body body);
+  // Same with the same work for every mode
+  template <class Body>
+  static void forEachModeEvenly(const std::vector<ModalConvolutionEngine *> & engines, Idx work,
+                                Body body);
 
   /* ------------------------------------------------------------------------ */
   /* Accessors                                                                */
@@ -256,6 +260,9 @@ private:
   std::unique_ptr<Real[]> pending;
   // Number of samples pushed so far
   UInt nb_pushes;
+  // Scratch of forEachMode (one value per thread), kept to avoid allocations
+  std::vector<Idx> split_work;
+  std::vector<Idx> split_bounds;
 };
 
 /* -------------------------------------------------------------------------- */

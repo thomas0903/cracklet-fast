@@ -411,9 +411,12 @@ by `SpectralModel`.
   the baseline, x86-64-v3 (AVX2, FMA) and x86-64-v4 (AVX-512) and picks one at
   load time, while the rest of the engine is compiled for the baseline. The
   same binary therefore gives roundoff-level differences between AVX2 and
-  older x86 nodes, and continuing a paused run on a node of the other kind is
-  no longer bitwise identical to the uninterrupted run (it was with upstream).
-  On one node, continuation after a restart is bitwise identical.
+  older x86 nodes: a build restricted to the baseline clone differs from the
+  AVX2 clone by up to 1.1e-13 of the field scale in the velocities after 600
+  steps of the 256x64 asperity case (6e-16 in the histories). Continuing a
+  paused run on a node of the other kind is no longer bitwise identical to the
+  uninterrupted run. Upstream gave the same bits on every x86-64 machine. On
+  one node, continuation after a restart is bitwise identical.
 - `initModel(beta, true)` prints the memory of the new engine and kernel table
   in the same line of text: 220.7 MB instead of 298.2 MB at 256x64 with 600
   steps.
