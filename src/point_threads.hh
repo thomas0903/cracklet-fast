@@ -58,7 +58,7 @@ struct ThreadThreshold {
 
 // The loops over the points of the time step, in SpectralModel and in the
 // cohesive laws
-constexpr ThreadThreshold point_loop_threshold = {262144, 4096, 0};
+constexpr ThreadThreshold point_loop_threshold = {8192, 4096, 512};
 
 // True when a loop over n_points interface points should run on the threads
 // of a new parallel region (omp_get_max_threads() of them). Always false

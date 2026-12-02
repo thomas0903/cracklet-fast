@@ -44,7 +44,6 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <algorithm>
-#include <typeinfo>
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
@@ -914,48 +913,17 @@ void SpectralModel::computeStress() {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::increaseTimeStep() {
 
- const Real time = it*beta*dxmin/(std::max(cs[0],cs[1]));
-
  allocateJumpFields(*displ_jump);
  allocateJumpFields(*veloc_jump);
-
- if (!useThreads(total_n_ele, points_threshold)) {
-   computeJumpFieldsOfPoints(*displ_jump, 0, total_n_ele);
-   computeJumpFieldsOfPoints(*veloc_jump, 0, total_n_ele);
-   computeAll(time);
- }
- else {
-   // When every registered computer is a built-in Integrator, the computers
-   // run in the same parallel region, one per thread: each one sums its own
-   // points in its own order and writes only its own members, so they give
-   // the same results in any order and on any thread. A computer of another
-   // type may depend on the others or not be thread-safe: then they all run
-   // afterwards, as computeAll does.
-   std::vector<Computer *> integrators;
-   bool only_integrators = true;
-   for (auto & entry : computers) {
-     const Computer & computer = *entry.second;
-     only_integrators = only_integrators && typeid(computer) == typeid(Integrator);
-     integrators.push_back(entry.second);
-   }
-
-#pragma omp parallel
-   {
-     UInt begin, end;
-     pointBlockOfThisThread(total_n_ele, begin, end);
-     computeJumpFieldsOfPoints(*displ_jump, begin, end);
-     computeJumpFieldsOfPoints(*veloc_jump, begin, end);
-     if (only_integrators && !integrators.empty()) {
-       // the integrators read the jumps of all the points
-#pragma omp barrier
-#pragma omp for schedule(static)
-       for (UInt c = 0; c < integrators.size(); ++c)
-         integrators[c]->compute(time);
-     }
-   }
-   if (!only_integrators)
-     computeAll(time);
- }
+ forEachPointBlock(total_n_ele, points_threshold, [&](UInt begin, UInt end) {
+   computeJumpFieldsOfPoints(*displ_jump, begin, end);
+   computeJumpFieldsOfPoints(*veloc_jump, begin, end);
+ });
+ // The energy integrators stay serial: run one per thread at the end of the
+ // region above, they saved 0.04 ms per step at 256x64 on 16 threads but
+ // cost 0.05 ms when idle threads sleep (OMP_WAIT_POLICY=passive), the price
+ // of one more barrier.
+ computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
  ++it;
 
  if((it>ntim+1)&&(ntim!=0))
