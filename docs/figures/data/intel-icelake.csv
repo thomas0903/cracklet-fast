@@ -1,0 +1,15 @@
+case,group,grid,steps,threads,upstream_s,fork_s,upstream_tail_s,fork_tail_s,fork_commit
+mode2_rate_state_3d,production,256x256,1000,1,396.563616,38.389193,91.281716,8.050338,c075251
+mode2_rate_state_3d,production,256x256,1000,4,133.333718,10.157283,28.608874,2.092088,c075251
+mode2_rate_state_3d,production,256x256,1000,8,102.305645,8.452975,20.603607,1.703147,c075251
+mode2_slip_weakening_3d,production,256x256,1000,1,393.879585,33.853506,91.290676,7.441091,c075251
+mode2_slip_weakening_3d,production,256x256,1000,4,132.758061,9.025499,28.525497,1.964475,c075251
+mode2_slip_weakening_3d,production,256x256,1000,8,99.739027,7.846085,20.512392,1.751146,c075251
+rough_surface_3d,production,256x256,2000,1,878.535632,74.592961,,,5ae6f6c
+rough_surface_3d,production,256x256,2000,4,287.346331,19.90141,,,5ae6f6c
+asperity_3d,other,256x64,600,1,48.309746,4.640849,,,5ae6f6c
+asperity_3d,other,256x64,600,4,17.135051,1.297451,,,5ae6f6c
+asperity_3d,other,256x64,600,8,14.09103,1.234741,,,5ae6f6c
+rate_state_3d,other,128x128,400,1,43.845914,4.285538,,,5ae6f6c
+rate_state_3d,other,128x128,400,4,16.310931,1.205692,,,5ae6f6c
+rate_state_3d,other,128x128,400,8,14.135631,1.054662,,,5ae6f6c

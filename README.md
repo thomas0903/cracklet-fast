@@ -3,7 +3,14 @@ cRacklet: a spectral boundary integral method library for interfacial rupture si
 
 ## About this fork
 
-This repository is cracklet-fast, a performance-focused fork of [cRacklet](https://gitlab.com/cracklet/cracklet). Its documentation, including how the work was organised, starts at [docs/README.md](docs/README.md).
+This repository is cracklet-fast, a performance-focused fork of [cRacklet](https://gitlab.com/cracklet/cracklet). On the maintainers' production cases it is 10x to 22x faster than upstream at 1 to 16 threads, with the same results up to roundoff and the same API, Python module, output files and restart files.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/speedup-production-3d-dark.svg">
+  <img alt="Speedup over upstream against OpenMP threads for the three production 3D cases at 256x256: every point lies above the 10x target line, from about 11x at one thread to about 22x at 16" src="docs/figures/speedup-production-3d-light.svg">
+</picture>
+
+Some other cases stay below 10x, most of them 2D cases from four threads up, and a two-socket node and the 4096x4096 grid the maintainers run have not been measured. The documentation, with the results for every case, the limits and how the work was organised, starts at [docs/README.md](docs/README.md).
 
 cRacklet is a C++ boundary integral library based on a spectral formulation of the dynamic wave
 equations in two semi-infinite linearly elastic solids. Its implementation is specially tailored

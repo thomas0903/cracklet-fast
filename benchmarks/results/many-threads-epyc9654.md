@@ -4,11 +4,29 @@ Measured on 2 December 2026 on a shared 96-core AMD EPYC 9654 server, with `main
 
 ## Summary
 
-- Speedup on `rough_surface_3d` 1024x1024, 600 steps, whole process: 11.3x at 16 threads (upstream 626.5 s, fork 55.5 s), 12.2x at 32 threads (548.0 s against 45.0 s) and 11.8x at 64 threads with bound threads (596.2 s against 50.7 s, two repetitions). Upstream does not get faster beyond 16 threads on this machine; the fork gains little beyond 32. Fields agree with upstream to 3.4e-14 of the field maximum at every thread count, and the fork's fields at 32 and 64 threads are bitwise identical to those at 16.
-- The largest single cost at 32 and 64 threads is model set-up: 13 to 16 s of a 40 to 50 s run, almost all of it page faults made slow by the `madvise(MADV_HUGEPAGE)` hint on the engine arrays. With transparent huge pages disabled for the process the set-up takes 1.2 s; the run takes 39.6 s instead of 55.1 s at 16 threads and 22.4 s instead of 40.2 s at 64 threads, with the time loop no slower. Against the upstream times above that would be 15.8x at 16 threads and about 27x at 64 (computed across series).
-- In the time loop, the convolution sweep and the in-block pushes take about the same share (15 to 20% of all samples each) and stop scaling between 32 and 64 threads: the CPU time they need for the same work doubles from 16 to 64 threads while the time spent waiting in the OpenMP runtime stays at 2 to 10%. That points at the memory system, not at serial code or imbalance.
-- NUMA: interleaving the memory over the nodes of the threads (`numactl --interleave`) was the fastest placement, 12% faster than first touch at 32 threads and 14% at 64. All memory on one node cost 37% and 78%. Threads must be bound (`OMP_PROC_BIND=close OMP_PLACES=cores`): on a busy machine unbound threads made a 12 s run take 137 to 234 s. Making the engine's first write match the sweep's split put each engine's history on the right nodes, as predicted, but gained only 0 to 2.5%; making the in-block pushes use the same split cost 5 to 6%.
-- The AVX-512 clone runs on Zen 4, gives the same bits as the AVX2 clone and the same speed (57.3 against 57.5 s at 16 threads; at 64 threads the difference is within the noise). GCC 11 builds no clones at all, so a GCC 11 build of the fork runs the baseline SSE2 sweep: 7 to 8% slower in the time loop at 16 threads than GCC 13.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/figures/epyc9654-speedup-dark.svg">
+  <img alt="Wall time of rough_surface_3d 1024x1024 for 600 steps at 16, 32 and 64 threads: upstream 626, 548 and 596 s, fork 56, 45 and 51 s" src="../../docs/figures/epyc9654-speedup-light.svg">
+</picture>
+
+The fork stayed 11x to 12x faster than upstream at 16, 32 and 64 threads, and upstream got no faster beyond 16 threads ([Speedup over upstream](#speedup-over-upstream)). Fields agreed with upstream to roundoff at every thread count, and the fork's fields at 32 and 64 threads were bitwise those at 16.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/figures/epyc9654-scaling-dark.svg">
+  <img alt="Time loop of the fork against threads, log scale, with perfect scaling from one thread for comparison: close to it up to 8 threads, flattening from 16, and two 64-thread runs at about 18 and 36 s" src="../../docs/figures/epyc9654-scaling-light.svg">
+</picture>
+
+The fork's time loop gains little beyond 32 threads. The convolution sweep and the in-block pushes need more CPU time for the same work as threads are added, while waiting in the OpenMP runtime stays small, which points at the memory system rather than at serial code or imbalance ([Profiles](#profiles-at-16-32-and-64-threads)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/figures/epyc9654-huge-pages-dark.svg">
+  <img alt="Whole run split into time loop and set-up, with the huge-page hint on and off, at 16 and 64 threads: turning the hint off removes most of the set-up, 55 to 40 s at 16 threads and 40 to 22 s at 64" src="../../docs/figures/epyc9654-huge-pages-light.svg">
+</picture>
+
+At 32 and 64 threads the largest single cost was the set-up, almost all of it page faults made slow by the engine's huge-page hint on this machine's fragmented memory. Without the hint the time loop was no slower; against the upstream times above, such runs would be about 16x faster at 16 threads and about 27x at 64 (computed across series; [Huge pages](#huge-pages)). [#30](https://github.com/thomas0903/cracklet-fast/pull/30) later added `CRACKLET_HUGE_PAGES=0` to turn the hint off.
+
+- NUMA placement: binding the threads (`OMP_PROC_BIND=close OMP_PLACES=cores`) mattered most; on the busy machine unbound threads made a 64-thread run more than ten times slower. Interleaving the memory over the nodes of the threads (`numactl --interleave`) was the fastest placement, 12 to 14% faster than first touch, and all memory on one node the slowest. Making the engine's first write match the sweep's split put each history on the right nodes, as predicted, but gained little; making the in-block pushes use the same split cost time ([NUMA placement](#numa-placement)).
+- The AVX-512 clone ran as fast as the AVX2 clone on Zen 4 and gave the same bits. GCC 11 could not build the clones, so its builds ran the baseline SSE2 sweep, 7 to 8% slower in the time loop at 16 threads; since #30 GCC 11 builds the AVX2 sweep too ([AVX-512 clone and compilers](#avx-512-clone-and-compilers)).
 
 ## Machine
 
