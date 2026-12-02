@@ -84,7 +84,7 @@ A job with the same grid, step count, core count and fork commit as an earlier o
 | what | why | Jed module (`module load ...`) |
 |---|---|---|
 | C++17 and Fortran compilers | upstream's `CMakeLists.txt` enables CXX and Fortran | `gcc/13.2.0` |
-| CMake 3.10 or newer | both builds | `cmake` |
+| CMake 3.11 or newer | both builds | `cmake` |
 | FFTW 3, double precision, with its OpenMP library | upstream built with `CRACKLET_MULTI_THREADED=ON` links `libfftw3_omp` and calls `fftw_init_threads()`; cracklet-fast needs only `libfftw3` | the OpenMP build, `fftw/<version>-openmp` (`fftw/*-openmp` in `MODULES`) |
 | GSL | `find_package(GSL)`: `libgsl`, `libgslcblas` | `gsl` |
 | OpenMP | from the compiler | |

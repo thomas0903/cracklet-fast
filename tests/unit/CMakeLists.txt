@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.14)
+cmake_minimum_required(VERSION 3.18)
 
 # Include project source headers
 include_directories(${cRacklet_SOURCE_DIR}/src)
