@@ -77,18 +77,25 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install dependencies
-        # The package list follows upstream's Dockerfile. pybind11-dev is the
-        # exact version (2.11.1) the build asks for, so CMake does not clone
-        # it. GoogleTest is always fetched by tests/unit/CMakeLists.txt.
-        # python3-clang lets tests/compat compare the headers with the
-        # upstream API snapshot, default arguments included
-        # (compat_api_defaults).
+        # The package list follows upstream's Dockerfile, without cmake and
+        # ninja-build: the runner image has newer CMake and Ninja in
+        # /usr/local/bin, which come first in PATH, so the apt versions were
+        # never used. pybind11-dev is the exact version (2.11.1) the build
+        # asks for, so CMake does not clone it. GoogleTest is always fetched
+        # by tests/unit/CMakeLists.txt. python3-clang lets tests/compat
+        # compare the headers with the upstream API snapshot, default
+        # arguments included (compat_api_defaults).
+        #
+        # apt-get installs from the package lists that come with the runner
+        # image (at most a week old). apt-get update takes about 15 s, so it
+        # runs only when the install fails, which happens when a package has
+        # been replaced on the mirror since the image was built. The other
+        # Linux jobs install the same way.
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            g++ gfortran cmake ninja-build ccache \
-            libfftw3-dev libgsl-dev \
-            python3-dev python3-numpy python3-pytest pybind11-dev python3-clang
+          packages="g++ gfortran ccache libfftw3-dev libgsl-dev
+            python3-dev python3-numpy python3-pytest pybind11-dev python3-clang"
+          sudo apt-get install -y -qq --no-install-recommends $packages ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $packages; }
 
       - uses: actions/cache@v6
         with:
@@ -189,12 +196,13 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install dependencies
+        # As in linux-gcc: CMake and Ninja come with the image, and apt-get
+        # update runs only if the install fails.
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            clang gfortran cmake ninja-build ccache \
-            libfftw3-dev libgsl-dev \
-            python3-dev python3-numpy python3-pytest pybind11-dev
+          packages="clang gfortran ccache libfftw3-dev libgsl-dev
+            python3-dev python3-numpy python3-pytest pybind11-dev"
+          sudo apt-get install -y -qq --no-install-recommends $packages ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $packages; }
 
       - uses: actions/cache@v6
         with:
@@ -264,11 +272,12 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install dependencies
+        # As in linux-gcc: CMake and Ninja come with the image, and apt-get
+        # update runs only if the install fails.
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            g++ gfortran cmake ninja-build ccache \
-            libfftw3-dev libgsl-dev
+          packages="g++ gfortran ccache libfftw3-dev libgsl-dev"
+          sudo apt-get install -y -qq --no-install-recommends $packages ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $packages; }
 
       - uses: actions/cache@v6
         with:
@@ -300,12 +309,13 @@ jobs:
           cmake --build build --parallel
 
       - name: Test
-        # Tests run one at a time with 2 OpenMP threads each. Running them side
-        # by side oversubscribes the 2-core runner and made each test about
-        # three times slower.
+        # Tests run one at a time with 2 OpenMP threads each. The runner has 4
+        # vCPUs on 2 physical cores, and two tests side by side took as long
+        # in total as one at a time.
         #
-        # On pull requests six tests are skipped, each needing 1 to 4 minutes
-        # under ASan on a GitHub runner. What still runs on pull requests:
+        # On pull requests six tests are skipped. Each needs 30 s to 1 minute
+        # under ASan on a GitHub runner, and together they take two thirds of
+        # the suite's time. What still runs on pull requests:
         #   test_rate_and_state_PMMA: the R&S law runs in the _hybrid and
         #     _exponential variants and in the unit tests;
         #   test_bima_fract and _restart: the 3D bimaterial tests
@@ -368,25 +378,37 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install dependencies
-        # gcc provides gfortran, which the top-level CMakeLists.txt requires
-        # even with Apple clang. Homebrew installs it as gfortran-<major>.
+        # The runner image has Ninja, and Homebrew's gcc@13 to gcc@15 but not
+        # the current gcc formula. The top-level CMakeLists.txt needs a
+        # Fortran compiler even with Apple clang (for
+        # pre-computed-kernels/invert_serial.f), so the clang jobs take the
+        # newest gfortran of the image, and only the GCC job installs gcc
+        # (a 164 MB bottle, about 17 s). Homebrew names the compilers
+        # gcc-<major>, g++-<major>, gfortran-<major>. libomp is listed for
+        # the clang job with OpenMP; fftw depends on it anyway.
+        #
+        # The Python packages install in the background while Homebrew runs.
         run: |
-          brew install fftw gsl gcc ninja ccache
-          v=$(brew list --versions gcc | awk '{print $2}' | cut -d. -f1)
-          echo "FC=gfortran-$v" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy pytest &
+          pip_install=$!
           if [ "${{ matrix.compiler }}" = gcc ]; then
+            brew install fftw gsl ccache gcc
+            v=$(brew list --versions gcc | awk '{print $2}' | cut -d. -f1)
+            echo "FC=gfortran-$v" >> "$GITHUB_ENV"
             echo "CC=gcc-$v" >> "$GITHUB_ENV"
             echo "CXX=g++-$v" >> "$GITHUB_ENV"
           else
+            brew install fftw gsl ccache libomp
+            fc=$(cd "$(brew --prefix)/bin" && ls gfortran-* | sort -t- -k2 -n | tail -n 1)
+            echo "FC=$fc" >> "$GITHUB_ENV"
             echo "CC=clang" >> "$GITHUB_ENV"
             echo "CXX=clang++" >> "$GITHUB_ENV"
             if [ "${{ matrix.openmp }}" = ON ]; then
-              brew install libomp
               echo "OpenMP_ROOT=$(brew --prefix libomp)" >> "$GITHUB_ENV"
             fi
           fi
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q numpy pytest
+          wait "$pip_install"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       - uses: actions/cache@v6
@@ -415,11 +437,14 @@ jobs:
         run: ctest --output-on-failure --parallel "$(sysctl -n hw.ncpu)" --timeout 900
 
       - name: Test with OMP_NUM_THREADS=4
+        # Side by side on all cores (3 on this runner), like the run above.
+        # Most tests are short, and one at a time the suite took about 60 s
+        # against 30 s side by side, with the same tests and thread count.
         if: matrix.openmp == 'ON'
         working-directory: build
         env:
           OMP_NUM_THREADS: 4
-        run: ctest --output-on-failure --timeout 900
+        run: ctest --output-on-failure --parallel "$(sysctl -n hw.ncpu)" --timeout 900
 
   avx512-sde:
     # The library picks code paths from the CPUID when it is loaded: the
@@ -486,15 +511,17 @@ jobs:
           echo "SDE=$sde" >> "$GITHUB_ENV"
 
       - name: Install dependencies
+        # As in linux-gcc: CMake and Ninja come with the image, and apt-get
+        # update runs only if the install fails.
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            g++ gfortran cmake ninja-build ccache libfftw3-dev libgsl-dev
+          packages="g++ gfortran ccache libfftw3-dev libgsl-dev"
           if [ -n "${{ matrix.compiler }}" ]; then
-            sudo apt-get install -y -qq --no-install-recommends g++-${{ matrix.compiler }}
+            packages="$packages g++-${{ matrix.compiler }}"
             echo "CC=gcc-${{ matrix.compiler }}" >> "$GITHUB_ENV"
             echo "CXX=g++-${{ matrix.compiler }}" >> "$GITHUB_ENV"
           fi
+          sudo apt-get install -y -qq --no-install-recommends $packages ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $packages; }
 
       - uses: actions/cache@v6
         with:
@@ -519,7 +546,8 @@ jobs:
       - name: Haswell and Ice Lake server under SDE
         # Which clone runs under each emulated CPU, the engine and kernel unit
         # tests under -icx, and test programs and a benchmark case byte for
-        # byte under -hsw and -icx. About one minute.
+        # byte under -hsw and -icx. The runs under the two CPUs go side by
+        # side; about 45 s.
         run: tools/check_instruction_sets.sh "$SDE" build "$RUNNER_TEMP/sde-runs"
 
       - name: ccache statistics
