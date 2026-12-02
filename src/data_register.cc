@@ -89,8 +89,8 @@ void DataRegister::data_initialize(const std::string output_folder,
   
   out_parameters.open(output_folder+"Parameters.cra");
 
-  // The FFTW set-up (threads, clean-up) is done by CrackProfile::initFFT and
-  // CrackProfile::finalizeFFT, next to the plans it applies to.
+  // FFTW's set-up and clean-up (the planner lock, fftw_cleanup when the last
+  // profile with plans goes away) live in CrackProfile, next to the plans.
 }
 
 /* -------------------------------------------------------------------------- */

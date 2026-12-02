@@ -641,8 +641,6 @@ documentation only, and #20 was closed without merging.
 
 They behave the same in upstream and in the fork.
 
-- `spectral_convolution_manager.hh` has no include guard; including it twice
-  is an error.
 - `DataDumper::initPointsDumper(filename, points, format)` and
   `initPointsDumper(filename, start, end, nb_points, format)` ignore `format`
   and always write text.
