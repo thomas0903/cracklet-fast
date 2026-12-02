@@ -50,32 +50,33 @@
 /* -------------------------------------------------------------------------- */
 namespace {
 
-// Smallest number of interface points from which a stage of the time step
-// runs on the threads of a parallel region, for a team of two or three
-// threads and for a team of four threads or more
-struct PointThreshold {
-  UInt small_team;
-  UInt large_team;
+/* When the stages of the time step run on the threads of a parallel region.
+
+   MEASUREMENTS_PLACEHOLDER */
+struct ThreadThreshold {
+  // on a team of four threads or more: smallest number of points per thread
+  UInt points_per_thread;
+  // on a team of two or three threads: smallest number of points
+  UInt points_for_small_teams;
 };
+// Passes over all the fields of each point: displacement update with the
+// displacement jumps, both jump fields at the end of the step, stress
+constexpr ThreadThreshold full_pass_threshold = {512, 131072};
+// Shorter loops: one jump field, loads
+constexpr ThreadThreshold short_loop_threshold = {8192, 131072};
+// The transforms of both sides at the same time, one on each of two threads
+constexpr ThreadThreshold transforms_threshold = {512, 131072};
 
-/* THRESHOLDS_PLACEHOLDER */
-constexpr PointThreshold displacement_update_threshold = {16384, 4096};
-constexpr PointThreshold jump_fields_threshold = {16384, 4096};
-constexpr PointThreshold time_step_jumps_threshold = {16384, 4096};
-constexpr PointThreshold stress_threshold = {16384, 4096};
-constexpr PointThreshold loads_threshold = {16384, 4096};
-#if defined (_OPENMP)
-constexpr UInt min_points_for_concurrent_transforms = 65536;
-#endif
-
-// True when a loop over n_points interface points should run on the threads
+// True when a stage over n_points interface points should run on the threads
 // of a new parallel region (omp_get_max_threads() of them)
-bool usePointThreads(UInt n_points, PointThreshold threshold) {
+bool useThreads(UInt n_points, ThreadThreshold threshold) {
 #if defined (_OPENMP)
-  const int team_size = omp_get_max_threads();
+  const std::uint64_t team_size = omp_get_max_threads();
   if (team_size < 2 || omp_in_parallel())
     return false;
-  return n_points >= (team_size < 4 ? threshold.small_team : threshold.large_team);
+  if (team_size < 4)
+    return n_points >= threshold.points_for_small_teams;
+  return n_points >= threshold.points_per_thread * team_size;
 #else
   (void)n_points;
   (void)threshold;
@@ -89,14 +90,8 @@ bool usePointThreads(UInt n_points, PointThreshold threshold) {
 // parallel region it would get only one (see CrackProfile::getFFTThreads).
 bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & bot,
                                 UInt n_points) {
-#if defined (_OPENMP)
   return top.getFFTThreads() == 1 && bot.getFFTThreads() == 1 &&
-    omp_get_max_threads() >= 2 && !omp_in_parallel() &&
-    n_points >= min_points_for_concurrent_transforms;
-#else
-  (void)top; (void)bot; (void)n_points;
-  return false;
-#endif
+    useThreads(n_points, transforms_threshold);
 }
 
 // Contiguous block [begin, end) of the n_points interface points handled by
@@ -117,11 +112,10 @@ void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
 }
 
 // Run body(begin, end) on the block of points of each thread of a new
-// parallel region if usePointThreads(n_points, threshold), else on all the
-// points
+// parallel region if useThreads(n_points, threshold), else on all the points
 template <class Body>
-void forEachPointBlock(UInt n_points, PointThreshold threshold, Body body) {
-  if (usePointThreads(n_points, threshold)) {
+void forEachPointBlock(UInt n_points, ThreadThreshold threshold, Body body) {
+  if (useThreads(n_points, threshold)) {
 #pragma omp parallel
     {
       UInt begin, end;
@@ -209,7 +203,7 @@ void InterfaceFields::computeJumpFields() {
   allocateJumpFields(*this);
   const UInt n_points = fields[0]->getValues().size()/dim;
 
-  forEachPointBlock(n_points, jump_fields_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(n_points, short_loop_threshold, [&](UInt begin, UInt end) {
     computeJumpFieldsOfPoints(*this, begin, end);
   });
 }
@@ -519,7 +513,7 @@ void SpectralModel::setLoadingShape(std::vector<Real> shape) {
 void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
   
   // loads are stored as [(x+z*n_ele[0])*dim + direction]; walk them in memory order
-  forEachPointBlock(total_n_ele, loads_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt p = begin; p < end; ++p) {
         loads[side][p*dim+loading_direction] += increment;
@@ -532,7 +526,7 @@ void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::updateLoads(Real * loading_per_dim) {
     
-  forEachPointBlock(total_n_ele, loads_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt p = begin; p < end; ++p) {
         for (UInt j = 0; j < dim; ++j) {
@@ -546,7 +540,7 @@ void SpectralModel::updateLoads(Real * loading_per_dim) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
     
-  forEachPointBlock(total_n_ele, loads_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt k = begin*dim; k < end*dim; ++k) {
         loads[side][k] = loading[k];
@@ -558,7 +552,7 @@ void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::perturbLoadingFromVector(std::vector<Real> perturbation) {
 
-  forEachPointBlock(total_n_ele, loads_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, short_loop_threshold, [&](UInt begin, UInt end) {
     for (UInt side = 0; side < 2; ++side) {
       for (UInt k = begin*dim; k < end*dim; ++k) {
         loads[side][k] += perturbation[k];
@@ -616,7 +610,7 @@ void SpectralModel::updateDisplacements() {
   // The jumps of a point only depend on the displacements of that point, so
   // each thread updates both for its block of points without waiting for
   // the others.
-  forEachPointBlock(total_n_ele, displacement_update_threshold, [&](UInt begin, UInt end) {
+  forEachPointBlock(total_n_ele, full_pass_threshold, [&](UInt begin, UInt end) {
     for (UInt i = 0; i < 2; ++i) {
       Real * displ = displacements[i].getValues().data();
       const Real * veloc = velocities[i].getValues().data();
@@ -853,7 +847,7 @@ void SpectralModel::computeStress() {
     }
   };
 
-  const bool parallel_points = usePointThreads(total_n_ele, stress_threshold);
+  const bool parallel_points = useThreads(total_n_ele, full_pass_threshold);
   // false for multi-threaded plans
   const bool sides_concurrently =
     transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
@@ -895,8 +889,11 @@ void SpectralModel::computeStress() {
 
   // Parallel loop over the modes if the model is large enough (about 50
   // operations per mode)
-  const bool parallel_spectra =
+  bool parallel_spectra =
     2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
+#if defined (_OPENMP)
+  parallel_spectra = parallel_spectra && omp_get_max_threads() > 1;
+#endif
   if (parallel_spectra) {
 #pragma omp parallel
     computeSpectra();
@@ -908,7 +905,7 @@ void SpectralModel::computeStress() {
   for (UInt side = 0; side < 2; ++side)
     transformSide(side);
 
-  forEachPointBlock(total_n_ele, stress_threshold, addLoadsOfPoints);
+  forEachPointBlock(total_n_ele, full_pass_threshold, addLoadsOfPoints);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -916,7 +913,7 @@ void SpectralModel::increaseTimeStep() {
 
  allocateJumpFields(*displ_jump);
  allocateJumpFields(*veloc_jump);
- forEachPointBlock(total_n_ele, time_step_jumps_threshold, [&](UInt begin, UInt end) {
+ forEachPointBlock(total_n_ele, full_pass_threshold, [&](UInt begin, UInt end) {
    computeJumpFieldsOfPoints(*displ_jump, begin, end);
    computeJumpFieldsOfPoints(*veloc_jump, begin, end);
  });
