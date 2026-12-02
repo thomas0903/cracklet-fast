@@ -51,7 +51,7 @@ Files: `src/preintegrated_kernels.{hh,cc}`, `src/CMakeLists.txt`, `tests/unit/te
 
 ## #5 A test harness that can fail; OpenMP linked publicly
 
-- `cmake/diff.sh` fails a test when the program exits non-zero, aborts or crashes, not only when its stdout differs from the `.verified` file.
+- `cmake/diff.sh` fails a test when the program exits non-zero, aborts or crashes, as well as when its stdout differs from the `.verified` file.
 - A test without a `.verified` file runs and must exit 0. `test_rate_and_state_refinement` ran for the first time (and passes).
 - The three Python test scripts exit with pytest's status.
 - `cRacklet` links `OpenMP::OpenMP_CXX` with PUBLIC visibility, so tests, examples, the Python module and downstream projects are compiled with OpenMP. This fixed the Apple clang with libomp build, and it is the one source incompatibility with upstream: code under `#ifdef _OPENMP` in user programs now compiles. Upstream's `single_asp_3d.cc` had an undeclared variable there, fixed in the fork's copy (see [questions-for-maintainers.md](questions-for-maintainers.md)).
