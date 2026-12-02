@@ -53,15 +53,18 @@ public:
   
   CrackProfile();
   CrackProfile(std::vector<UInt> size, UInt total_lgth);
-  // A copy gets the values and the shape, not the FFT set-up: call initFFT
-  // on it if it needs transforms. Assigning to a profile finalizes its own
-  // FFT set-up first. Moving keeps the FFT set-up, since the plans follow
-  // the values they transform.
+  // A profile owns its FFT set-up (the spectrum buffer and the plans, see
+  // initFFT) and releases it once: in finalizeFFT, when it is assigned to,
+  // or in its destructor. A copy gets the values and the shape, not the FFT
+  // set-up: call initFFT on it if it needs transforms. Assigning to a
+  // profile finalizes its own FFT set-up first. Moving keeps the FFT set-up,
+  // since the plans follow the values they transform, and leaves the
+  // moved-from profile without one.
   CrackProfile(const CrackProfile & other);
   CrackProfile & operator=(const CrackProfile & other);
   CrackProfile(CrackProfile && other) noexcept;
   CrackProfile & operator=(CrackProfile && other);
-  virtual ~CrackProfile(){};
+  virtual ~CrackProfile();
   
   /* ------------------------------------------------------------------------ */
   /* Methods                                                                  */
@@ -75,11 +78,12 @@ public:
   // or backward ((forward_fft=false) operations. A previous set-up of this
   // profile is finalized first.
   void initFFT(bool forward_fft, UInt dim);
-  // finalize and free fftw library objects. Calling it again does nothing.
-  // When the last profile with FFTs in the process is finalized, this calls
-  // fftw_cleanup, which also discards the plans and the wisdom that the host
-  // program made with FFTW itself; upstream cRacklet did the same when a
-  // SpectralModel was destroyed.
+  // finalize and free fftw library objects. Calling it again does nothing,
+  // and the destructor calls it, so a profile needs no call before it is
+  // destroyed. When the last profile with FFTs in the process is finalized,
+  // this calls fftw_cleanup, which also discards the plans and the wisdom
+  // that the host program made with FFTW itself; upstream cRacklet did the
+  // same when a SpectralModel was destroyed.
   void finalizeFFT();
   // get the total number of data stored
   UInt size() const {return heights.size();}
@@ -180,6 +184,12 @@ inline CrackProfile::CrackProfile(){
   fft_method=FFTMethod::whole_grid;
   whole_grid_plan=NULL;
   fft_threads=1;
+}
+
+/* -------------------------------------------------------------------------- */
+inline CrackProfile::~CrackProfile() {
+
+  finalizeFFT();
 }
 
 /* -------------------------------------------------------------------------- */

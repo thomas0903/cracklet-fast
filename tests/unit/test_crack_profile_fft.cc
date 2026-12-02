@@ -4,16 +4,21 @@
 // back the input, that the result does not depend on the number of OpenMP
 // threads the plans were made with, that finalizing the FFTs of one profile
 // leaves the plans of the others usable, that setting up a profile twice and
-// copying a profile are safe, and that two profiles can run their
-// transforms at the same time from two threads.
+// copying a profile are safe, that every FFT set-up is released exactly once,
+// and that two profiles can run their transforms at the same time from two
+// threads.
 #include "crack_profile.hh"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <iostream>
+#include <memory>
 #include <random>
+#include <string>
 #include <utility>
 #include <vector>
 #if defined(_OPENMP)
@@ -327,6 +332,154 @@ TEST(CrackProfileFFT, MovedFromProfileHasNoFFTs) {
     EXPECT_TRUE(sameBits(forward(moved, g, input), expected));
     moved.finalizeFFT();
   }
+}
+
+/* -------------------------------------------------------------------------- */
+// FFTW keeps wisdom from the plans made in the process until fftw_cleanup,
+// which CrackProfile calls when the last profile with an FFT set-up releases
+// it. Adding wisdom just before a profile is released therefore shows whether
+// that release was the last one.
+class FFTWCleanupProbe {
+public:
+  FFTWCleanupProbe() {
+    fftw_forget_wisdom();
+    no_wisdom = exportedWisdom();
+  }
+  void addWisdom() {
+    fftw_complex *buffer = fftw_alloc_complex(8);
+    fftw_destroy_plan(fftw_plan_dft_1d(8, buffer, buffer, FFTW_FORWARD, FFTW_MEASURE));
+    fftw_free(buffer);
+  }
+  bool cleanedUp() const { return exportedWisdom() == no_wisdom; }
+
+private:
+  static std::string exportedWisdom() {
+    char *wisdom = fftw_export_wisdom_to_string();
+    const std::string text(wisdom);
+    fftw_free(wisdom);
+    return text;
+  }
+  std::string no_wisdom;
+};
+
+// Destroys, finalizes, copies, moves and assigns profiles with FFTs in every
+// order that matters, and checks after each step whether FFTW has been
+// cleaned up, which happens when the live set-ups drop to zero. Returns the
+// number of failed checks, after printing them to stderr.
+int checkReleasesOfTheFFTSetUp(const Grid &g) {
+  FFTWCleanupProbe fftw;
+  int failures = 0;
+  auto expectCleanedUp = [&](bool expected, const char *step) {
+    if (fftw.cleanedUp() != expected) {
+      std::cerr << g.nex << "x" << g.nez << ", " << step << ": FFTW "
+                << (expected ? "not cleaned up" : "cleaned up too early") << std::endl;
+      ++failures;
+    }
+  };
+  auto withFFTs = [&](bool forward) {
+    auto profile = std::make_unique<CrackProfile>();
+    profile->SetGridSize({g.nex, g.nez}, dim);
+    profile->initFFT(forward, dim);
+    return profile;
+  };
+
+  {
+    auto profile = withFFTs(true);
+    fftw.addWisdom();
+    profile.reset();
+    expectCleanedUp(true, "destroyed without finalizeFFT");
+  }
+  {
+    auto profile = withFFTs(false);
+    profile->finalizeFFT();
+    expectCleanedUp(true, "finalized");
+    fftw.addWisdom();
+    profile.reset();
+    expectCleanedUp(false, "finalized, then destroyed");
+  }
+  {
+    auto profile = withFFTs(true);
+    profile->finalizeFFT();
+    profile->initFFT(true, dim);
+    profile->initFFT(false, dim);
+    fftw.addWisdom();
+    profile.reset();
+    expectCleanedUp(true, "finalized, set up twice, destroyed");
+  }
+  {
+    auto original = withFFTs(true);
+    auto copy = std::make_unique<CrackProfile>(*original);
+    fftw.addWisdom();
+    copy.reset();
+    expectCleanedUp(false, "copy destroyed");
+    original.reset();
+    expectCleanedUp(true, "original of a copy destroyed");
+  }
+  {
+    auto original = withFFTs(false);
+    auto moved = std::make_unique<CrackProfile>(std::move(*original));
+    fftw.addWisdom();
+    original.reset();
+    expectCleanedUp(false, "moved-from profile destroyed");
+    moved.reset();
+    expectCleanedUp(true, "moved-to profile destroyed");
+  }
+  {
+    auto target = withFFTs(true);
+    auto source = withFFTs(false);
+    *target = *source;
+    fftw.addWisdom();
+    source.reset();
+    expectCleanedUp(true, "copy assigned: source destroyed");
+    fftw.addWisdom();
+    target.reset();
+    expectCleanedUp(false, "copy assigned: target destroyed");
+  }
+  {
+    auto target = withFFTs(true);
+    auto source = withFFTs(false);
+    *target = std::move(*source);
+    fftw.addWisdom();
+    source.reset();
+    expectCleanedUp(false, "move assigned: source destroyed");
+    target.reset();
+    expectCleanedUp(true, "move assigned: target destroyed");
+  }
+  {
+    auto profile = withFFTs(true);
+    CrackProfile &same = *profile;
+    *profile = same;
+    *profile = std::move(same);
+    fftw.addWisdom();
+    profile.reset();
+    expectCleanedUp(true, "assigned to itself, then destroyed");
+  }
+  {
+    // a vector that grows moves its profiles to new storage
+    std::vector<CrackProfile> profiles(2);
+    for (CrackProfile &profile : profiles) {
+      profile.SetGridSize({g.nex, g.nez}, dim);
+      profile.initFFT(true, dim);
+    }
+    profiles.reserve(profiles.capacity() + 1);
+    fftw.addWisdom();
+    profiles.clear();
+    expectCleanedUp(true, "vector of profiles reallocated, then cleared");
+  }
+  return failures;
+}
+
+// Every FFT set-up is released exactly once, by finalizeFFT, by an
+// assignment or by the destructor, and FFTW is cleaned up when the last one
+// goes. A set-up never released leaks its buffer and plans (LeakSanitizer
+// reports it) and keeps FFTW from ever being cleaned up; one released twice
+// frees its buffer twice. The checks run in a new process, where no profile
+// of an earlier test can be alive.
+TEST(CrackProfileFFT, EveryFFTSetUpIsReleasedOnce) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  // the plan for the whole grid, and the plans for blocks of rows and columns
+  EXPECT_EXIT(std::exit(checkReleasesOfTheFFTSetUp({64, 16}) + checkReleasesOfTheFFTSetUp({256, 256})),
+              ::testing::ExitedWithCode(0), "");
 }
 
 /* -------------------------------------------------------------------------- */
