@@ -6,6 +6,9 @@
 // each nested region, computeStress loops over the modes on the calling
 // thread, which must then take all of them.
 //
+// Destruction: a model can be destroyed in every state, also before
+// initModel.
+//
 // Each test builds its model in a child process started afresh (death test
 // style threadsafe: fork and exec). DataRegister is static, so a process can
 // hold one model at a time, and the OpenMP runtime of GCC does not survive a
@@ -18,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -140,6 +144,49 @@ Failures checkNestedRegion() {
   return compareStressInTeam(128, 128, 2, false, "stress_in_team_nested");
 }
 
+/* -------------------------------------------------------------------------- */
+// States of a model at its destruction
+enum class State { default_constructed, constructed, blank_initialised, initialised };
+
+// Builds a model in the given state and destroys it. The model is built in
+// memory filled with a nonzero pattern, so that a member the constructors
+// leave uninitialised holds garbage, as it may on the heap.
+Failures destroyModel(State state, const std::string &dir) {
+  alignas(SpectralModel) unsigned char storage[sizeof(SpectralModel)];
+  std::memset(storage, 0xa5, sizeof(storage));
+  SpectralModel *model;
+  if (state == State::default_constructed)
+    model = new (storage) SpectralModel();
+  else {
+    std::filesystem::create_directories(dir);
+    model = new (storage) SpectralModel({32, 32}, 10, {1.0, 1.0}, 0.33, 71e9,
+                                        3100, 5, "destruction", dir + "/");
+  }
+  if (state == State::blank_initialised)
+    model->initModel(0.2, true);
+  if (state == State::initialised) {
+    model->initModel(0.2);
+    model->fftOnDisplacements();
+    model->computeStress();
+    model->increaseTimeStep();
+  }
+  model->~SpectralModel();
+  return {};
+}
+
+Failures checkDestroyDefaultConstructed() {
+  return destroyModel(State::default_constructed, "");
+}
+Failures checkDestroyConstructed() {
+  return destroyModel(State::constructed, "destroy_constructed");
+}
+Failures checkDestroyBlankInitialised() {
+  return destroyModel(State::blank_initialised, "destroy_blank_initialised");
+}
+Failures checkDestroyInitialised() {
+  return destroyModel(State::initialised, "destroy_initialised");
+}
+
 } // namespace
 
 /* -------------------------------------------------------------------------- */
@@ -167,4 +214,30 @@ TEST(SpectralModelInTeam, StressInNestedRegion) {
 #endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkNestedRegion), ::testing::ExitedWithCode(0), "");
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(SpectralModelDestruction, DefaultConstructed) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(runInChild(checkDestroyDefaultConstructed),
+              ::testing::ExitedWithCode(0), "");
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(SpectralModelDestruction, ConstructedWithoutInitModel) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(runInChild(checkDestroyConstructed), ::testing::ExitedWithCode(0), "");
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(SpectralModelDestruction, AfterBlankInitModel) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(runInChild(checkDestroyBlankInitialised),
+              ::testing::ExitedWithCode(0), "");
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(SpectralModelDestruction, AfterInitModelAndOneStep) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(runInChild(checkDestroyInitialised), ::testing::ExitedWithCode(0), "");
 }

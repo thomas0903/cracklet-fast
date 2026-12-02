@@ -727,10 +727,11 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
 /* -------------------------------------------------------------------------- */
 SpectralModel::~SpectralModel(){
 
-  for (UInt side = 0; side < 2; ++side) {
-    displacements[side].finalizeFFT();
-    stresses[side].finalizeFFT();
-  }
+  // (displacements and stresses are empty until initModel)
+  for (CrackProfile & displacement : displacements)
+    displacement.finalizeFFT();
+  for (CrackProfile & stress : stresses)
+    stress.finalizeFFT();
 
   this->data_finalize();
   
