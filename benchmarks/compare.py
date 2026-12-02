@@ -280,8 +280,12 @@ def compare_dump(base_dir, cand_dir, args):
         if not (cand_dir / "fields" / f"{name}.json").exists():
             problems.append(f"field {name} missing in candidate")
             continue
-        a, shape_a = load_field(base_dir / "fields", name)
-        b, shape_b = load_field(cand_dir / "fields", name)
+        try:
+            a, shape_a = load_field(base_dir / "fields", name)
+            b, shape_b = load_field(cand_dir / "fields", name)
+        except (OSError, ValueError) as error:
+            problems.append(f"field {name}: {error}")
+            continue
         if shape_a != shape_b:
             problems.append(f"field {name}: shape {shape_a} vs {shape_b}")
             continue
@@ -314,8 +318,12 @@ def compare_dump(base_dir, cand_dir, args):
         if not cand_obs.exists():
             problems.append("observables.txt missing in candidate")
         else:
-            names_a, rows_a = load_observables(base_obs)
-            names_b, rows_b = load_observables(cand_obs)
+            try:
+                names_a, rows_a = load_observables(base_obs)
+                names_b, rows_b = load_observables(cand_obs)
+            except (OSError, ValueError, IndexError) as error:
+                problems.append(f"observables.txt unreadable: {error}")
+                return fields, observables, problems
             if names_a != names_b or rows_a.shape != rows_b.shape or \
                     not np.array_equal(rows_a[:, 0], rows_b[:, 0]):
                 problems.append("observables: columns or steps differ")

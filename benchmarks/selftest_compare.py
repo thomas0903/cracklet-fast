@@ -11,6 +11,7 @@ original and the copy:
   every float64 field and output scaled by 1+1e-13  must pass
   every float64 field and output scaled by 1+1e-8   must fail: fields over tolerance
   one NaN in a field of both sets                 must fail: non-finite field
+  one field file truncated in the candidate       must fail: field size
   one output file removed from the candidate      must fail: output missing
   a failed dump run, then a successful one, in the candidate (as a resumed
   run.py leaves them)                             must fail: failed dump run
@@ -86,6 +87,11 @@ def put_nan(root):
     values = np.fromfile(path, "<f8")
     values[0] = np.nan
     values.tofile(path)
+
+
+def truncate_field(root):
+    path = sorted(root.glob("dumps/**/fields/*.f64"))[0]
+    path.write_bytes(path.read_bytes()[:-8])
 
 
 def first_output(root):
@@ -206,7 +212,7 @@ def failure_reasons(report):
 
 
 def says_same_library(report):
-    return None if report["same_cracklet_library"] else "the report does not say the library is the same"
+    return None if report.get("same_cracklet_library") else "the report does not say the library is the same"
 
 
 def notes_huge_pages(report):
@@ -251,6 +257,8 @@ def main():
         ("scaled by 1+1e-8", lambda r: scale_dumps(r, 1 + 1e-8), False, ["--correctness-only"], 1,
          r"^field .*: over tolerance$", None),
         ("NaN in both sets", put_nan, True, ["--correctness-only"], 1, r"^field .*: non-finite$", None),
+        ("one field file truncated in the candidate", truncate_field, False, ["--correctness-only"], 1,
+         r"^field .*\.f64 has \d+ values, shape says", None),
         ("one output file missing in the candidate", drop_output, False, ["--correctness-only"], 1,
          r"^outputs/.* missing in candidate$", None),
         ("candidate dump failed once before a successful rerun", fail_dump_before_rerun, False,
