@@ -116,8 +116,12 @@ Forced on smaller grids, rows then columns is 6 to 10% slower on one thread
 (256x64: 0.52 ms against 0.48 ms per step), and loses badly when idle threads
 sleep (256x64 on 16 threads with `OMP_WAIT_POLICY=passive`: 1.75 ms against
 0.61 ms). With the default wait policy it would win there (0.24 ms against
-0.62 ms on 16 threads), but the method cannot depend on the wait policy without
-reading environment variables, so those grids keep the plan for the whole grid.
+0.62 ms on 16 threads). Since #23 the library reads the wait policy from the
+environment, but only to decide which thread computes which interface point
+(see compatibility.md, #23). The FFT method is another matter: on some grids
+the two methods give different bits, so a method that followed the wait
+policy would make results depend on the environment. Those grids keep the
+plan for the whole grid.
 From 512x128 on, rows then columns wins at every thread count from 2 under both
 policies.
 

@@ -11,7 +11,23 @@ The goal is at least 10x shorter end-to-end wall time than upstream at every thr
 - Interim official run (`main` at `de76b0e`): 8.5x to 10.3x at one thread and 4.5x to 9.8x at 16 threads. The target is met only by `asperity_restart_3d` and its output variant at one thread (10.1x and 10.3x). It is not met by any case at 2, 4, 8 or 16 threads.
 - With #17 [pending #17], measured by its author with the harness against the same upstream baseline: at one thread every 3D case passes 10x (10.05x to 12.1x), and the three 2D cases stay below it (8.8x to 9.7x).
 - With #19 (merged), measured by its author against `main` with #18 in one session: 0.80 s for `asperity_3d` at 16 threads, against 9.41 s for upstream in the committed baseline (11.8x, computed here across sessions, so not a harness verdict). #17 and #19 have not been measured together.
-- The small 2D cases at 16 threads are the furthest from 10x and may not reach it: upstream itself scales there (`viscoelastic_2d` 24.0 s at one thread, 4.9 s at 16), and the fork's runs there already take about a second. #19 does not change them; what limits them has not been profiled.
+- The small 2D cases at 16 threads are the furthest from 10x and may not reach it: upstream itself scales there (`viscoelastic_2d` 24.0 s at one thread, 4.9 s at 16), and the fork's runs there already take about a second. #19 does not change them; [#23](https://github.com/thomas0903/cracklet-fast/pull/23) profiled them and stops there, see the next section.
+
+## The 2D cases at 16 threads
+
+Measured on the branch of [#23](https://github.com/thomas0903/cracklet-fast/pull/23), which becomes `main` with that PR, and on `main` just before it; profiles with `perf` at 4000 samples per second, 16 threads, default wait policy, benchmark machine below. The PR's reviewer repeated the profile and came to the same conclusion.
+
+| case | points | step at 16 threads | CPU samples idle in libgomp | what the main thread does |
+|---|---|---|---|---|
+| `viscoelastic_2d` | 512 | 228 µs before #23, about 150 µs after | 84% before, 74% after | before: the viscoelastic law, serial, 62%, and the engine's in-block pushes 20%; #23 puts the law on threads (solve 1.06 to 0.75 s with #17), what remains is mostly the in-block pushes |
+| `rate_state_2d` | 256 | 70 µs | 77% | the engine's in-block pushes 44%, the bookkeeping of the law's parallel region (`single`, barriers) about 15%, jump fields 6% |
+| `bimaterial_2d` | 2048 | 280 µs | 72% | the cohesive law, serial at this size, 26%, jump fields 9%, traction assembly 6%, energy integrators 3% |
+
+The reviewer's profiles found 72 to 82% of the samples idle. The engine's in-block push runs serially because its work (a few hundred modes, about 160 multiply-adds each) is below the engine's work threshold for a parallel loop.
+
+What was tried, all bitwise, on 4, 8 and 16 threads under both wait policies: the point loops and the cohesive law on threads at 256 to 2048 points lost under both policies; lowering the engine's work threshold so that the in-block pushes run on threads (an experiment, not a proposed change) gained only on `rate_state_2d` with spinning threads (1.41 to 1.22 s) and lost on the other two cases and with sleeping threads. A step of 70 to 230 µs over a few hundred modes leaves a few microseconds of work per thread and per parallel region, about what starting the region and the barriers at its end cost, so each further region loses.
+
+Against the committed upstream baseline (same machine type, other session), these cases are at about 6.5x, 6.3x and 9.6x at 16 threads and 8.7x to 9.8x at one thread with #17 and #23. Upstream scales well there (`viscoelastic_2d` 24.0 s on one thread, 4.9 s on 16) because its per-step convolution was expensive enough to share; the fork's is not. Getting closer would take the whole step in one parallel region (convolution push, traction assembly, transforms, law and point loops), with the stages separated by barriers instead of regions. The staged public calls (`updateDisplacements`, `fftOnDisplacements`, `computeStress`, `computeInterfaceFields`, `increaseTimeStep`) cannot share a region, so that needs a new entry point for a whole step, which existing programs do not call; the reviewer estimates the gain at 20 to 30% on these cases, not enough for 10x on `viscoelastic_2d` and `rate_state_2d`. The project stops here for these cases.
 
 ## The machine
 
