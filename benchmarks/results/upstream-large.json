@@ -1,5 +1,5 @@
 {
- "schema": 1,
+ "schema": 2,
  "label": "upstream",
  "tier": "large",
  "created_utc": "2026-12-01T17:13:35+00:00",
@@ -41,8 +41,133 @@
   ],
   "reps": 3,
   "dump_threads": "minmax",
-  "omp_env": {}
+  "omp_env": {},
+  "reps_top": 3
  },
+ "sessions": [
+  {
+   "session": "session-2026-12-01T17:13:35+00:00",
+   "started_utc": "2026-12-01T17:13:35+00:00",
+   "ended_utc": "2026-12-01T18:23:56+00:00",
+   "machine": {
+    "cpu_model": "AMD EPYC-Milan Processor",
+    "logical_cpus": 16,
+    "usable_cpus": 16,
+    "memory_gib": 30.6,
+    "os": "Ubuntu 24.04.4 LTS",
+    "kernel": "6.8.0-136-generic",
+    "arch": "x86_64",
+    "python": "3.12.3"
+   },
+   "build": {
+    "case_dir": "cases",
+    "benchmarks_built": "standalone",
+    "compiler": "c++",
+    "compiler_version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "build_type": "Release",
+    "cxx_flags": "-O3 -DNDEBUG -DAKANTU_NDEBUG",
+    "multi_threaded": true,
+    "benchmark_cxx_flags": "-O3 -DNDEBUG",
+    "cracklet_source": {
+     "commit": "64520a3cec59c8c3db0bd5d5636395d969005c71",
+     "dirty": false
+    }
+   },
+   "harness": {
+    "commit": "c13e98810582c7be5f20e384ae67913296a598d6",
+    "dirty": false
+   },
+   "settings": {
+    "threads": [
+     1,
+     2,
+     4,
+     8,
+     16
+    ],
+    "reps": 3,
+    "dump_threads": "minmax",
+    "omp_env": {},
+    "reps_top": 3
+   }
+  },
+  {
+   "session": "production-cases",
+   "started_utc": "2026-12-02T14:22:26+00:00",
+   "ended_utc": "2026-12-02T15:09:11+00:00",
+   "machine": {
+    "transparent_hugepages": {
+     "enabled": "madvise",
+     "defrag": "madvise"
+    },
+    "smt": {
+     "control": "notsupported",
+     "threads_per_core": 1
+    },
+    "cpu_model": "AMD EPYC-Milan Processor",
+    "logical_cpus": 16,
+    "usable_cpus": 16,
+    "memory_gib": 30.6,
+    "os": "Ubuntu 24.04.4 LTS",
+    "kernel": "6.8.0-136-generic",
+    "arch": "x86_64",
+    "python": "3.12.3"
+   },
+   "build": {
+    "case_dir": "cases",
+    "benchmarks_built": "standalone",
+    "compiler": "c++",
+    "compiler_version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "build_type": "Release",
+    "cxx_flags": "-O3 -DNDEBUG -DAKANTU_NDEBUG",
+    "multi_threaded": true,
+    "benchmark_cxx_flags": "-O3 -DNDEBUG",
+    "cracklet_source": {
+     "commit": "64520a3cec59c8c3db0bd5d5636395d969005c71",
+     "dirty": false
+    },
+    "libraries": {
+     "fftw3": {
+      "file": "libfftw3.so.3.6.10",
+      "package": "libfftw3-double3 3.3.10-1ubuntu3",
+      "version": "fftw-3.3.10-sse2-avx"
+     },
+     "fftw3_omp": {
+      "file": "libfftw3_omp.so.3.6.10",
+      "package": "libfftw3-double3 3.3.10-1ubuntu3"
+     },
+     "gsl": {
+      "file": "libgsl.so.27.0.0",
+      "package": "libgsl27 2.7.1+dfsg-6ubuntu2",
+      "version": "2.7.1"
+     },
+     "gomp": {
+      "file": "libgomp.so.1.0.0",
+      "package": "libgomp1 14.2.0-4ubuntu2~24.04.1"
+     }
+    }
+   },
+   "harness": {
+    "commit": "37e96dd848b3d5af69babb36188f4053a3f14f2c",
+    "dirty": false
+   },
+   "settings": {
+    "threads": [
+     1,
+     2,
+     4,
+     8,
+     16
+    ],
+    "reps": 3,
+    "reps_top": 3,
+    "dump_threads": "minmax",
+    "exclusive_prefix": true,
+    "shared_prefix": true,
+    "omp_env": {}
+   }
+  }
+ ],
  "runs": [
   {
    "wall_s": 154.40726024899777,
@@ -1063,6 +1188,330 @@
    "steps": 2000,
    "threads": 16,
    "rep": 2
+  },
+  {
+   "wall_s": 194.00218462500197,
+   "max_rss_mib": 5688.25,
+   "user_s": 656.968479,
+   "sys_s": 6.415076,
+   "returncode": 0,
+   "loadavg_1min_before": 12.193359375,
+   "started_utc": "2026-12-02T14:34:21+00:00",
+   "steal_s": 0.1,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.96482568,
+    "tail_s": 41.9732951,
+    "solve_s": 191.666015,
+    "dump_s": 5.2e-07
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "rep": 0
+  },
+  {
+   "wall_s": 131.31058292998932,
+   "max_rss_mib": 5687.88671875,
+   "user_s": 1538.635473,
+   "sys_s": 6.579073,
+   "returncode": 0,
+   "loadavg_1min_before": 2.9150390625,
+   "started_utc": "2026-12-02T14:38:04+00:00",
+   "steal_s": 0.19,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 2.01230475,
+    "tail_s": 25.6185988,
+    "solve_s": 128.922729,
+    "dump_s": 6.5e-07
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "rep": 0
+  },
+  {
+   "wall_s": 208.4561646200018,
+   "max_rss_mib": 5687.390625,
+   "user_s": 682.375439,
+   "sys_s": 3.390039,
+   "returncode": 0,
+   "loadavg_1min_before": 8.38671875,
+   "started_utc": "2026-12-02T14:40:32+00:00",
+   "steal_s": 0.08,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 2.09071263,
+    "tail_s": 44.8239907,
+    "solve_s": 205.982544,
+    "dump_s": 5.7e-07
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "rep": 0
+  },
+  {
+   "wall_s": 143.28257423700416,
+   "max_rss_mib": 5686.92578125,
+   "user_s": 1559.724684,
+   "sys_s": 3.604337,
+   "returncode": 0,
+   "loadavg_1min_before": 3.2783203125,
+   "started_utc": "2026-12-02T14:44:09+00:00",
+   "steal_s": 0.14,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.94293658,
+    "tail_s": 27.1557833,
+    "solve_s": 140.963636,
+    "dump_s": 5.3e-07
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "rep": 0
+  },
+  {
+   "wall_s": 195.0502290130098,
+   "max_rss_mib": 5688.109375,
+   "user_s": 663.141303,
+   "sys_s": 6.072952,
+   "returncode": 0,
+   "loadavg_1min_before": 10.12548828125,
+   "started_utc": "2026-12-02T14:46:38+00:00",
+   "steal_s": 0.09,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.96371996,
+    "tail_s": 42.1930818,
+    "solve_s": 192.716139,
+    "dump_s": 5.4e-07
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "rep": 1
+  },
+  {
+   "wall_s": 127.8835259059997,
+   "max_rss_mib": 5688.3671875,
+   "user_s": 1482.161238,
+   "sys_s": 6.564271,
+   "returncode": 0,
+   "loadavg_1min_before": 4.9013671875,
+   "started_utc": "2026-12-02T14:49:57+00:00",
+   "steal_s": 0.18,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.91487114,
+    "tail_s": 24.6553267,
+    "solve_s": 125.582136,
+    "dump_s": 4.2e-07
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "rep": 1
+  },
+  {
+   "wall_s": 205.9714189380029,
+   "max_rss_mib": 5687.265625,
+   "user_s": 675.98593,
+   "sys_s": 3.243136,
+   "returncode": 0,
+   "loadavg_1min_before": 11.87548828125,
+   "started_utc": "2026-12-02T14:52:08+00:00",
+   "steal_s": 0.12,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.99733252,
+    "tail_s": 44.1658147,
+    "solve_s": 203.591045,
+    "dump_s": 5.6e-07
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "rep": 1
+  },
+  {
+   "wall_s": 137.4104113959911,
+   "max_rss_mib": 5687.05078125,
+   "user_s": 1471.924067,
+   "sys_s": 3.564993,
+   "returncode": 0,
+   "loadavg_1min_before": 3.4931640625,
+   "started_utc": "2026-12-02T14:55:36+00:00",
+   "steal_s": 0.17,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.93514009,
+    "tail_s": 26.2224166,
+    "solve_s": 135.097259,
+    "dump_s": 7e-07
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "rep": 1
+  },
+  {
+   "wall_s": 193.0791807009955,
+   "max_rss_mib": 5688.1484375,
+   "user_s": 653.998049,
+   "sys_s": 6.399451,
+   "returncode": 0,
+   "loadavg_1min_before": 11.49169921875,
+   "started_utc": "2026-12-02T14:57:54+00:00",
+   "steal_s": 0.07,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 2.00209184,
+    "tail_s": 42.0465572,
+    "solve_s": 190.703895,
+    "dump_s": 6.1e-07
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "rep": 2
+  },
+  {
+   "wall_s": 129.03767773600703,
+   "max_rss_mib": 5688.03125,
+   "user_s": 1491.46357,
+   "sys_s": 6.351338,
+   "returncode": 0,
+   "loadavg_1min_before": 4.1279296875,
+   "started_utc": "2026-12-02T15:01:09+00:00",
+   "steal_s": 0.17,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.91994422,
+    "tail_s": 24.2528535,
+    "solve_s": 126.744068,
+    "dump_s": 5.9e-07
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "rep": 2
+  },
+  {
+   "wall_s": 206.08064625499537,
+   "max_rss_mib": 5687.0703125,
+   "user_s": 674.454982,
+   "sys_s": 3.111257,
+   "returncode": 0,
+   "loadavg_1min_before": 11.00634765625,
+   "started_utc": "2026-12-02T15:03:19+00:00",
+   "steal_s": 0.07,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.91196143,
+    "tail_s": 44.2322027,
+    "solve_s": 203.775467,
+    "dump_s": 5.8e-07
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "rep": 2
+  },
+  {
+   "wall_s": 140.7202346099948,
+   "max_rss_mib": 5686.9296875,
+   "user_s": 1531.703177,
+   "sys_s": 3.7533659999999998,
+   "returncode": 0,
+   "loadavg_1min_before": 3.43310546875,
+   "started_utc": "2026-12-02T15:06:50+00:00",
+   "steal_s": 0.18,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.93881656,
+    "tail_s": 27.1455107,
+    "solve_s": 138.398883,
+    "dump_s": 8.1e-07
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "rep": 2
   }
  ],
  "summary": [
@@ -1371,6 +1820,82 @@
    "setup_s_median": 2.02037672,
    "solve_s_median": 465.123861,
    "dump_s_median": 1.01e-06
+  },
+  {
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "reps": 3,
+   "failed": 0,
+   "wall_min_s": 193.0791807009955,
+   "wall_median_s": 194.00218462500197,
+   "wall_max_s": 195.0502290130098,
+   "max_rss_mib": 5688.25,
+   "max_rss_median_mib": 5688.1484375,
+   "setup_s_median": 1.96482568,
+   "tail_s_median": 42.0465572,
+   "solve_s_median": 191.666015,
+   "dump_s_median": 5.4e-07
+  },
+  {
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "reps": 3,
+   "failed": 0,
+   "wall_min_s": 127.8835259059997,
+   "wall_median_s": 129.03767773600703,
+   "wall_max_s": 131.31058292998932,
+   "max_rss_mib": 5688.3671875,
+   "max_rss_median_mib": 5688.03125,
+   "setup_s_median": 1.91994422,
+   "tail_s_median": 24.6553267,
+   "solve_s_median": 126.744068,
+   "dump_s_median": 5.9e-07
+  },
+  {
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "reps": 3,
+   "failed": 0,
+   "wall_min_s": 205.9714189380029,
+   "wall_median_s": 206.08064625499537,
+   "wall_max_s": 208.4561646200018,
+   "max_rss_mib": 5687.390625,
+   "max_rss_median_mib": 5687.265625,
+   "setup_s_median": 1.99733252,
+   "tail_s_median": 44.2322027,
+   "solve_s_median": 203.775467,
+   "dump_s_median": 5.7e-07
+  },
+  {
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "reps": 3,
+   "failed": 0,
+   "wall_min_s": 137.4104113959911,
+   "wall_median_s": 140.7202346099948,
+   "wall_max_s": 143.28257423700416,
+   "max_rss_mib": 5687.05078125,
+   "max_rss_median_mib": 5686.9296875,
+   "setup_s_median": 1.93881656,
+   "tail_s_median": 27.1455107,
+   "solve_s_median": 138.398883,
+   "dump_s_median": 7e-07
   }
  ],
  "dumps": [
@@ -1533,7 +2058,114 @@
    "steps": 2000,
    "threads": 16,
    "dir": "dumps/rough_surface_3d/512x512_s2000/t16"
+  },
+  {
+   "wall_s": 192.69209069600038,
+   "max_rss_mib": 5688.15625,
+   "user_s": 654.676188,
+   "sys_s": 6.289014,
+   "returncode": 0,
+   "loadavg_1min_before": 10.1953125,
+   "started_utc": "2026-12-02T14:22:52+00:00",
+   "steal_s": 0.06,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 2.13436291,
+    "tail_s": 41.9325261,
+    "solve_s": 190.156638,
+    "dump_s": 0.030558598
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "dir": "dumps/mode2_slip_weakening_3d/512x512_s500/t4"
+  },
+  {
+   "wall_s": 129.32406853498833,
+   "max_rss_mib": 5688.18359375,
+   "user_s": 1506.244453,
+   "sys_s": 6.579029,
+   "returncode": 0,
+   "loadavg_1min_before": 3.61572265625,
+   "started_utc": "2026-12-02T14:26:19+00:00",
+   "steal_s": 0.24,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 1.99963741,
+    "tail_s": 25.5605928,
+    "solve_s": 126.925004,
+    "dump_s": 0.025204535
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "dir": "dumps/mode2_slip_weakening_3d/512x512_s500/t16"
+  },
+  {
+   "wall_s": 206.30811616701249,
+   "max_rss_mib": 5687.140625,
+   "user_s": 677.564386,
+   "sys_s": 3.338982,
+   "returncode": 0,
+   "loadavg_1min_before": 7.81787109375,
+   "started_utc": "2026-12-02T14:28:36+00:00",
+   "steal_s": 0.1,
+   "env": {
+    "OMP_NUM_THREADS": "4"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 2.06095453,
+    "tail_s": 44.2747839,
+    "solve_s": 203.849073,
+    "dump_s": 0.026550045
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 4,
+   "dir": "dumps/mode2_rate_state_3d/512x512_s500/t4"
+  },
+  {
+   "wall_s": 130.31128534500021,
+   "max_rss_mib": 5687.1796875,
+   "user_s": 1344.478401,
+   "sys_s": 4.071706,
+   "returncode": 0,
+   "loadavg_1min_before": 3.9619140625,
+   "started_utc": "2026-12-02T14:32:07+00:00",
+   "steal_s": 0.12,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 2.05085647,
+    "tail_s": 24.3758688,
+    "solve_s": 127.844241,
+    "dump_s": 0.037563074
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "512x512_s500",
+   "nx": 512,
+   "nz": 512,
+   "steps": 500,
+   "threads": 16,
+   "dir": "dumps/mode2_rate_state_3d/512x512_s500/t16"
   }
- ],
- "resumed_utc": "2026-12-01T18:23:56+00:00"
+ ]
 }

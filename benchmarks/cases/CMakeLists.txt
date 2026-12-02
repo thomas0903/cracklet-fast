@@ -12,6 +12,8 @@ set(BENCHMARK_CASES
   bimaterial_2d
   rate_state_2d
   viscoelastic_2d
+  mode2_slip_weakening
+  mode2_rate_state
   )
 
 foreach(_case ${BENCHMARK_CASES})

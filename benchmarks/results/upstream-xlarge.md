@@ -9,3 +9,5 @@ Median wall time of the whole process in seconds (min to max over the repetition
 | case | size | 16 thr | peak RSS MiB |
 |---|---|---:|---:|
 | rough_surface_3d | 1024x1024_s1000 | 938.22 | 22871 |
+| mode2_slip_weakening_3d | 1024x1024_s400 | 404.26 | 22609 |
+| mode2_rate_state_3d | 1024x1024_s400 | 442.18 | 22605 |

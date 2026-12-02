@@ -1,5 +1,5 @@
 {
- "schema": 1,
+ "schema": 2,
  "label": "upstream",
  "tier": "xlarge",
  "created_utc": "2026-12-01T20:44:32+00:00",
@@ -41,8 +41,133 @@
   ],
   "reps": 1,
   "dump_threads": "minmax",
-  "omp_env": {}
+  "omp_env": {},
+  "reps_top": 1
  },
+ "sessions": [
+  {
+   "session": "session-2026-12-01T20:44:32+00:00",
+   "started_utc": "2026-12-01T20:44:32+00:00",
+   "ended_utc": null,
+   "machine": {
+    "cpu_model": "AMD EPYC-Milan Processor",
+    "logical_cpus": 16,
+    "usable_cpus": 16,
+    "memory_gib": 30.6,
+    "os": "Ubuntu 24.04.4 LTS",
+    "kernel": "6.8.0-136-generic",
+    "arch": "x86_64",
+    "python": "3.12.3"
+   },
+   "build": {
+    "case_dir": "cases",
+    "benchmarks_built": "standalone",
+    "compiler": "c++",
+    "compiler_version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "build_type": "Release",
+    "cxx_flags": "-O3 -DNDEBUG -DAKANTU_NDEBUG",
+    "multi_threaded": true,
+    "benchmark_cxx_flags": "-O3 -DNDEBUG",
+    "cracklet_source": {
+     "commit": "64520a3cec59c8c3db0bd5d5636395d969005c71",
+     "dirty": false
+    }
+   },
+   "harness": {
+    "commit": "c13e98810582c7be5f20e384ae67913296a598d6",
+    "dirty": false
+   },
+   "settings": {
+    "threads": [
+     1,
+     2,
+     4,
+     8,
+     16
+    ],
+    "reps": 1,
+    "dump_threads": "minmax",
+    "omp_env": {},
+    "reps_top": 1
+   }
+  },
+  {
+   "session": "production-cases",
+   "started_utc": "2026-12-02T15:09:11+00:00",
+   "ended_utc": "2026-12-02T15:37:38+00:00",
+   "machine": {
+    "transparent_hugepages": {
+     "enabled": "madvise",
+     "defrag": "madvise"
+    },
+    "smt": {
+     "control": "notsupported",
+     "threads_per_core": 1
+    },
+    "cpu_model": "AMD EPYC-Milan Processor",
+    "logical_cpus": 16,
+    "usable_cpus": 16,
+    "memory_gib": 30.6,
+    "os": "Ubuntu 24.04.4 LTS",
+    "kernel": "6.8.0-136-generic",
+    "arch": "x86_64",
+    "python": "3.12.3"
+   },
+   "build": {
+    "case_dir": "cases",
+    "benchmarks_built": "standalone",
+    "compiler": "c++",
+    "compiler_version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "build_type": "Release",
+    "cxx_flags": "-O3 -DNDEBUG -DAKANTU_NDEBUG",
+    "multi_threaded": true,
+    "benchmark_cxx_flags": "-O3 -DNDEBUG",
+    "cracklet_source": {
+     "commit": "64520a3cec59c8c3db0bd5d5636395d969005c71",
+     "dirty": false
+    },
+    "libraries": {
+     "fftw3": {
+      "file": "libfftw3.so.3.6.10",
+      "package": "libfftw3-double3 3.3.10-1ubuntu3",
+      "version": "fftw-3.3.10-sse2-avx"
+     },
+     "fftw3_omp": {
+      "file": "libfftw3_omp.so.3.6.10",
+      "package": "libfftw3-double3 3.3.10-1ubuntu3"
+     },
+     "gsl": {
+      "file": "libgsl.so.27.0.0",
+      "package": "libgsl27 2.7.1+dfsg-6ubuntu2",
+      "version": "2.7.1"
+     },
+     "gomp": {
+      "file": "libgomp.so.1.0.0",
+      "package": "libgomp1 14.2.0-4ubuntu2~24.04.1"
+     }
+    }
+   },
+   "harness": {
+    "commit": "37e96dd848b3d5af69babb36188f4053a3f14f2c",
+    "dirty": false
+   },
+   "settings": {
+    "threads": [
+     1,
+     2,
+     4,
+     8,
+     16
+    ],
+    "reps": 1,
+    "reps_top": 1,
+    "dump_threads": "minmax",
+    "exclusive_prefix": true,
+    "shared_prefix": true,
+    "omp_env": {}
+   }
+  }
+ ],
  "runs": [
   {
    "wall_s": 938.2185585329935,
@@ -61,6 +186,60 @@
    "nx": 1024,
    "nz": 1024,
    "steps": 1000,
+   "threads": 16,
+   "rep": 0
+  },
+  {
+   "wall_s": 404.2611482270004,
+   "max_rss_mib": 22608.87890625,
+   "user_s": 3663.499687,
+   "sys_s": 24.717154999999998,
+   "returncode": 0,
+   "loadavg_1min_before": 9.18505859375,
+   "started_utc": "2026-12-02T15:23:29+00:00",
+   "steal_s": 0.55,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 7.78729967,
+    "tail_s": 75.9400593,
+    "solve_s": 394.882975,
+    "dump_s": 8.6e-07
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "1024x1024_s400",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 400,
+   "threads": 16,
+   "rep": 0
+  },
+  {
+   "wall_s": 442.1836659620021,
+   "max_rss_mib": 22605.12109375,
+   "user_s": 3712.618023,
+   "sys_s": 13.515516,
+   "returncode": 0,
+   "loadavg_1min_before": 11.63525390625,
+   "started_utc": "2026-12-02T15:30:16+00:00",
+   "steal_s": 0.38,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 7.76654844,
+    "tail_s": 84.9096535,
+    "solve_s": 432.768661,
+    "dump_s": 8.1e-07
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "1024x1024_s400",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 400,
    "threads": 16,
    "rep": 0
   }
@@ -83,6 +262,44 @@
    "setup_s_median": 8.35843618,
    "solve_s_median": 928.353257,
    "dump_s_median": 1.37e-06
+  },
+  {
+   "case": "mode2_slip_weakening_3d",
+   "size": "1024x1024_s400",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 400,
+   "threads": 16,
+   "reps": 1,
+   "failed": 0,
+   "wall_min_s": 404.2611482270004,
+   "wall_median_s": 404.2611482270004,
+   "wall_max_s": 404.2611482270004,
+   "max_rss_mib": 22608.87890625,
+   "max_rss_median_mib": 22608.87890625,
+   "setup_s_median": 7.78729967,
+   "tail_s_median": 75.9400593,
+   "solve_s_median": 394.882975,
+   "dump_s_median": 8.6e-07
+  },
+  {
+   "case": "mode2_rate_state_3d",
+   "size": "1024x1024_s400",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 400,
+   "threads": 16,
+   "reps": 1,
+   "failed": 0,
+   "wall_min_s": 442.1836659620021,
+   "wall_median_s": 442.1836659620021,
+   "wall_max_s": 442.1836659620021,
+   "max_rss_mib": 22605.12109375,
+   "max_rss_median_mib": 22605.12109375,
+   "setup_s_median": 7.76654844,
+   "tail_s_median": 84.9096535,
+   "solve_s_median": 432.768661,
+   "dump_s_median": 8.1e-07
   }
  ],
  "dumps": [
@@ -105,6 +322,60 @@
    "steps": 1000,
    "threads": 16,
    "dir": "dumps/rough_surface_3d/1024x1024_s1000/t16"
+  },
+  {
+   "wall_s": 410.3134640389908,
+   "max_rss_mib": 22608.93359375,
+   "user_s": 3725.777655,
+   "sys_s": 26.177884,
+   "returncode": 0,
+   "loadavg_1min_before": 10.70263671875,
+   "started_utc": "2026-12-02T15:09:15+00:00",
+   "steal_s": 0.45,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 9.86645382,
+    "tail_s": 74.4741638,
+    "solve_s": 398.66196,
+    "dump_s": 0.108660252
+   },
+   "case": "mode2_slip_weakening_3d",
+   "size": "1024x1024_s400",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 400,
+   "threads": 16,
+   "dir": "dumps/mode2_slip_weakening_3d/1024x1024_s400/t16"
+  },
+  {
+   "wall_s": 437.54848430200946,
+   "max_rss_mib": 22604.625,
+   "user_s": 3655.892594,
+   "sys_s": 14.147829,
+   "returncode": 0,
+   "loadavg_1min_before": 12.0322265625,
+   "started_utc": "2026-12-02T15:16:08+00:00",
+   "steal_s": 0.37,
+   "env": {
+    "OMP_NUM_THREADS": "16"
+   },
+   "cpu_check": null,
+   "phases": {
+    "setup_s": 7.51253068,
+    "tail_s": 82.1575811,
+    "solve_s": 428.359543,
+    "dump_s": 0.119381268
+   },
+   "case": "mode2_rate_state_3d",
+   "size": "1024x1024_s400",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 400,
+   "threads": 16,
+   "dir": "dumps/mode2_rate_state_3d/1024x1024_s400/t16"
   }
  ]
 }

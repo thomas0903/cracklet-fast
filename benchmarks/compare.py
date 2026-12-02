@@ -12,8 +12,10 @@ and the same tier. Otherwise compare.py refuses (exit 2) unless
 --allow-mismatch is given.
 
 Timing: per row, the speedup baseline/candidate of the median wall time and
-the ratio of peak RSS candidate/baseline. A row fails when its speedup is
-below --min-speedup, when a repetition failed on either side, or when a run
+the ratio of peak RSS candidate/baseline. Cases that also report the wall
+time of the last fifth of their time steps (tail_s) get a second speedup for
+that part. A row fails when its speedup, or its last-fifth speedup where there
+is one, is below --min-speedup, when a repetition failed on either side, or when a run
 used more CPU time than its thread count allows or far less than it should
 (see run.py, cpu_check); --allow-cpu-flags turns the last check off. Fewer
 than 3 repetitions on either side gives a warning.
@@ -168,6 +170,13 @@ def compare_timing(base, cand, args):
             })
             if row["speedup"] < args.min_speedup:
                 row["problems"].append(f"speedup {row['speedup']:.2f} < {args.min_speedup:g}")
+            # Wall time of the last fifth of the steps, where a long production
+            # run spends most of its time (cases with a TailTimer).
+            if "tail_s_median" in b and "tail_s_median" in c:
+                row.update({"baseline_tail_s": b["tail_s_median"], "candidate_tail_s": c["tail_s_median"],
+                            "tail_speedup": b["tail_s_median"] / c["tail_s_median"]})
+                if row["tail_speedup"] < args.min_speedup:
+                    row["problems"].append(f"last-fifth speedup {row['tail_speedup']:.2f} < {args.min_speedup:g}")
         elif c is not None:
             row["problems"].append("no successful repetition on one side")
         row["pass"] = not row["problems"]
@@ -372,15 +381,16 @@ def markdown_report(base, cand, timing, warnings, correctness, context, args):
     if timing is not None:
         lines += [f"## Timing (pass: speedup >= {args.min_speedup:g})", "",
                   "| case | size | threads | baseline s | candidate s | speedup | speedup (min) "
-                  "| baseline RSS MiB | candidate RSS MiB | RSS ratio | pass |",
-                  "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+                  "| speedup, last fifth | baseline RSS MiB | candidate RSS MiB | RSS ratio | pass |",
+                  "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
         for r in timing:
             if "speedup" in r:
+                tail = f"{r['tail_speedup']:.2f}" if "tail_speedup" in r else ""
                 cells = (f"{r['baseline_median_s']:.2f} | {r['candidate_median_s']:.2f} | {r['speedup']:.2f} "
-                         f"| {r['speedup_min']:.2f} | {r['baseline_rss_mib']:.0f} | {r['candidate_rss_mib']:.0f} "
-                         f"| {r['rss_ratio']:.2f}")
+                         f"| {r['speedup_min']:.2f} | {tail} | {r['baseline_rss_mib']:.0f} "
+                         f"| {r['candidate_rss_mib']:.0f} | {r['rss_ratio']:.2f}")
             else:
-                cells = " | | | | | | "
+                cells = " | | | | | | | "
             verdict = "yes" if r["pass"] else "NO: " + "; ".join(r["problems"])
             lines.append(f"| {r['case']} | {r['size']} | {r['threads']} | {cells} | {verdict} |")
         lines.append("")

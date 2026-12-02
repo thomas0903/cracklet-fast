@@ -12,3 +12,5 @@ Median wall time of the whole process in seconds (min to max over the repetition
 | bimaterial_3d | 256x256_s400 | 94.07 | 56.81 | 37.34 | 28.16 | 25.69 | 1124 |
 | rate_state_3d | 256x256_s400 | 138.44 | 82.48 | 54.68 | 41.74 | 38.66 (36.69 to 39.60) | 1886 |
 | rough_surface_3d | 512x512_s2000 |  |  | 897.98 |  | 468.54 | 5780 |
+| mode2_slip_weakening_3d | 512x512_s500 |  |  | 194.00 |  | 129.04 | 5688 |
+| mode2_rate_state_3d | 512x512_s500 |  |  | 206.08 |  | 140.72 | 5687 |

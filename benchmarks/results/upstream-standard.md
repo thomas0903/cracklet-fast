@@ -17,3 +17,7 @@ Median wall time of the whole process in seconds (min to max over the repetition
 | rate_state_2d | 256x1_s20001 | 33.59 | 23.73 | 15.29 | 10.85 | 8.88 (8.36 to 10.03) | 25 |
 | viscoelastic_2d | 512x1_s5000 | 23.97 | 14.76 | 9.75 | 6.21 | 4.89 (4.75 to 6.24) | 73 |
 | asperity_restart_3d_output | 256x64_s400 | 46.92 |  | 18.32 |  | 10.69 | 376 |
+| mode2_slip_weakening_3d | 256x256_s1000 | 318.80 | 183.65 | 112.79 | 79.47 | 69.37 (64.45 to 73.28) | 1448 |
+| mode2_rate_state_3d | 256x256_s1000 | 331.25 | 189.82 | 118.69 | 85.73 | 73.32 (70.23 to 76.32) | 1448 |
+| mode2_slip_weakening_2d | 1024x1_s5000 | 31.10 | 18.69 | 11.92 | 8.81 | 6.92 | 82 |
+| mode2_rate_state_2d | 512x1_s20000 | 75.27 | 45.74 | 31.44 (30.12 to 31.73) | 19.94 | 15.59 (14.84 to 15.77) | 45 |

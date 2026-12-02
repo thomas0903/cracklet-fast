@@ -17,10 +17,17 @@ Output directory layout:
 Python 3.8+ standard library only (numpy is needed by compare.py, not here).
 """
 
+import os
+
+# The CPUs this process may use when it starts, before anything can change it.
+# Loading an OpenMP runtime with OMP_PROC_BIND set pins the loading thread to
+# one CPU, and every process started afterwards inherits that mask; the cases
+# are started with this mask instead (see start_affinity()).
+START_AFFINITY = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+
 import argparse
 import datetime
 import json
-import os
 import platform
 import re
 import shlex
@@ -39,9 +46,13 @@ CASES = [
     "bimaterial_3d",
     "rate_state_3d",
     "rough_surface_3d",
+    "mode2_slip_weakening_3d",
+    "mode2_rate_state_3d",
     "bimaterial_2d",
     "rate_state_2d",
     "viscoelastic_2d",
+    "mode2_slip_weakening_2d",
+    "mode2_rate_state_2d",
 ]
 
 # (nx, nz, steps[, threads]) per case and tier; nz = 1 marks a 2D case. An
@@ -53,6 +64,9 @@ CASES = [
 #   (about 6 GB) only at 4 and 16 threads.
 # xlarge: rough_surface_3d at 1024^2 (about 24 GB for upstream), 16 threads;
 #   meant to be run once with --reps 1.
+# mode2_*: the two programs the upstream maintainers run in production, in 2D
+#   as they run them and in 3D with full histories; the 3D step counts keep
+#   the upstream baseline of all mode2 entries at about three hours.
 TIERS = {
     "smoke": {
         "asperity_3d": [(64, 16, 100)],
@@ -64,6 +78,10 @@ TIERS = {
         "bimaterial_2d": [(512, 1, 500)],
         "rate_state_2d": [(128, 1, 2000)],
         "viscoelastic_2d": [(32, 1, 2000)],
+        "mode2_slip_weakening_3d": [(32, 32, 100)],
+        "mode2_rate_state_3d": [(32, 32, 100)],
+        "mode2_slip_weakening_2d": [(256, 1, 1200)],
+        "mode2_rate_state_2d": [(128, 1, 2000)],
     },
     "standard": {
         "asperity_3d": [(256, 64, 600)],
@@ -75,15 +93,23 @@ TIERS = {
         "bimaterial_2d": [(2048, 1, 3500)],
         "rate_state_2d": [(256, 1, 20001)],
         "viscoelastic_2d": [(512, 1, 5000)],
+        "mode2_slip_weakening_3d": [(256, 256, 1000)],
+        "mode2_rate_state_3d": [(256, 256, 1000)],
+        "mode2_slip_weakening_2d": [(1024, 1, 5000)],
+        "mode2_rate_state_2d": [(512, 1, 20000)],
     },
     "large": {
         "asperity_3d": [(512, 128, 600)],
         "bimaterial_3d": [(256, 256, 400)],
         "rate_state_3d": [(256, 256, 400)],
         "rough_surface_3d": [(512, 512, 2000, (4, 16))],
+        "mode2_slip_weakening_3d": [(512, 512, 500, (4, 16))],
+        "mode2_rate_state_3d": [(512, 512, 500, (4, 16))],
     },
     "xlarge": {
         "rough_surface_3d": [(1024, 1024, 1000, (16,))],
+        "mode2_slip_weakening_3d": [(1024, 1024, 400, (16,))],
+        "mode2_rate_state_3d": [(1024, 1024, 400, (16,))],
     },
 }
 
@@ -92,7 +118,12 @@ TIERS = {
 # asperity_restart_3d_output is asperity_restart_3d with the output of its
 # upstream example.
 CASE_ARGS = {"rough_surface_3d": ["--output"], "asperity_restart_3d_output": ["--output"]}
-CASE_EXECUTABLE = {"asperity_restart_3d_output": "asperity_restart_3d"}
+# The mode II production cases run 2D or 3D from one source each, chosen by nz.
+CASE_EXECUTABLE = {"asperity_restart_3d_output": "asperity_restart_3d",
+                   "mode2_slip_weakening_2d": "mode2_slip_weakening",
+                   "mode2_slip_weakening_3d": "mode2_slip_weakening",
+                   "mode2_rate_state_2d": "mode2_rate_state",
+                   "mode2_rate_state_3d": "mode2_rate_state"}
 # Binary output files a case writes besides its field dump, with their numpy
 # dtype (DataDumper writes each value in its own type: Real fields as float64,
 # the crack state as 32-bit unsigned integers). Dump runs keep them in outputs/
@@ -231,6 +262,40 @@ def git_info(directory):
     return {"commit": commit, "dirty": bool(status) if status is not None else None}
 
 
+def start_affinity():
+    """Give this process back the CPUs it started with, so that the cases it starts inherit them."""
+    if START_AFFINITY is not None:
+        os.sched_setaffinity(0, START_AFFINITY)
+
+
+# Version strings are read in a short-lived child: loading a library here
+# could pull in an OpenMP runtime, which with OMP_PROC_BIND set would pin this
+# process (and so every case it starts) to one CPU.
+VERSION_PROBE = """
+import ctypes, sys
+lib = ctypes.CDLL(sys.argv[1])
+symbol = {"fftw3": "fftw_version", "gsl": "gsl_version"}[sys.argv[2]]
+if sys.argv[2] == "fftw3":
+    print((ctypes.c_char * 64).in_dll(lib, symbol).value.decode())
+else:
+    print(ctypes.c_char_p.in_dll(lib, symbol).value.decode())
+"""
+
+
+def library_version(path, name):
+    if name not in ("fftw3", "gsl"):
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OMP_", "GOMP_", "KMP_"))}
+    try:
+        out = subprocess.run([sys.executable, "-c", VERSION_PROBE, path, name], capture_output=True,
+                             text=True, timeout=30, env=env)
+        if out.returncode != 0:
+            return None
+        return out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def library_versions(executable):
     """Path and version of the FFTW, GSL and OpenMP runtime libraries the cases load."""
     if sys.platform == "darwin":
@@ -244,16 +309,7 @@ def library_versions(executable):
         for path in paths:
             if re.search(rf"/lib{name}[.-]", path):
                 entry = {"file": Path(os.path.realpath(path)).name}
-                version = None
-                try:
-                    import ctypes
-                    lib = ctypes.CDLL(path)
-                    if name == "fftw3":
-                        version = (ctypes.c_char * 64).in_dll(lib, "fftw_version").value.decode()
-                    elif name == "gsl":
-                        version = ctypes.c_char_p.in_dll(lib, "gsl_version").value.decode()
-                except (OSError, ValueError):
-                    pass
+                version = library_version(path, name)
                 owner = command_output(["dpkg-query", "-S", os.path.realpath(path)])
                 if owner:
                     package = owner.split(":")[0]
@@ -335,6 +391,7 @@ def measure(cmd, cwd, env, log_path, timeout):
         load = os.getloadavg()[0]
         started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         steal_before = steal_jiffies()
+        start_affinity()
         start = time.perf_counter()
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
         timer = threading.Timer(timeout, proc.kill) if timeout else None
@@ -376,6 +433,7 @@ def run_process(cmd, cwd, threads, log_path, timeout, prefix):
         result_path = Path(f"{log_path}.measure.json")
         wrapper = [*shlex.split(prefix), sys.executable, str(Path(__file__).resolve()), "--measure",
                    str(result_path), str(log_path), str(timeout), "--", *cmd]
+        start_affinity()
         status = subprocess.run(wrapper, cwd=cwd, env=env).returncode
         if result_path.exists():
             rec = json.loads(result_path.read_text())
@@ -489,6 +547,11 @@ def summarise(runs):
                 "wall_max_s": max(walls),
                 "max_rss_mib": max(rss),
                 "max_rss_median_mib": statistics.median(rss),
+                # CPU seconds (user + system) per wall second; about the thread
+                # count when every thread had a core of its own
+                "cpu_per_wall_median": statistics.median(
+                    (r["user_s"] + r["sys_s"]) / r["wall_s"] if r["wall_s"] > 0 else 0.0 for r in ok),
+                "cpu_check_flags": sorted({r["cpu_check"] for r in ok if r.get("cpu_check")}),
             })
             for key in ok[0]["phases"]:
                 values = [r["phases"].get(key) for r in ok if key in r["phases"]]
@@ -504,6 +567,8 @@ def main():
     p.add_argument("--out", required=True, type=Path, help="result directory to create")
     p.add_argument("--tier", choices=sorted(TIERS), default="smoke")
     p.add_argument("--cases", default="all", help="comma separated case names (default: all in the tier)")
+    p.add_argument("--grid", help="NX,NZ,STEPS: run the cases given with --cases at this one size instead "
+                                  "of the sizes of a tier (NZ = 1 for 2D); the results get the tier name 'custom'")
     p.add_argument("--threads", help="comma separated thread counts (default: 1,2,4,8,16 up to the core count)")
     p.add_argument("--reps", type=int, default=3, help="timing repetitions (default 3)")
     p.add_argument("--reps-top", type=int, default=5,
@@ -526,9 +591,16 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="print the matrix and exit")
     args = p.parse_args()
 
-    tier = TIERS[args.tier]
+    if args.grid:
+        if args.cases == "all":
+            sys.exit("run.py: --grid needs --cases")
+        nx, nz, steps = parse_int_list(args.grid)
+        args.tier = "custom"
+        tier = {c: [(nx, nz, steps)] for c in args.cases.split(",")}
+    else:
+        tier = TIERS[args.tier]
     cases = [c for c in CASES if c in tier] if args.cases == "all" else args.cases.split(",")
-    unknown = [c for c in cases if c not in tier]
+    unknown = [c for c in cases if c not in tier or c not in CASES]
     if unknown:
         sys.exit(f"run.py: cases not in tier {args.tier}: {', '.join(unknown)}")
     cpus = usable_cpus()
