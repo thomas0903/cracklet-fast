@@ -63,7 +63,8 @@ def load_results(path):
     if path.is_dir():
         path = path / "results.json"
     if not path.exists():
-        sys.exit(f"compare.py: {path} not found")
+        print(f"compare.py: {path} not found", file=sys.stderr)
+        sys.exit(2)
     data = json.loads(path.read_text())
     data["_root"] = path.parent
     if not data.get("sessions"):  # result files written before sessions existed

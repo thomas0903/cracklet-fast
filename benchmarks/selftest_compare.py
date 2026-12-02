@@ -19,6 +19,7 @@ original and the copy:
   one case removed from the candidate             must fail: missing in candidate,
                                                   once for the dumps and once
                                                   for the timing rows
+  results.json missing in the candidate           must be a usage error (exit 2)
   a different tier in the candidate               must be refused (exit 2)
   the candidate's cases loaded libcRacklet from LD_LIBRARY_PATH
                                                   must be refused (exit 2)
@@ -157,6 +158,10 @@ def bind_threads(root):
     set_run_env(root, "OMP_PROC_BIND", "close")
 
 
+def drop_results(root):
+    (root / "results.json").unlink()
+
+
 def change_tier(root):
     results = read_results(root)
     results["tier"] = "another-tier"
@@ -269,6 +274,8 @@ def main():
          r"^missing in candidate$", None),
         ("one case missing in the candidate, timing", drop_case, False, TIMING, 1,
          r"^missing in candidate$", None),
+        ("results.json missing in the candidate", drop_results, False, ["--correctness-only"], 2,
+         r"results\.json not found", None),
         ("different tier", change_tier, False, ["--correctness-only"], 2, r"tier: baseline", None),
         ("candidate cases loaded libcRacklet from LD_LIBRARY_PATH", library_from_environment, False,
          ["--correctness-only"], 2, r"candidate: the cases loaded a libcRacklet from LD_LIBRARY_PATH", None),
