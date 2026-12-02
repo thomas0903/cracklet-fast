@@ -64,6 +64,15 @@ an FMA rounds once where a multiplication followed by an addition rounds
 twice. With GCC 13 on x86-64, all tests still match their reference outputs
 with this option on.
 
+The option `CRACKLET_SWEEP_VERSIONS` (default `ON`) builds the hot loop of
+the history convolutions for baseline x86-64 and for AVX2 with FMA, and the
+library picks the version for the CPU it runs on. The two versions differ at
+roundoff level, so a run paused on a machine with AVX2 and continued on one
+without it gives other bits than an unpaused run. With the option `OFF`
+every x86-64 machine runs the baseline version and gives the same bits, and
+the time loop is slower on machines with AVX2 (7 to 22% in our measurements).
+The configure step says which versions are built.
+
 ## Tests
 
 You need to activate the test options with cMake (`CRACKLET_TESTS`). Go inside `build/` and then run the test with:

@@ -42,10 +42,19 @@ linker accept them (GCC 12 and newer, clang), else two versions for the
 baseline and for AVX2 with FMA (GCC 11, which has no dispatcher for
 arch=x86-64-v3), else the baseline only. Elsewhere the sweep is compiled once.
 The configure output says which versions are built.
+
+The option CRACKLET_SWEEP_VERSIONS=OFF builds the baseline sweep only, which
+gives the same bits on every x86-64 machine. Setting the probe results
+CRACKLET_HAVE_TARGET_CLONES=OFF and CRACKLET_HAVE_SWEEP_AVX2_FMA=OFF has the
+same effect and keeps working.
 #]=]
 
 include(CheckCXXSourceCompiles)
 include(CheckCXXCompilerFlag)
+
+option(CRACKLET_SWEEP_VERSIONS
+  "Build the convolution sweep for several x86-64 instruction sets (baseline and AVX2 with FMA) and pick one when the library is loaded. OFF builds the baseline version only: the same bits on every x86-64 machine, slower in the time loop on machines with AVX2."
+  ON)
 
 # ThreadSanitizer instruments the resolver that picks the version when the
 # library is loaded, which then runs before the sanitizer is set up and
@@ -54,8 +63,7 @@ include(CheckCXXCompilerFlag)
 # flags of every build configuration, and in the compile options of the
 # calling directory and of <target> known at this point. Options added later,
 # or hidden in generator expressions or toolchain wrappers, are not seen: set
-# CRACKLET_HAVE_TARGET_CLONES=OFF and CRACKLET_HAVE_SWEEP_AVX2_FMA=OFF in such
-# builds.
+# CRACKLET_SWEEP_VERSIONS=OFF in such builds.
 function(_cracklet_thread_sanitizer_requested target result)
   set(compile_flags "${CMAKE_CXX_FLAGS}")
   foreach(config ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES} Debug Release RelWithDebInfo MinSizeRel)
@@ -99,20 +107,24 @@ int main() { double x[4] = {1, 2, 3, 4}; return cracklet_probe(x, 4) == 10. ? 0 
 endfunction()
 
 function(cracklet_configure_sweep_versions target source)
-  _cracklet_probe_sweep_versions()
-  _cracklet_thread_sanitizer_requested(${target} thread_sanitizer)
-  if(thread_sanitizer)
-    message(STATUS "cRacklet: convolution sweep built for the baseline only (ThreadSanitizer)")
-  elseif(CRACKLET_HAVE_TARGET_CLONES)
-    target_compile_definitions(${target} PRIVATE CRACKLET_SWEEP_TARGET_CLONES)
-    message(STATUS "cRacklet: convolution sweep built for baseline x86-64 and x86-64-v3 (target_clones)")
-  elseif(CRACKLET_HAVE_SWEEP_AVX2_FMA)
-    target_compile_definitions(${target} PRIVATE CRACKLET_SWEEP_AVX2_FMA)
-    message(STATUS "cRacklet: convolution sweep built for baseline x86-64 and AVX2 with FMA (target versions)")
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    message(NOTICE "cRacklet: note: the AVX2 version of the convolution sweep is not built with this compiler or configuration (${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}): the sweep runs the baseline x86-64 code on every machine, about 8% slower at 16 threads and more at one thread. -DCRACKLET_OPTIMIZE_FOR_HOST_CPU=ON compiles for the CPU of the build machine and gives it back.")
+  if(NOT CRACKLET_SWEEP_VERSIONS)
+    message(STATUS "cRacklet: convolution sweep built for the baseline only (CRACKLET_SWEEP_VERSIONS=OFF)")
   else()
-    message(STATUS "cRacklet: convolution sweep built for the target's baseline instruction set")
+    _cracklet_probe_sweep_versions()
+    _cracklet_thread_sanitizer_requested(${target} thread_sanitizer)
+    if(thread_sanitizer)
+      message(STATUS "cRacklet: convolution sweep built for the baseline only (ThreadSanitizer)")
+    elseif(CRACKLET_HAVE_TARGET_CLONES)
+      target_compile_definitions(${target} PRIVATE CRACKLET_SWEEP_TARGET_CLONES)
+      message(STATUS "cRacklet: convolution sweep built for baseline x86-64 and x86-64-v3 (target_clones)")
+    elseif(CRACKLET_HAVE_SWEEP_AVX2_FMA)
+      target_compile_definitions(${target} PRIVATE CRACKLET_SWEEP_AVX2_FMA)
+      message(STATUS "cRacklet: convolution sweep built for baseline x86-64 and AVX2 with FMA (target versions)")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+      message(NOTICE "cRacklet: note: the AVX2 version of the convolution sweep is not built with this compiler or configuration (${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}): the sweep runs the baseline x86-64 code on every machine, about 8% slower at 16 threads and more at one thread. -DCRACKLET_OPTIMIZE_FOR_HOST_CPU=ON compiles for the CPU of the build machine and gives it back.")
+    else()
+      message(STATUS "cRacklet: convolution sweep built for the target's baseline instruction set")
+    endif()
   endif()
 
   # The lane loop of the sweep carries an "omp simd" pragma, which
