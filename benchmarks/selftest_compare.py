@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that compare.py catches what it must catch.
+"""Check that compare.py catches what it must catch, for the right reason.
 
 usage: selftest_compare.py RESULT_DIR
 
@@ -9,25 +9,36 @@ original and the copy:
 
   identical copy                                  must pass
   every float64 field and output scaled by 1+1e-13  must pass
-  every float64 field and output scaled by 1+1e-8   must fail
-  one NaN in a field of both sets                 must fail
-  one case removed from the candidate             must fail
+  every float64 field and output scaled by 1+1e-8   must fail: fields over tolerance
+  one NaN in a field of both sets                 must fail: non-finite field
+  one output file removed from the candidate      must fail: output missing
+  one case removed from the candidate             must fail: missing in candidate,
+                                                  once for the dumps and once
+                                                  for the timing rows
   a different tier in the candidate               must be refused (exit 2)
   timing of an identical copy (--min-speedup 0.5) must pass
   last fifth of the steps (tail_s) three times slower in the candidate
-                                                  must fail, although the
-                                                  whole-run speedup passes
+                                                  must fail: last-fifth speedup,
+                                                  although the whole-run
+                                                  speedup passes
   tail_s removed from both sets                   must pass, without a
                                                   last-fifth speedup in any row
 
+A check that expects a failure passes only when every reason compare.py
+gives (in its --json report, or on standard error for exit 2) is the one the
+check provokes. Otherwise a check could pass because compare.py fails for an
+unrelated reason, for example the CPU time check of short multi-threaded
+smoke runs, while the logic the check guards is broken.
+
 The timing checks use --allow-cpu-flags: smoke runs are too short for the
 CPU time check of run.py. The last-fifth check is skipped when no case of
-RESULT_DIR reports tail_s.
+RESULT_DIR reports tail_s, the output file check when no dump has outputs.
 
 Exits 0 when compare.py behaves as expected, 1 otherwise.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -37,8 +48,20 @@ from pathlib import Path
 import numpy as np
 
 COMPARE = Path(__file__).resolve().parent / "compare.py"
+TIMING = ["--timing-only", "--min-speedup", "0.5", "--allow-cpu-flags"]
 
 
+def read_results(root):
+    return json.loads((root / "results.json").read_text())
+
+
+def write_results(root, results):
+    (root / "results.json").write_text(json.dumps(results))
+
+
+# --------------------------------------------------------------------------
+# Alterations of a copied result directory
+# --------------------------------------------------------------------------
 def scale_dumps(root, factor):
     """Multiply every float64 field and binary output file under root/dumps."""
     for path in root.glob("dumps/**/fields/*.f64"):
@@ -57,88 +80,152 @@ def put_nan(root):
     values.tofile(path)
 
 
+def first_output(root):
+    return next(iter(sorted(root.glob("dumps/**/outputs/*.cra"))), None)
+
+
+def drop_output(root):
+    first_output(root).unlink()
+
+
 def drop_case(root):
-    results = json.loads((root / "results.json").read_text())
+    results = read_results(root)
     case = results["summary"][0]["case"]
     for key in ("runs", "summary", "dumps"):
         results[key] = [r for r in results[key] if r["case"] != case]
-    (root / "results.json").write_text(json.dumps(results))
+    write_results(root, results)
 
 
 def change_tier(root):
-    results = json.loads((root / "results.json").read_text())
+    results = read_results(root)
     results["tier"] = "another-tier"
-    (root / "results.json").write_text(json.dumps(results))
+    write_results(root, results)
 
 
 def slow_tail(root, factor=3.0):
     """Make the last fifth of the steps slower in every row that reports it."""
-    results = json.loads((root / "results.json").read_text())
+    results = read_results(root)
     for row in results["summary"]:
         if "tail_s_median" in row:
             row["tail_s_median"] *= factor
-    (root / "results.json").write_text(json.dumps(results))
+    write_results(root, results)
 
 
 def strip_tail(root):
     """Remove tail_s, as in result sets of cases that do not report it."""
-    results = json.loads((root / "results.json").read_text())
+    results = read_results(root)
     for row in results["summary"]:
         row.pop("tail_s_median", None)
     for run in results["runs"]:
         run.get("phases", {}).pop("tail_s", None)
-    (root / "results.json").write_text(json.dumps(results))
+    write_results(root, results)
 
 
 def has_tail(root):
-    return any("tail_s_median" in row for row in json.loads((root / "results.json").read_text())["summary"])
+    return any("tail_s_median" in row for row in read_results(root)["summary"])
 
 
-def no_tail_column(json_path):
-    """compare.py --json output: no row has a last-fifth speedup."""
-    return all("tail_speedup" not in row for row in json.loads(Path(json_path).read_text())["timing"])
+# --------------------------------------------------------------------------
+# What compare.py said
+# --------------------------------------------------------------------------
+def failure_reasons(report):
+    """Every reason for a failure in a compare.py --json report, one string each."""
+    reasons = []
+    if report["timing"] == []:
+        reasons.append("no timing rows to compare")
+    if report["correctness"] == []:
+        reasons.append("no dumps to compare")
+    for row in report["timing"] or []:
+        if not row["pass"]:
+            reasons += row["problems"] or ["timing row failed without a stated problem"]
+    for entry in report["correctness"] or []:
+        reasons += entry["problems"]
+        for field in entry["fields"]:
+            if not field["pass"]:
+                kind = "non-finite" if field.get("nonfinite") else "over tolerance"
+                reasons.append(f"field {field['field']}: {kind}")
+        for column in entry["observables"]:
+            if not column["pass"]:
+                reasons.append(f"observable {column['column']}: over tolerance")
+    return reasons
+
+
+def no_tail_column(report):
+    """None when no timing row has a last-fifth speedup, else what is wrong."""
+    if any("tail_speedup" in row for row in report["timing"]):
+        return "a last-fifth speedup is left"
+    return None
+
+
+def verdict(status, report, stderr, expected, reason, extra):
+    """None when compare.py did what the check expects, else what it did instead."""
+    if status != expected:
+        return f"exit {status}, expected {expected}"
+    if expected == 2:
+        return None if re.search(reason, stderr) else f"exit 2, but the refusal does not match {reason!r}"
+    if report is None:
+        return f"exit {status} without a --json report: {stderr.strip()[-300:]}"
+    reasons = failure_reasons(report)
+    if expected == 0 and reasons:
+        return f"exit 0 with failures: {reasons}"
+    if expected == 1:
+        unrelated = [r for r in reasons if not re.search(reason, r)]
+        if not reasons or unrelated:
+            return f"exit 1, but not only for {reason!r}: {reasons}"
+    return extra(report) if extra else None
 
 
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     source = Path(sys.argv[1]).resolve()
+    # name, alteration, alter the baseline too, compare.py options, expected
+    # exit code, the reason every failure must match, an extra test of the report
     checks = [
-        ("identical copy", None, ["--correctness-only"], 0),
-        ("scaled by 1+1e-13", lambda r: scale_dumps(r, 1 + 1e-13), ["--correctness-only"], 0),
-        ("scaled by 1+1e-8", lambda r: scale_dumps(r, 1 + 1e-8), ["--correctness-only"], 1),
-        ("NaN in both sets", put_nan, ["--correctness-only"], 1),
-        ("one case missing in the candidate", drop_case, ["--min-speedup", "0"], 1),
-        ("different tier", change_tier, ["--correctness-only"], 2),
-        ("timing of an identical copy", None, ["--timing-only", "--min-speedup", "0.5", "--allow-cpu-flags"], 0),
-        ("last fifth three times slower in the candidate", slow_tail,
-         ["--timing-only", "--min-speedup", "0.5", "--allow-cpu-flags"], 1),
-        ("tail_s removed from both sets", strip_tail,
-         ["--timing-only", "--min-speedup", "0.5", "--allow-cpu-flags"], 0),
+        ("identical copy", None, False, ["--correctness-only"], 0, None, None),
+        ("scaled by 1+1e-13", lambda r: scale_dumps(r, 1 + 1e-13), False, ["--correctness-only"], 0, None, None),
+        ("scaled by 1+1e-8", lambda r: scale_dumps(r, 1 + 1e-8), False, ["--correctness-only"], 1,
+         r"^field .*: over tolerance$", None),
+        ("NaN in both sets", put_nan, True, ["--correctness-only"], 1, r"^field .*: non-finite$", None),
+        ("one output file missing in the candidate", drop_output, False, ["--correctness-only"], 1,
+         r"^outputs/.* missing in candidate$", None),
+        ("one case missing in the candidate, dumps", drop_case, False, ["--correctness-only"], 1,
+         r"^missing in candidate$", None),
+        ("one case missing in the candidate, timing", drop_case, False, TIMING, 1,
+         r"^missing in candidate$", None),
+        ("different tier", change_tier, False, ["--correctness-only"], 2, r"tier: baseline", None),
+        ("timing of an identical copy", None, False, TIMING, 0, None, None),
+        ("last fifth three times slower in the candidate", slow_tail, False, TIMING, 1,
+         r"^last-fifth speedup", None),
+        ("tail_s removed from both sets", strip_tail, True, TIMING, 0, None, no_tail_column),
     ]
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for name, alter, options, expected in checks:
+        for name, alter, both, options, expected, reason, extra in checks:
             if alter is slow_tail and not has_tail(source):
                 print(f"skip {name}: no case in {source} reports tail_s")
+                continue
+            if alter is drop_output and first_output(source) is None:
+                print(f"skip {name}: no dump in {source} has output files")
                 continue
             base, cand = Path(tmp) / "base", Path(tmp) / "cand"
             for d in (base, cand):
                 shutil.rmtree(d, ignore_errors=True)
                 shutil.copytree(source, d, ignore=shutil.ignore_patterns("logs", "work"))
-            if alter in (put_nan, strip_tail):
+            if alter and both:
                 alter(base)
             if alter:
                 alter(cand)
             report_json = Path(tmp) / "compare.json"
-            status = subprocess.run([sys.executable, str(COMPARE), str(base), str(cand), *options,
-                                     "--json", str(report_json)],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
-            ok = status == expected
-            if ok and alter is strip_tail and not no_tail_column(report_json):
-                ok, status = False, f"{status} with a last-fifth speedup left"
-            failures += not ok
-            print(f"{'ok  ' if ok else 'FAIL'} {name}: compare.py exit {status}, expected {expected}")
+            report_json.unlink(missing_ok=True)
+            proc = subprocess.run([sys.executable, str(COMPARE), str(base), str(cand), *options,
+                                   "--json", str(report_json)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            report = json.loads(report_json.read_text()) if report_json.exists() else None
+            problem = verdict(proc.returncode, report, proc.stderr, expected, reason, extra)
+            failures += problem is not None
+            print(f"{'ok  ' if problem is None else 'FAIL'} {name}: "
+                  + (f"compare.py exit {proc.returncode} as expected" if problem is None else problem))
     return 1 if failures else 0
 
 

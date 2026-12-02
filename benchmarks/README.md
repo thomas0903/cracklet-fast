@@ -5,7 +5,7 @@ This directory measures how fast a cRacklet build runs and checks that its resul
 - `cases/`: one program per benchmark case, plus `bench_common.hh` with the shared command line, timing, field dump and observable code
 - `run.py`: runs a matrix of case, size, thread count and repetition and writes one `results.json`
 - `compare.py`: compares two result sets for speed, memory and numerical agreement
-- `selftest_compare.py`: checks that `compare.py` catches small perturbations, NaN, missing cases, mismatched result sets and a slow last fifth of the steps
+- `selftest_compare.py`: checks that `compare.py` catches small perturbations, NaN, missing cases and output files, mismatched result sets and a slow last fifth of the steps, each for the reason the check provokes and no other
 - `selftest_run.py`: checks that `run.py` starts a case with all the CPUs it was given when `OMP_PROC_BIND` is set in its own environment
 - `build_baseline.sh`: builds upstream at the pinned commit and the cases against it
 - `results/`: committed baseline results for upstream
