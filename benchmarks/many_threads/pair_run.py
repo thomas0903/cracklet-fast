@@ -52,9 +52,10 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
-def numa_resident(pid):
-    """Resident MiB of a process per NUMA node, from /proc/<pid>/numa_maps."""
-    per_node = {}
+def numa_resident(pid, top=6):
+    """Resident MiB of a process per NUMA node, from /proc/<pid>/numa_maps, and
+    the same for its largest mappings (the engine's arrays are separate mappings)."""
+    per_node, regions = {}, []
     try:
         text = Path(f"/proc/{pid}/numa_maps").read_text()
     except OSError:
@@ -64,9 +65,17 @@ def numa_resident(pid):
         m = re.search(r"kernelpagesize_kB=(\d+)", line)
         if m:
             page_kib = int(m.group(1))
+        region = {}
         for node, pages in re.findall(r"\bN(\d+)=(\d+)", line):
-            per_node[node] = per_node.get(node, 0) + int(pages) * page_kib / 1024
-    return {k: round(v, 1) for k, v in sorted(per_node.items())}
+            mib = int(pages) * page_kib / 1024
+            per_node[node] = per_node.get(node, 0) + mib
+            region[node] = region.get(node, 0) + mib
+        if region:
+            regions.append((sum(region.values()), line.split()[0], region))
+    regions.sort(key=lambda r: -r[0])
+    return {"total": {k: round(v, 1) for k, v in sorted(per_node.items())},
+            "largest": [{"addr": a, "mib": {k: round(v, 1) for k, v in sorted(r.items())}}
+                        for _, a, r in regions[:top]]}
 
 
 def allowed(field):

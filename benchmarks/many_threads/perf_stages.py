@@ -2,11 +2,10 @@
 """Group a flat perf profile of a benchmark case into the stages of a time step.
 
     perf report -i perf.data --stdio --no-children --sort dso,sym > all.txt
-    perf_stages.py all.txt [main.txt ...]
+    perf_stages.py all.txt [other.txt ...]
 
-Each argument is the output of perf report with --sort dso,sym (the second
-one typically restricted to the main thread with --tid). Prints one Markdown
-table with the share of samples per stage for each file. The stages:
+Each argument is the output of perf report with --sort dso,sym. Prints one
+Markdown table with the share of samples per stage for each file. The stages:
 
 - convolution sweep: the sweep over past samples at block starts
 - in-block pushes: the per-step update of the current block (completeLane, pushMode)
