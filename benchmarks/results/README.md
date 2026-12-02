@@ -16,6 +16,8 @@ Two short jobs of another agent (10 to 20 s on 2 to 4 cores) ran outside the loc
 
 After review, the standard tier got two more repetitions at 16 threads for every case and the new case `asperity_restart_3d_output` (3 repetitions at 1 and 4 threads, 5 at 16), in a second session recorded in the JSON with its own machine and build information, including library versions and the steal time of every run (at most 0.17 CPU seconds per run, 0.6 s in total). Every case and dump of the standard tier is bitwise identical across thread counts, the new case included.
 
+On 2 December 2026 the four `mode2_*` production cases were added to all three files, in a session named `production-cases` (`run.py --resume --cases ...` on copies of the files, with the cases built against the same upstream build): standard tier with 3 repetitions (5 at 16 threads) and field dumps at every thread count, large tier with 3 repetitions at 4 and 16 threads and dumps at both, xlarge tier measured once with a dump. Every run and every dump run held the machine alone (`bench_exclusive`). The rows and dumps already in the files are unchanged. Resuming rewrote `upstream-large.json` and `upstream-xlarge.json` in the current layout: `schema` 2, a `sessions` list whose first entry is rebuilt from `created_utc` and `resumed_utc`, and `reps_top` in the settings. The `mode2_*` fields, outputs and observables are bitwise identical across the thread counts of the standard and the large tier.
+
 To compare a build with these numbers, run the same tier on the same kind of machine and use `compare.py --timing-only` on the result directory and the committed JSON (the field comparison needs dumps from both sides, so run upstream too for that, or use `build_baseline.sh`).
 
 ## Standard tier, median wall time in seconds
@@ -33,6 +35,10 @@ Three repetitions, five at 16 threads.
 | rate_state_2d | 256x1_s20001 | 33.59 | 23.73 | 15.29 | 10.85 | 8.88 (8.36 to 10.03) | 25 |
 | viscoelastic_2d | 512x1_s5000 | 23.97 | 14.76 | 9.75 | 6.21 | 4.89 (4.75 to 6.24) | 73 |
 | asperity_restart_3d_output | 256x64_s400 | 46.92 |  | 18.32 |  | 10.69 | 376 |
+| mode2_slip_weakening_3d | 256x256_s1000 | 318.80 | 183.65 | 112.79 | 79.47 | 69.37 (64.45 to 73.28) | 1448 |
+| mode2_rate_state_3d | 256x256_s1000 | 331.25 | 189.82 | 118.69 | 85.73 | 73.32 (70.23 to 76.32) | 1448 |
+| mode2_slip_weakening_2d | 1024x1_s5000 | 31.10 | 18.69 | 11.92 | 8.81 | 6.92 | 82 |
+| mode2_rate_state_2d | 512x1_s20000 | 75.27 | 45.74 | 31.44 (30.12 to 31.73) | 19.94 | 15.59 (14.84 to 15.77) | 45 |
 
 ## Large tier, median wall time in seconds
 
@@ -42,9 +48,13 @@ Three repetitions, five at 16 threads.
 | bimaterial_3d | 256x256_s400 | 94.07 | 56.81 | 37.34 | 28.16 | 25.69 | 1124 |
 | rate_state_3d | 256x256_s400 | 138.44 | 82.48 | 54.68 | 41.74 | 38.66 (36.69 to 39.60) | 1886 |
 | rough_surface_3d | 512x512_s2000 |  |  | 897.98 |  | 468.54 | 5780 |
+| mode2_slip_weakening_3d | 512x512_s500 |  |  | 194.00 |  | 129.04 | 5688 |
+| mode2_rate_state_3d | 512x512_s500 |  |  | 206.08 |  | 140.72 | 5687 |
 
 ## Xlarge tier, one run
 
 | case | size | 16 thr | peak RSS MiB |
 |---|---|---:|---:|
 | rough_surface_3d | 1024x1024_s1000 | 938.22 | 22871 |
+| mode2_slip_weakening_3d | 1024x1024_s400 | 404.26 | 22609 |
+| mode2_rate_state_3d | 1024x1024_s400 | 442.18 | 22605 |

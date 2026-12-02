@@ -79,22 +79,21 @@ Rerunning `job` keeps the runs already made (`run.py --resume`) and makes only t
 | numpy | `compare.py` | `py-numpy` |
 | git, bash, curl | clone, script | system |
 
-cracklet-fast compiles its convolution sweep three times, for baseline x86-64, AVX2 with FMA (x86-64-v3) and AVX-512 (x86-64-v4), and the loader picks the best one the CPU supports; the report says which. That needs a compiler that accepts `target_clones` with those `arch=` names (GCC 11 or newer); CMake tests it. With an older GCC, or a compiler that fails the test, the library builds without the clones and the sweep runs baseline x86-64 code, which is slower, so the measured speedup would understate the fork. We have not tried the Intel compiler. Both codes are built with the same compiler and flags (`-O3`, no `-march=native`).
+cracklet-fast compiles its convolution sweep twice, for baseline x86-64 and for AVX2 with FMA (x86-64-v3), and the loader picks the AVX2 version on CPUs that have it, such as the Ice Lake cores of Jed; the report says which one ran. That needs a compiler that accepts `target_clones` with `arch=x86-64-v3` (GCC 11 or newer); CMake tests it. With an older GCC, or a compiler that fails the test, the library builds without the clone and the sweep runs baseline x86-64 code, which is slower, so the measured speedup would understate the fork. We have not tried the Intel compiler. Both codes are built with the same compiler and flags (`-O3`, no `-march=native`).
 
 ## Run time and memory
 
-Measured on the project's benchmark machine (AMD EPYC Milan, 16 cores, GCC 13.3) at 16 threads with `benchmarks/run.py`; the details are in `../results/` and in the pull request that added this directory. Peak memory grows with the number of grid points at fixed tcut and beta.
+Measured with `benchmarks/run.py` on the project's benchmark machine (AMD EPYC Milan, 16 cores, 30 GiB, GCC 13.3) at 16 threads, upstream 64520a3 against cracklet-fast at c075251; the runs are in `../results/` and in the pull request that added this directory. At fixed tcut and beta, peak memory grows with the number of grid points: upstream used 22.6, 22.2 and 22.1 KiB per point at 256x256, 512x512 and 1024x1024, cracklet-fast 16.8, 16.6 and 16.5. The larger grids below are extrapolated from 1024x1024.
 
-| case | grid | upstream peak RSS | cracklet-fast peak RSS |
-|---|---|---:|---:|
-| `mode2_slip_weakening_3d` | 1024x1024 (measured) | TBD | TBD |
-| `mode2_rate_state_3d` | 1024x1024 (measured) | TBD | TBD |
-| both | 2048x2048 (4 x 1024x1024) | TBD | TBD |
-| both | 4096x4096 (16 x 1024x1024) | TBD | TBD |
+| grid | upstream peak RSS | cracklet-fast peak RSS | smallest Jed request that fits both |
+|---|---:|---:|---|
+| 1024x1024 (measured, both cases) | 22.1 GiB | 16.5 GiB | 16 cores (112 GB) |
+| 2048x2048 | 88 GiB (95 GB) | 66 GiB (71 GB) | 16 cores (112 GB) |
+| 4096x4096 | 354 GiB (380 GB) | 264 GiB (283 GB) | 64 cores (448 GB) |
 
-A job may use 7000 MB per requested core on Jed's standard nodes: 112 GB at 16 cores, 224 GB at 32 and 448 GB at 64. Since the job asks for the cores of its largest thread count and all runs share that allocation, `THREADS="16 32 64"` gets 448 GB. TBD.
+On Jed's standard nodes a job may use 7000 MB per requested core: 112 GB at 16 cores, 224 GB at 32 and 448 GB at 64. The job asks for the cores of its largest thread count and all runs share that allocation, so with the default `THREADS="16 32 64"` it has 448 GB. A run of 4096x4096 needs 64 cores with either code.
 
-Time: TBD.
+Time: one run of the default case (1024x1024, 1000 steps) at 16 threads on the benchmark machine takes about 0.24 h (slip weakening) and 0.27 h (rate and state) with upstream and about 0.02 h with cracklet-fast. The default job makes 7 runs per code and case (three thread counts, two bindings, one field dump run), about 3.8 h if every run were as slow as at 16 threads; `TIME_LIMIT` is 12 hours. `bash bench_node.sh estimate` prints these numbers for other settings. For cracklet-fast the time per grid point and step grew with the grid on the benchmark machine (slip weakening, last fifth of the steps, 16 threads: 0.051, 0.068 and 0.077 microseconds at 256x256, 512x512 and 1024x1024, against 1.18, 1.12 and 1.13 for upstream), so its estimates for larger grids are likely too low.
 
 ## Checked against the Jed documentation
 

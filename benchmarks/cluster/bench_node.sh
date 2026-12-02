@@ -165,8 +165,8 @@ cases, threads, bindings, reps = sys.argv[4].split(), sys.argv[5].split(), sys.a
 # microseconds per grid point and step with full histories at 16 threads
 # (upstream, cracklet-fast)
 MEASURED = {
-    "mode2_slip_weakening_3d": (UP_KIB_SW, 16.5, UP_US_SW, 0.071),
-    "mode2_rate_state_3d": (UP_KIB_RS, 16.5, UP_US_RS, 0.078),
+    "mode2_slip_weakening_3d": (22.1, 16.5, 1.13, 0.077),
+    "mode2_rate_state_3d": (22.1, 16.5, 1.27, 0.081),
 }
 points = nx * nz
 # Mean convolution cost relative to full histories over the run (tcut 100,
@@ -200,8 +200,7 @@ cpu_level() {
 #include <stdio.h>
 int main(void) {
   __builtin_cpu_init();
-  if (__builtin_cpu_supports("x86-64-v4")) puts("x86-64-v4 (AVX-512)");
-  else if (__builtin_cpu_supports("x86-64-v3")) puts("x86-64-v3 (AVX2 and FMA)");
+  if (__builtin_cpu_supports("x86-64-v3")) puts("x86-64-v3 (AVX2 and FMA)");
   else puts("default (no AVX2)");
   return 0;
 }
@@ -220,7 +219,7 @@ check() {
   v=$(c++ -dumpfullversion 2> /dev/null || echo 0)
   say "C++ compiler: $(c++ --version 2> /dev/null | head -1)"
   if c++ --version 2> /dev/null | grep -qi "g++\|gcc" && [ "${v%%.*}" -lt 11 ]; then
-    say "warning: GCC $v is older than 11; cracklet-fast then builds without the AVX2 and AVX-512 clones of its convolution sweep"
+    say "warning: GCC $v is older than 11; cracklet-fast then builds without the AVX2 clone of its convolution sweep"
   fi
   python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { failed "python3 is older than 3.8"; ok=0; }
   python3 -c 'import numpy' 2> /dev/null || { failed "numpy not importable (compare.py needs it)"; ok=0; }
