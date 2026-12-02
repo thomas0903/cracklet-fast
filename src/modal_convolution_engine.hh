@@ -175,8 +175,8 @@ public:
   // with the buffer at 4 and 16 threads, while the 3D cases (more than 8000
   // modes per side) gain from it. Read when an engine is constructed.
   static UInt min_modes_for_block_buffer;
-  // Skip the convolutions of an input that has been exactly zero so far (see
-  // input_zero). Always on in a simulation; tests turn it off to compare.
+  // Skip, in the sweep, the convolutions of an input that has been exactly
+  // zero so far (see input_zero). Always on in a simulation; tests turn it off to compare.
   static bool skip_zero_inputs;
 
   /* ------------------------------------------------------------------------ */
@@ -285,9 +285,8 @@ public:
   UInt getNbModes() const { return history_length.size(); }
   UInt getNbPushes() const { return nb_pushes; }
   // True while every sample pushed so far gave input `which` (0: uL, 1: u2,
-  // 2: uT) of every mode exactly zero; its convolutions are then skipped
+  // 2: uT) of every mode exactly zero; the sweep then skips its convolutions
   bool inputIsZero(UInt which) const { return input_zero[which]; }
-  bool anyInputZero() const { return input_zero[0] || input_zero[1] || input_zero[2]; }
   UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
 
@@ -322,8 +321,11 @@ private:
   bool use_block_buffer;
   // Inputs of the convolutions (uL, u2, uT) that have been exactly zero in
   // every sample of every mode so far, as in the u3 of an in-plane 2D run.
-  // Their convolutions are sums of zero terms, which are +0: they are skipped
-  // and their partial sums left at +0. A flag only goes from true to false.
+  // Their convolutions are sums of zero terms, which are +0: the sweep skips
+  // them and leaves their partial sums at +0. The tail of the sweep and the
+  // lane completion add the zero terms (they leave the sums at +0 as well):
+  // tested per term they ran slower at 8 and 16 threads, where they lie on
+  // the critical path. A flag only goes from true to false.
   bool input_zero[3] = {true, true, true};
   // Kernel rows of each mode, looked up once
   std::vector<KernelRows> kernel_rows;

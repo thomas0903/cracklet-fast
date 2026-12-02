@@ -489,7 +489,8 @@ still 27% below upstream).
   the case checks the import it was meant to check.
 
 #24 Engine on one thread. The convolutions of an input that has been exactly
-zero in every sample so far (as u3 in an in-plane 2D run) are skipped, and
+zero in every sample so far (as u3 in an in-plane 2D run) are skipped in
+the sweep, and
 the sweep's uT pass covers all lanes of a block at once. Results, restart and
 output files are bitwise those of #17.
 
