@@ -1,19 +1,21 @@
 #!/bin/bash
-# Runs the AVX-512 clone of the convolution sweep under Intel SDE and checks it
-# against the AVX2 clone.
+# Runs a build under Intel SDE as an AVX2 machine and as an AVX-512 machine
+# and requires the same bits from both.
 #
 # Usage: tools/check_instruction_sets.sh <sde64> <build dir> <work dir>
 #
-# The sweep in src/modal_convolution_engine.cc is compiled for three x86-64
+# The sweep in src/modal_convolution_engine.cc is compiled for several x86-64
 # levels (target_clones) and the loader picks one from the CPUID of the
-# machine. SDE emulates the CPUID and the instructions of another CPU, so the
-# same build runs the AVX2 clone under "sde64 -hsw" (Haswell) and the AVX-512
-# clone under "sde64 -icx" (Ice Lake server, the CPU of the maintainers'
-# cluster nodes), whatever the CPU of the machine running this script.
+# machine; libm and FFTW choose their own code paths the same way. SDE
+# emulates the CPUID and the instructions of another CPU, so the same build
+# runs as on a Haswell (sde64 -hsw, AVX2) and as on an Ice Lake server
+# (sde64 -icx, AVX-512, the CPU of the maintainers' cluster nodes), whatever
+# the CPU of the machine running this script.
 #
 #  1. Which clone runs: SDE's instruction count per function must show the
-#     x86-64-v4 clone of modalConvolutionSweep under -icx and the x86-64-v3
-#     clone under -hsw. Fails if the build has no clones.
+#     x86-64-v3 clone of modalConvolutionSweep under -hsw, and under -icx the
+#     x86-64-v4 clone if the library has one, else the x86-64-v3 clone. Fails
+#     if the build has no clones.
 #  2. The unit tests of the engine, the kernel table, the convolutions of the
 #     model and the large OpenMP teams, under -icx.
 #  3. Test programs under -hsw and under -icx: stdout, exit status and every
@@ -22,12 +24,12 @@
 #     buffer and histories longer than one sweep tile) the same way, if the
 #     build has the benchmark cases (-DCRACKLET_BENCHMARKS=ON).
 #
-# Needs a build with tests (-DCRACKLET_TESTS=ON). OMP_NUM_THREADS is taken
-# from the environment. Exit status 0 if every check passed.
+# Needs a build with tests (-DCRACKLET_TESTS=ON) and nm. OMP_NUM_THREADS is
+# taken from the environment. Exit status 0 if every check passed.
 set -uo pipefail
 
 if [ $# -ne 3 ]; then
-  sed -n '2,30p' "$0"
+  sed -n '2,29p' "$0"
   exit 2
 fi
 sde=$1
@@ -41,9 +43,16 @@ fail() { echo "FAIL: $*"; status=1; }
 # --- 1. Which clone runs ---------------------------------------------------
 # A short engine test is enough: the clone is chosen once, when the library
 # is loaded.
+library=$(find "$build/src" -maxdepth 1 -name 'libcRacklet.*' -type f | head -n 1)
+# (grep reads all of nm's output: with grep -q, nm could fail on a closed pipe)
+if nm -C "$library" | grep 'modalConvolutionSweep.*clone \.arch_x86_64_v4' > /dev/null; then
+  avx512_clone=arch_x86_64_v4
+else
+  avx512_clone=arch_x86_64_v3
+fi
 for chip in icx hsw; do
   case $chip in
-    icx) expected=arch_x86_64_v4 ;;
+    icx) expected=$avx512_clone ;;
     hsw) expected=arch_x86_64_v3 ;;
   esac
   mix="$work/mix-$chip.txt"
@@ -69,7 +78,7 @@ else
   fail "unit tests under sde64 -icx"
 fi
 
-# --- 3. Test programs, AVX2 clone against AVX-512 clone ----------------------
+# --- 3. Test programs, AVX2 machine against AVX-512 machine ------------------
 # Runs a program in a fresh directory with its input files, under one chip.
 # run <chip> <dir> <name> <command...>; the command runs in tests/<dir>
 run() {
@@ -90,7 +99,7 @@ compare() {
       *Simulation_Summary.cra)
         cmp -s <(grep -v 'Date and Time:' "$a/$f") <(grep -v 'Date and Time:' "$b/$f") ;;
       *) cmp -s "$a/$f" "$b/$f" ;;
-    esac || { fail "$dir/$name: $f differs between the AVX2 and the AVX-512 clone"; ok=0; }
+    esac || { fail "$dir/$name: $f differs between -hsw and -icx"; ok=0; }
   done
   [ "$(cd "$a" && find . -type f | wc -l)" = "$(cd "$b" && find . -type f | wc -l)" ] ||
     { fail "$dir/$name: the two runs wrote different files"; ok=0; }
@@ -131,7 +140,7 @@ if [ -x "$cases/bench_asperity_3d" ]; then
        "$work/icx/bench/asperity_3d"; then
     echo "asperity_3d 128x64, 300 steps: fields identical under -hsw and -icx"
   else
-    fail "asperity_3d 128x64: the fields differ between the AVX2 and the AVX-512 clone"
+    fail "asperity_3d 128x64: the fields differ between -hsw and -icx"
   fi
 fi
 

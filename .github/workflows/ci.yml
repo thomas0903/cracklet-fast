@@ -9,9 +9,9 @@
 #   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan.
 #   macos         Apple clang without OpenMP and with Homebrew libomp, and
 #                 Homebrew GCC with OpenMP, on ARM.
-#   avx512-sde    GCC Release with OpenMP; runs the AVX-512 clone of the
-#                 convolution sweep under Intel SDE and compares it with the
-#                 AVX2 clone (tools/check_instruction_sets.sh).
+#   avx512-sde    GCC Release with OpenMP, run under Intel SDE as an AVX2
+#                 and as an AVX-512 machine, which must give the same bits
+#                 (tools/check_instruction_sets.sh).
 #
 # Upstream's own CI is .gitlab-ci.yml with the Dockerfile; this workflow uses
 # the same CMake options.
@@ -419,19 +419,22 @@ jobs:
         run: ctest --output-on-failure --timeout 900
 
   avx512-sde:
-    # The convolution sweep is compiled for baseline x86-64, x86-64-v3 (AVX2)
-    # and x86-64-v4 (AVX-512), and the loader picks the clone from the CPUID.
-    # The maintainers' cluster nodes (Ice Lake) run the AVX-512 clone, which
+    # The library picks code paths from the CPUID when it is loaded: the
+    # clone of the convolution sweep (baseline x86-64 or x86-64-v3, see
+    # src/modal_convolution_engine.cc), and libm and FFTW their own. The
+    # maintainers' cluster nodes are Ice Lake servers with AVX-512, which
     # GitHub's runners do not reliably have. Intel's Software Development
     # Emulator (SDE) emulates the CPUID and the instructions of a given CPU,
-    # so this job runs the AVX2 clone under "sde64 -hsw" and the AVX-512 clone
-    # under "sde64 -icx" on any runner, and requires the same bits from both.
+    # so this job runs the build as a Haswell ("sde64 -hsw", AVX2) and as an
+    # Ice Lake server ("sde64 -icx") on any runner, and requires the same
+    # bits from both. It also checks which sweep clone each one runs, so a
+    # clone added for AVX-512 later is run and compared here.
     #
     # SDE is pinned by version and SHA-256 and cached. Intel's mirror drops
-    # old versions (9.48 and older answer 403 since 2025), so a cold cache
-    # needs the pinned version to still be on the mirror; the download step
-    # says so when it is not.
-    name: Linux GCC, AVX-512 clone under Intel SDE
+    # old versions (9.48 and older answer 403), so a cold cache needs the
+    # pinned version to still be on the mirror; the download step says what
+    # to change when it is not.
+    name: Linux GCC, AVX2 and AVX-512 CPUs under Intel SDE
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -493,10 +496,10 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      - name: AVX2 and AVX-512 clones under SDE
+      - name: Haswell and Ice Lake server under SDE
         # Which clone runs under each emulated CPU, the engine and kernel unit
         # tests under -icx, and test programs and a benchmark case byte for
-        # byte under -hsw and -icx. About 5 minutes.
+        # byte under -hsw and -icx. About one minute.
         run: tools/check_instruction_sets.sh "$SDE" build "$RUNNER_TEMP/sde-runs"
 
       - name: ccache statistics
