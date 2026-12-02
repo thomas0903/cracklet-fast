@@ -1,17 +1,14 @@
 # Build and test cRacklet on every pull request and on every push to main.
-# The macOS jobs run once a week and on manual runs.
 #
-# Jobs on pull requests (they run in parallel):
+# Jobs (they run in parallel):
 #   linux-gcc     GCC Release with OpenMP and the Python interface, the upstream
 #                 configuration. Two jobs: the test suite with 1 and with 4
 #                 OpenMP threads.
 #   linux-clang   clang Release without OpenMP, built with -Wall -Wextra. The
 #                 warnings are listed in the job summary.
 #   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan.
-# Weekly and on manual runs only (a macOS minute is billed about ten times a
-# Linux minute on a private repository):
 #   macos         Apple clang without OpenMP and with Homebrew libomp, and
-#                 Homebrew GCC with OpenMP.
+#                 Homebrew GCC with OpenMP, on ARM.
 #
 # Upstream's own CI is .gitlab-ci.yml with the Dockerfile; this workflow uses
 # the same CMake options.
@@ -343,7 +340,6 @@ jobs:
 
   macos:
     name: macOS ARM, ${{ matrix.name }}
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
