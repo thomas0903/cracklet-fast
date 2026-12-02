@@ -58,44 +58,51 @@
     <p class="eyebrow">Gantt · cracklet-fast process</p>
     <h1>Phases of the work, 1 and 2 December 2026</h1>
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 1144" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="process-timeline-title process-timeline-desc">
+      <svg viewBox="0 0 1280 1368" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="process-timeline-title process-timeline-desc">
         <title id="process-timeline-title">Phases of the work, 1 and 2 December 2026</title>
-        <desc id="process-timeline-desc">Timeline in UTC from 10:50 on 1 December to 10:00 on 2 December: preparation, the first wave of bitwise-identical changes, the benchmark harness and the convolution engine with its 3.5-hour stall and its reviews, the second and third waves, the documentation, and the work still open, with the main milestones.</desc>
+        <desc id="process-timeline-desc">Timeline in UTC from 10:50 on 1 December to 20:05 on 2 December: preparation, the first wave of bitwise-identical changes, the benchmark harness and the convolution engine with its 3.5-hour stall and its reviews, the second and third waves, the work after the maintainers' answers (zero-input skipping, the AVX-512 check, the production cases and cluster script, the many-thread measurements, the huge-page switch), the measurement runs including the final official run started at 18:18, and the documentation, with the main milestones.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
-          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
-          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
         </defs>
         <rect width="100%" height="100%" fill="#f5f5f5"/>
+<!-- End of the work: the dashed line and label END 20:05 (x = 344 + 27 px per hour after 10:00 on 1 December). -->
 <text x="344" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">10:00</text>
-<line x1="344" y1="44" x2="344" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="416" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">12:00</text>
-<line x1="416" y1="44" x2="416" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="488" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">14:00</text>
-<line x1="488" y1="44" x2="488" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="560" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">16:00</text>
-<line x1="560" y1="44" x2="560" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="632" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">18:00</text>
-<line x1="632" y1="44" x2="632" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="704" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">20:00</text>
-<line x1="704" y1="44" x2="704" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="776" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">22:00</text>
-<line x1="776" y1="44" x2="776" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="848" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2 DEC 00:00</text>
-<line x1="848" y1="44" x2="848" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="920" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">02:00</text>
-<line x1="920" y1="44" x2="920" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="992" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">04:00</text>
-<line x1="992" y1="44" x2="992" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="1064" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">06:00</text>
-<line x1="1064" y1="44" x2="1064" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="1136" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">08:00</text>
-<line x1="1136" y1="44" x2="1136" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
-<text x="1208" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">10:00</text>
-<line x1="1208" y1="44" x2="1208" y2="1044" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<line x1="344" y1="44" x2="344" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="398" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">12:00</text>
+<line x1="398" y1="44" x2="398" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="452" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">14:00</text>
+<line x1="452" y1="44" x2="452" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="506" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">16:00</text>
+<line x1="506" y1="44" x2="506" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="560" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">18:00</text>
+<line x1="560" y1="44" x2="560" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="614" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">20:00</text>
+<line x1="614" y1="44" x2="614" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="668" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">22:00</text>
+<line x1="668" y1="44" x2="668" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="722" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2 DEC 00:00</text>
+<line x1="722" y1="44" x2="722" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="776" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">02:00</text>
+<line x1="776" y1="44" x2="776" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="830" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">04:00</text>
+<line x1="830" y1="44" x2="830" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="884" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">06:00</text>
+<line x1="884" y1="44" x2="884" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="938" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">08:00</text>
+<line x1="938" y1="44" x2="938" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="992" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">10:00</text>
+<line x1="992" y1="44" x2="992" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="1046" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">12:00</text>
+<line x1="1046" y1="44" x2="1046" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="1100" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">14:00</text>
+<line x1="1100" y1="44" x2="1100" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="1154" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">16:00</text>
+<line x1="1154" y1="44" x2="1154" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
+<text x="1208" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">18:00</text>
+<line x1="1208" y1="44" x2="1208" y2="1268" stroke="rgba(45,49,66,0.06)" stroke-width="0.8"/>
 <text x="24" y="36" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">UTC, 1 DEC 2026</text>
 <line x1="24" y1="44" x2="1256" y2="44" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
-<line x1="848" y1="44" x2="848" y2="1044" stroke="rgba(45,49,66,0.18)" stroke-width="0.8"/>
+<line x1="722" y1="44" x2="722" y2="1268" stroke="rgba(45,49,66,0.18)" stroke-width="0.8"/>
 <rect x="16" y="56" width="1248" height="156" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
 <rect x="28" y="60" width="68" height="12" rx="2" fill="#f5f5f5"/>
 <text x="62" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">PREPARATION</text>
@@ -111,97 +118,112 @@
 <rect x="16" y="632" width="1248" height="156" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
 <rect x="28" y="636" width="44" height="12" rx="2" fill="#f5f5f5"/>
 <text x="50" y="645" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">WAVE 3</text>
-<rect x="16" y="792" width="1248" height="124" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-<rect x="28" y="796" width="80" height="12" rx="2" fill="#f5f5f5"/>
-<text x="68" y="805" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">DOCUMENTATION</text>
-<rect x="16" y="920" width="1248" height="124" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-<rect x="28" y="924" width="64" height="12" rx="2" fill="#f5f5f5"/>
-<text x="60" y="933" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">STILL OPEN</text>
-<line x1="535.4" y1="52" x2="535.4" y2="1048" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
-<line x1="908" y1="52" x2="908" y2="1048" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
-<line x1="933.2" y1="52" x2="933.2" y2="1064" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
-<line x1="983.6" y1="52" x2="983.6" y2="1048" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
-<line x1="1130.6" y1="52" x2="1130.6" y2="1064" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
-<line x1="1208" y1="52" x2="1208" y2="1048" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
-<rect x="497.4" y="1052" width="76" height="12" rx="2" fill="#f5f5f5"/>
-<text x="535.4" y="1061" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MAIN VERIFIED</text>
-<rect x="874" y="1052" width="40" height="12" rx="2" fill="#f5f5f5"/>
-<text x="894" y="1061" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PUBLIC</text>
-<rect x="895.2" y="1068" width="76" height="12" rx="2" fill="#f5f5f5"/>
-<text x="933.2" y="1077" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ENGINE MERGED</text>
-<rect x="955.6" y="1052" width="56" height="12" rx="2" fill="#f5f5f5"/>
-<text x="983.6" y="1061" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERDICT 1</text>
-<rect x="1102.6" y="1068" width="56" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1130.6" y="1077" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERDICT 2</text>
-<rect x="1172" y="1052" width="72" height="12" rx="2" fill="#f5f5f5"/>
-<text x="1208" y="1061" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">STATUS 10:00</text>
+<rect x="16" y="792" width="1248" height="188" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="28" y="796" width="172" height="12" rx="2" fill="#f5f5f5"/>
+<text x="114" y="805" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">AFTER THE MAINTAINERS' ANSWERS</text>
+<rect x="16" y="984" width="1248" height="124" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="28" y="988" width="112" height="12" rx="2" fill="#f5f5f5"/>
+<text x="84" y="997" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">MEASUREMENT RUNS</text>
+<rect x="16" y="1112" width="1248" height="156" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="28" y="1116" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="68" y="1125" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">DOCUMENTATION</text>
+<line x1="487.5" y1="52" x2="487.5" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="767" y1="52" x2="767" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="785.9" y1="52" x2="785.9" y2="1292" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="823.7" y1="52" x2="823.7" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="934" y1="52" x2="934" y2="1292" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="978.5" y1="52" x2="978.5" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="1176.5" y1="52" x2="1176.5" y2="1292" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<line x1="1264.2" y1="52" x2="1264.2" y2="1276" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="3,3"/>
+<rect x="447.5" y="1276" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="487.5" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MAIN VERIFIED</text>
+<rect x="745" y="1276" width="44" height="12" rx="2" fill="#f5f5f5"/>
+<text x="767" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PUBLIC</text>
+<rect x="745.9" y="1292" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="785.9" y="1301" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ENGINE MERGED</text>
+<rect x="793.7" y="1276" width="60" height="12" rx="2" fill="#f5f5f5"/>
+<text x="823.7" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERDICT 1</text>
+<rect x="904" y="1292" width="60" height="12" rx="2" fill="#f5f5f5"/>
+<text x="934" y="1301" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERDICT 2</text>
+<rect x="954.5" y="1276" width="48" height="12" rx="2" fill="#f5f5f5"/>
+<text x="978.5" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ANSWERS</text>
+<rect x="1136.5" y="1292" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="1176.5" y="1301" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HUGE PAGES ON</text>
+<rect x="1185.5" y="1276" width="72" height="12" rx="2" fill="#f5f5f5"/>
+<text x="1264.2" y="1285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end" letter-spacing="0.06em">END 20:05</text>
 <text x="32" y="94" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Questions to the owner</text>
-<rect x="374" y="80" width="11.4" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="366.5" y="80" width="8.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="126" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Baseline and profiling</text>
-<rect x="385.4" y="112" width="24.6" height="20" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="375.1" y="112" width="18.4" height="20" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="32" y="158" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Ideation and prototypes</text>
-<rect x="389" y="144" width="30" height="20" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="377.8" y="144" width="22.4" height="20" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="32" y="190" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Design and design council</text>
-<rect x="410" y="176" width="24" height="20" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="393.5" y="176" width="18" height="20" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="32" y="254" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">CI and test harness (PR 2, 3, 5, 8)</text>
-<rect x="411.8" y="240" width="87.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="394.8" y="240" width="65.8" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="286" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Kernel table (PR 4)</text>
-<rect x="429.8" y="272" width="45" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="408.3" y="272" width="33.8" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="318" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Cleanups (PR 6, 7, 9)</text>
-<rect x="438.2" y="304" width="69" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="414.7" y="304" width="51.7" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="382" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Benchmark harness (PR 14)</text>
-<rect x="411.2" y="368" width="435" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="394.4" y="368" width="326.2" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="414" fill="#bf4520" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Convolution engine (PR 16)</text>
-<rect x="435.2" y="400" width="224.4" height="20" rx="4" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.12"/>
-<rect x="659.6" y="400" width="131.4" height="20" rx="4" fill="#f5f5f5" stroke="#bf4520" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="725.3" y="413" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STALLED 3.5 H</text>
-<rect x="791" y="400" width="142.2" height="20" rx="4" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.12"/>
+<rect x="412.4" y="400" width="168.3" height="20" rx="4" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.12"/>
+<rect x="580.7" y="400" width="98.6" height="20" rx="4" fill="#f5f5f5" stroke="#bf4520" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="630.0" y="413" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STALLED 3.5 H</text>
+<rect x="679.3" y="400" width="106.6" height="20" rx="4" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.12"/>
 <text x="32" y="446" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Engine reviews: 2 Opus, council Sol + Neon</text>
-<rect x="810.2" y="432" width="93" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="693.6" y="432" width="69.8" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="510" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Law threads (PR 12)</text>
-<rect x="507.8" y="496" width="284.4" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="466.9" y="496" width="213.2" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="542" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">FFT planning and flags (PR 15)</text>
-<rect x="507.8" y="528" width="298.8" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="466.9" y="528" width="224.1" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="574" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Dumper tests (PR 10)</text>
-<rect x="507.8" y="560" width="58.2" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="466.9" y="560" width="43.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="606" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Compatibility guards (PR 13)</text>
-<rect x="565.4" y="592" width="64.8" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="510" y="592" width="48.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="670" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Row and column FFTs (PR 18)</text>
-<rect x="833" y="656" width="126" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="710.7" y="656" width="94.5" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="702" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Engine block buffer (PR 17)</text>
-<rect x="815.6" y="688" width="277.2" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="697.7" y="688" width="207.9" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="734" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Threads for the rest of the step (PR 19)</text>
-<rect x="876.8" y="720" width="144.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<rect x="743.6" y="720" width="108.5" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
 <text x="32" y="766" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Shared threading rule (PR 23)</text>
-<rect x="1028" y="752" width="171" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<text x="32" y="830" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Process docs (PR 11)</text>
-<rect x="564.8" y="816" width="15.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<text x="32" y="862" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Technical docs (PR 22)</text>
-<rect x="1008.8" y="848" width="18.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<text x="32" y="894" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Process docs, this update</text>
-<rect x="1190" y="880" width="18" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<path d="M1211,884 L1219,890 L1211,896 Z" fill="#4f5d75"/>
-<text x="32" y="958" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Zero-input skipping, 2D (PR 24)</text>
-<rect x="1139" y="944" width="69" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<path d="M1211,948 L1219,954 L1211,960 Z" fill="#4f5d75"/>
-<text x="32" y="990" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Preliminary large-tier run</text>
-<rect x="1190" y="976" width="18" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<path d="M1211,980 L1219,986 L1211,992 Z" fill="#4f5d75"/>
-<text x="32" y="1022" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Production cases, AVX-512, many threads</text>
-<rect x="1193.6" y="1008" width="14.4" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<path d="M1211,1012 L1219,1018 L1211,1024 Z" fill="#4f5d75"/>
-<line x1="32" y1="1100" x2="1248" y2="1100" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-<text x="32" y="1120" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
-<rect x="112" y="1111" width="28" height="12" rx="3" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
-<text x="152" y="1120" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">time from GitHub or journal</text>
-<rect x="324" y="1111" width="28" height="12" rx="3" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="364" y="1120" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">approximate</text>
-<rect x="453" y="1111" width="28" height="12" rx="3" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.12"/>
-<text x="493" y="1120" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">convolution engine</text>
-<rect x="618" y="1111" width="28" height="12" rx="3" fill="#f5f5f5" stroke="#bf4520" stroke-width="1" stroke-dasharray="3,3"/>
-<text x="658" y="1120" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">agent stalled</text>
-<path d="M757,1111 L765,1117 L757,1123 Z" fill="#4f5d75"/>
-<text x="777" y="1120" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">still running</text>
+<rect x="857" y="752" width="128.2" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="830" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Zero-input skipping (PR 24)</text>
+<rect x="940.3" y="816" width="153.9" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="862" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">AVX-512, above 16 threads (PR 27)</text>
+<rect x="981.2" y="848" width="71.1" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="894" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Production cases, cluster script (PR 26)</text>
+<rect x="981.2" y="880" width="234.5" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="926" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Many threads, shared server (PR 28)</text>
+<rect x="1010" y="912" width="144.4" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="958" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Huge-page switch, GCC 11 (PR 30)</text>
+<rect x="1156.2" y="944" width="37" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="1022" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Preliminary large-tier run</text>
+<rect x="978.5" y="1008" width="8.6" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="1054" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Intel check of the production cases</text>
+<rect x="1132.4" y="1040" width="31.5" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="1086" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Final official run</text>
+<rect x="1216.1" y="1072" width="44.1" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="1150" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Process docs (PR 11)</text>
+<rect x="509.6" y="1136" width="11.7" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="1182" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Technical docs (PR 22)</text>
+<rect x="842.6" y="1168" width="13.9" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="1214" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Process docs to 10:00 (PR 25)</text>
+<rect x="978.5" y="1200" width="11.7" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="32" y="1246" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif">Final documentation pass</text>
+<rect x="1217.0" y="1232" width="47.2" height="20" rx="4" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<line x1="32" y1="1324" x2="1248" y2="1324" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="32" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+<rect x="112" y="1335" width="28" height="12" rx="3" fill="#4f5d75" stroke="#4f5d75" stroke-width="1" fill-opacity="0.15"/>
+<text x="152" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">time from GitHub or journal</text>
+<rect x="324" y="1335" width="28" height="12" rx="3" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.45)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="364" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">approximate</text>
+<rect x="453" y="1335" width="28" height="12" rx="3" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.12"/>
+<text x="493" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">convolution engine</text>
+<rect x="618" y="1335" width="28" height="12" rx="3" fill="#f5f5f5" stroke="#bf4520" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="658" y="1344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">agent stalled</text>
       </svg>
     </div>
   </div>

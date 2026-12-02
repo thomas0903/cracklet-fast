@@ -118,7 +118,7 @@ sleep (256x64 on 16 threads with `OMP_WAIT_POLICY=passive`: 1.75 ms against
 0.61 ms). With the default wait policy it would win there (0.24 ms against
 0.62 ms on 16 threads). Since #23 the library reads the wait policy from the
 environment, but only to decide which thread computes which interface point
-(see compatibility.md, #23). The FFT method is another matter: on some grids
+(see [../compatibility.md](../compatibility.md#environment-variables-and-run-time-settings)). The FFT method is another matter: on some grids
 the two methods give different bits, so a method that followed the wait
 policy would make results depend on the environment. Those grids keep the
 plan for the whole grid.
