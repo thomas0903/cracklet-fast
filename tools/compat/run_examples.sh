@@ -8,10 +8,12 @@
 # input files from the source tree, as compare_test_outputs.sh does.
 #
 # For each example it prints how each build ended (exit status, or "timeout"
-# when it was still running) and, when both finished, whether stdout and every
-# written file are identical (Simulation_Summary.cra without its date and
-# sources block). A program that runs into the time limit in both builds only
-# shows that it starts and runs; its partial outputs are not compared.
+# when it was still running) and, when both finished, whether the exit
+# statuses, stdout and every written file are identical (Simulation_Summary.cra
+# without its date and sources block). A program that runs into the time limit
+# in either build only shows that it starts and runs; its partial outputs are
+# not compared. The script exits with 1 if an example differs or is missing
+# in B.
 # EXAMPLES, a regular expression, limits the run to matching examples.
 # SEQUENTIAL=1 runs the two builds one after the other (for examples that need
 # more than half of the memory).
@@ -81,6 +83,7 @@ compare_runs() { # <dir> <name>
     verdict="not compared (did not finish in ${T}s)"
   else
     local diffs=0
+    if [ "$ea" != "$eb" ]; then diffs=1; echo "    different exit status"; fi
     for f in $(cd "$ra" && find . -type f ! -name exit_code ! -name stderr.log | sort); do
       if [ ! -e "$rb/$f" ]; then diffs=$((diffs+1)); echo "    only in A: $f"; continue; fi
       case "$f" in
@@ -88,7 +91,7 @@ compare_runs() { # <dir> <name>
         *) cmp -s "$ra/$f" "$rb/$f" ;;
       esac || { diffs=$((diffs+1)); echo "    different: $f"; }
     done
-    if [ $diffs = 0 ]; then verdict="all files identical"; else verdict="$diffs file(s) differ"; fi
+    if [ $diffs = 0 ]; then verdict="all files identical"; else verdict="$diffs difference(s)"; status=1; fi
   fi
   printf "%-60s A: %-8s B: %-8s %s\n" "$1/$2" "$da" "$db" "$verdict"
 }
@@ -96,11 +99,12 @@ compare_runs() { # <dir> <name>
 examples=$(cd "$A/examples" && find . -mindepth 2 -maxdepth 2 -type f -executable ! -name "*.py" ! -name "*.sh" \
            | sed 's|^\./||' | sort)
 launch() { if [ "${SEQUENTIAL:-0}" = 1 ]; then "$@"; else "$@" & fi; }
+status=0
 
 for e in $examples; do
   [[ "$e" =~ ${EXAMPLES:-.} ]] || continue
   dir=$(dirname "$e"); name=$(basename "$e")
-  if [ ! -x "$B/examples/$e" ]; then printf "%-60s missing in B (not built)\n" "$e"; continue; fi
+  if [ ! -x "$B/examples/$e" ]; then printf "%-60s missing in B (not built)\n" "$e"; status=1; continue; fi
   args=$(example_args "$e")
   launch run_one "$A" a "$dir" "$name" "$A/examples/$e" $args
   launch run_one "$B" b "$dir" "$name" "$B/examples/$e" $args
@@ -120,3 +124,4 @@ if [ "$with_python" = python ]; then
     compare_runs "$dir" "$name"
   done
 fi
+exit $status
