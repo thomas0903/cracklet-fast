@@ -63,6 +63,7 @@ Idx ModalConvolutionEngine::parallel_work_threshold = 200000;
 // bimaterial_2d (1023) and rate_state_2d (127) are faster without the block
 // buffer, every 3D case (8000 to 33000 modes per side) faster with it
 UInt ModalConvolutionEngine::min_modes_for_block_buffer = 4097;
+bool ModalConvolutionEngine::skip_zero_inputs = true;
 
 namespace {
 
@@ -151,6 +152,43 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
   lane[2 * Engine::_h33_uT + 1] += K33 * u.T_im;
 }
 
+// Whether the inputs uL, u2, uT of one sample are exactly zero, whatever the
+// compiler makes of c*u1 + s*u3 (with or without multiply-add contraction): a
+// term w*u is zero when u is zero, or when w is zero and u is finite (0 times
+// an infinity or a NaN is a NaN). A sum of two nonzero terms that cancels is
+// not counted as zero, since with a multiply-add it need not cancel.
+inline bool termIsZero(Real w, Real u) { return (u == 0.) || ((w == 0.) && std::isfinite(u)); }
+inline bool uLIsZero(const Real * entry, Real c, Real s) {
+  return termIsZero(c, entry[0]) && termIsZero(c, entry[1]) && termIsZero(s, entry[4]) &&
+         termIsZero(s, entry[5]);
+}
+inline bool u2IsZero(const Real * entry) { return (entry[2] == 0.) && (entry[3] == 0.); }
+inline bool uTIsZero(const Real * entry, Real c, Real s) {
+  return termIsZero(-s, entry[0]) && termIsZero(-s, entry[1]) && termIsZero(c, entry[4]) &&
+         termIsZero(c, entry[5]);
+}
+
+// Input k (uL, u2, uT) found nonzero: clear its flag if clear_found, and set
+// nonzero[k], shared by the threads, if it is still false
+inline void noteNonzeroInput(UInt k, bool * flagged, bool clear_found,
+                             std::atomic<bool> * nonzero) {
+  if (clear_found)
+    flagged[k] = false;
+  if (!nonzero[k].load(std::memory_order_relaxed))
+    nonzero[k].store(true, std::memory_order_relaxed);
+}
+// Note each input still flagged in `flagged` that is not zero in entry; only
+// the flagged inputs are tested
+inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool> * nonzero,
+                              const Real * entry, Real c, Real s) {
+  if (flagged[1] && !u2IsZero(entry))
+    noteNonzeroInput(1, flagged, clear_found, nonzero);
+  if (flagged[0] && !uLIsZero(entry, c, s))
+    noteNonzeroInput(0, flagged, clear_found, nonzero);
+  if (flagged[2] && !uTIsZero(entry, c, s))
+    noteNonzeroInput(2, flagged, clear_found, nonzero);
+}
+
 /* -------------------------------------------------------------------------- */
 // Main part of the block sweep: the samples 0..nb_past-1 entries before the
 // sample stored in entry newest of the ring (the newest sample of the previous
@@ -167,7 +205,8 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
 // instead of calling a helper, and the sums are indexed directly.
 CRACKLET_TARGET_CLONES
 void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
-                           const Real * const * kernel_rows, Real c, Real s, Real * sums) {
+                           const Real * const * kernel_rows, Real c, Real s,
+                           const bool * input_zero, Real * sums) {
 
   using Engine = ModalConvolutionEngine;
   // Lanes are summed in groups of G, so that the sums of one pass (four
@@ -204,8 +243,8 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
       // receives the same additions, in the same order, as without them.
       const Idx k0 = (Idx)group + 1 + back;
 
-      // uL = c*u1 + s*u3 with H11 and H12
-      {
+      // uL = c*u1 + s*u3 with H11 and H12 (skipped while uL is zero, see input_zero)
+      if (!input_zero[0]) {
         Real a_re[G], a_im[G], b_re[G], b_im[G];
         for (UInt l = 0; l < G; ++l) {
           a_re[l] = sums[(group + l) * nb_streams + 2 * Engine::_h11_uL + 0];
@@ -236,7 +275,7 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
       }
 
       // u2 with H12 and H22
-      {
+      if (!input_zero[1]) {
         Real a_re[G], a_im[G], b_re[G], b_im[G];
         for (UInt l = 0; l < G; ++l) {
           a_re[l] = sums[(group + l) * nb_streams + 2 * Engine::_h12_u2 + 0];
@@ -265,31 +304,33 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
           sums[(group + l) * nb_streams + 2 * Engine::_h22_u2 + 1] = b_im[l];
         }
       }
+    }
 
-      // uT = -s*u1 + c*u3 with H33
-      {
-        Real a_re[G], a_im[G];
-        for (UInt l = 0; l < G; ++l) {
-          a_re[l] = sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 0];
-          a_im[l] = sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 1];
-        }
-        for (UInt e = 0; e < nb; ++e) {
-          const Real * entry = first - (Idx)entry_size * e;
-          // Written as (-s)*u1 + c*u3, the form the sweep of #16 used: with
-          // multiply-add contraction the two forms round differently
-          const Real uT_re = minus_s * entry[0] + c * entry[4];
-          const Real uT_im = minus_s * entry[1] + c * entry[5];
-          const Real * k33 = K33 + k0 + e;
+    // uT = -s*u1 + c*u3 with H33, all B lanes at once: with only one kernel,
+    // a group of 8 lanes would keep only 4 vector sums in flight, too few to
+    // hide the latency of a multiply-add
+    if (!input_zero[2]) {
+      Real a_re[B], a_im[B];
+      for (UInt l = 0; l < B; ++l) {
+        a_re[l] = sums[l * nb_streams + 2 * Engine::_h33_uT + 0];
+        a_im[l] = sums[l * nb_streams + 2 * Engine::_h33_uT + 1];
+      }
+      for (UInt e = 0; e < nb; ++e) {
+        const Real * entry = first - (Idx)entry_size * e;
+        // Written as (-s)*u1 + c*u3, the form the sweep of #16 used: with
+        // multiply-add contraction the two forms round differently
+        const Real uT_re = minus_s * entry[0] + c * entry[4];
+        const Real uT_im = minus_s * entry[1] + c * entry[5];
+        const Real * k33 = K33 + back + 1 + e;
 #pragma omp simd
-          for (UInt l = 0; l < G; ++l) {
-            a_re[l] += k33[l] * uT_re;
-            a_im[l] += k33[l] * uT_im;
-          }
+        for (UInt l = 0; l < B; ++l) {
+          a_re[l] += k33[l] * uT_re;
+          a_im[l] += k33[l] * uT_im;
         }
-        for (UInt l = 0; l < G; ++l) {
-          sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 0] = a_re[l];
-          sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 1] = a_im[l];
-        }
+      }
+      for (UInt l = 0; l < B; ++l) {
+        sums[l * nb_streams + 2 * Engine::_h33_uT + 0] = a_re[l];
+        sums[l * nb_streams + 2 * Engine::_h33_uT + 1] = a_im[l];
       }
     }
     back += nb;
@@ -570,8 +611,12 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
   else
     forEachModeEvenly(engines, 2 * nb_convolutions * B, push_mode);
 
-  for (auto * engine : engines)
+  // Only the sweep reads the flags, and it sums samples of earlier pushes:
+  // the samples of this push are taken into account for the next ones
+  for (auto * engine : engines) {
+    engine->updateZeroInputs();
     ++engine->nb_pushes;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -600,6 +645,10 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
     entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
     entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
   }
+  // (inline and tests only the inputs still flagged: with few modes the
+  // pushes between block starts run on one thread, on the critical path)
+  if (input_zero[0] || input_zero[1] || input_zero[2])
+    noteNonzeroInputs(input_zero, false, input_nonzero, entry, cos_angle[mode], sin_angle[mode]);
 
   completeLane(mode, block_start, h);
 }
@@ -648,7 +697,7 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   // push p = block_start+1+first_lane the ring holds the samples from p-N+1 on;
   // back < N-B gives block_start-back >= block_start+B-N+1 >= p-N+1, so every
   // sample read here is still in the ring.
-  modalConvolutionSweep(ring, N, newest, nb_common, rows.k, c, s, sums);
+  modalConvolutionSweep(ring, N, newest, nb_common, rows.k, c, s, input_zero, sums);
 
   // The remaining samples (at most B-1) have an in-range kernel index only for
   // the lanes l <= N-2-back, and only lanes from first_lane on are summed, for
@@ -737,6 +786,52 @@ void ModalConvolutionEngine::rebuildPendingSums() {
 }
 
 /* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::updateZeroInputs() {
+
+  for (UInt k = 0; k < 3; ++k) {
+    if (!skip_zero_inputs || input_nonzero[k].load(std::memory_order_relaxed))
+      input_zero[k] = false;
+    input_nonzero[k].store(false, std::memory_order_relaxed);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::updateZeroInputsFromHistory() {
+
+  // Every entry of every ring: the samples still within reach of the
+  // convolutions, and zero entries never written. An input whose nonzero
+  // samples have all left the rings is flagged again, which is right: the
+  // sweep only reads the rings. The modes are scanned on the threads (a
+  // production history is tens of GB, and u2 with the rate and state law is
+  // zero everywhere, so it cannot stop early); a mode stops scanning an input
+  // at its first nonzero sample. The flags are an "or" over the modes, so
+  // they do not depend on the number of threads.
+  for (UInt k = 0; k < 3; ++k) {
+    input_zero[k] = skip_zero_inputs;
+    input_nonzero[k].store(false, std::memory_order_relaxed);
+  }
+  if (!skip_zero_inputs)
+    return;
+  auto work = [](const ModalConvolutionEngine * e, UInt mode) -> Idx {
+    return e->history_length[mode];
+  };
+  forEachMode({this}, work, [](ModalConvolutionEngine * e, UInt, UInt mode) {
+    bool flagged[3];
+    for (UInt k = 0; k < 3; ++k)
+      flagged[k] = !e->input_nonzero[k].load(std::memory_order_relaxed);
+    const Real * ring = e->historyOf(mode);
+    const Real c = e->cos_angle[mode];
+    const Real s = e->sin_angle[mode];
+    for (UInt slot = 0; slot < e->history_length[mode]; ++slot) {
+      if (!flagged[0] && !flagged[1] && !flagged[2])
+        break;
+      noteNonzeroInputs(flagged, true, e->input_nonzero, ring + (Idx)entry_size * slot, c, s);
+    }
+  });
+  updateZeroInputs();
+}
+
+/* -------------------------------------------------------------------------- */
 void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
 
   std::ofstream file(filename, std::ios::out | std::ios::binary);
@@ -821,6 +916,7 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
   }
 
   nb_pushes = step;
+  updateZeroInputsFromHistory();
   rebuildPendingSums();
 
   std::cout << "Restarting convolution from step no " << step << std::endl;

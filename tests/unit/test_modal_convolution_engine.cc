@@ -5,6 +5,7 @@
 #include "preintegrated_kernels.hh"
 #include "spectral_convolution_manager.hh"
 #include "data_register.hh"
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -609,6 +610,268 @@ TEST(ModalConvolutionEngine, RestartFileOf3dModelRejectedAs2dImport) {
       },
       "longer than this model expects");
   std::remove(file.c_str());
+}
+
+/* -------------------------------------------------------------------------- */
+// Inputs that are exactly zero (as u3 in an in-plane 2D run): their
+// convolutions are skipped, with results bitwise those of computing them,
+// including when the input becomes nonzero at any phase of a block, after a
+// restart, and at any thread count.
+namespace {
+// Spectra in which the components in `zeroed` are exactly zero (alternately
+// +0 and -0) for the pushes before `turn_on`
+struct ZeroedSpectra {
+  std::vector<UInt> zeroed;
+  UInt turn_on;
+  std::vector<Real> operator()(std::mt19937_64 & generator, UInt nb_modes, UInt push) const {
+    std::vector<Real> spectrum = randomSpectrum(generator, nb_modes);
+    if (push < turn_on)
+      for (UInt component : zeroed)
+        for (UInt i = 0; i < 2 * nb_modes; ++i)
+          spectrum[2 * component * nb_modes + i] = (i % 3 == 0) ? -0. : 0.;
+    return spectrum;
+  }
+};
+
+struct SkipMode {
+  explicit SkipMode(bool on) : saved(Engine::skip_zero_inputs) { Engine::skip_zero_inputs = on; }
+  ~SkipMode() { Engine::skip_zero_inputs = saved; }
+  bool saved;
+};
+
+ModeSet modesOfAPlane(bool rotation_free) {
+  ModeSet modes;
+  std::vector<UInt> targets = {1, 2, B - 1, B, B + 1, 37, 300};
+  Real angle = 0.3;
+  for (UInt N : targets) {
+    if (rotation_free)
+      modes.addExact(N, 1., 0.);
+    else
+      modes.add(N, angle);
+    angle += 1.1;
+  }
+  modes.finish();
+  return modes;
+}
+
+// Outputs of every push with and without skipping, and the flags seen
+std::vector<std::vector<Real>> runZeroed(const ModeSet & modes, const ZeroedSpectra & data,
+                                          UInt nb_pushes, bool skip,
+                                          std::vector<std::array<bool, 3>> * flags = nullptr) {
+  SkipMode mode(skip);
+  Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(21);
+  std::vector<std::vector<Real>> outputs;
+  for (UInt p = 0; p < nb_pushes; ++p) {
+    engine.push(data(generator, modes.size(), p).data());
+    outputs.push_back(allOutputs(engine));
+    if (flags)
+      flags->push_back({engine.inputIsZero(0), engine.inputIsZero(1), engine.inputIsZero(2)});
+  }
+  return outputs;
+}
+} // namespace
+
+TEST(ModalConvolutionEngine, ZeroInputsSkippedBitwise) {
+  struct Scenario {
+    bool rotation_free;
+    std::vector<UInt> zeroed;
+    std::array<bool, 3> skipped; // uL, u2, uT
+  };
+  const std::vector<Scenario> scenarios = {
+      {true, {2}, {false, false, true}},     // 2D in-plane: u3 = 0, uT skipped
+      {true, {0, 1}, {true, true, false}},   // 2D anti-plane: u1 = u2 = 0
+      {false, {1}, {false, true, false}},    // u2 = 0 in 3D
+      {false, {2}, {false, false, false}},   // u3 = 0 in 3D: rotated inputs mix u1 in
+      {false, {0, 2}, {true, false, true}}}; // u1 = u3 = 0 in 3D
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode buffer_mode(block_buffer);
+    for (const Scenario & scenario : scenarios) {
+      const ModeSet modes = modesOfAPlane(scenario.rotation_free);
+      // the input becomes nonzero at every phase of the first blocks, or never
+      std::vector<UInt> turn_ons;
+      for (UInt k = 0; k <= 3 * B + 1; ++k)
+        turn_ons.push_back(k);
+      turn_ons.push_back(modes.maxLength() + B / 2);
+      turn_ons.push_back(std::numeric_limits<UInt>::max());
+      for (UInt turn_on : turn_ons) {
+        const ZeroedSpectra data{scenario.zeroed, turn_on};
+        const UInt nb_pushes = std::min<UInt>(turn_on, modes.maxLength()) + 2 * B + 3;
+        std::vector<std::array<bool, 3>> flags;
+        const auto skipped = runZeroed(modes, data, nb_pushes, true, &flags);
+        const auto computed = runZeroed(modes, data, nb_pushes, false);
+        for (UInt p = 0; p < nb_pushes; ++p) {
+          ASSERT_TRUE(bitwiseEqual(skipped[p], computed[p]))
+              << "buffer " << block_buffer << ", zeroed " << scenario.zeroed[0] << ", turn on "
+              << turn_on << ", push " << p + 1;
+          for (UInt k = 0; k < 3; ++k)
+            ASSERT_EQ(flags[p][k], scenario.skipped[k] && (p < turn_on))
+                << "input " << k << ", turn on " << turn_on << ", push " << p + 1;
+        }
+      }
+    }
+  }
+}
+
+TEST(ModalConvolutionEngine, ZeroInputsRestartBitwise) {
+  // u3 = 0 in a 2D-like engine until push turn_on; pause at every push count
+  // around it: the restarted engine finds the flags again from the history
+  const ModeSet modes = modesOfAPlane(true);
+  const UInt turn_on = 2 * B + 5;
+  const ZeroedSpectra data{{2}, turn_on};
+  const UInt nb_continued = 2 * B + 1;
+  const UInt last_pause = modes.maxLength() + turn_on + B;
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode buffer_mode(block_buffer);
+    std::mt19937_64 generator(21);
+    std::vector<std::vector<Real>> spectra, outputs;
+    {
+      Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      for (UInt p = 0; p < last_pause + nb_continued; ++p) {
+        spectra.push_back(data(generator, modes.size(), p));
+        reference.push(spectra.back().data());
+        outputs.push_back(allOutputs(reference));
+      }
+    }
+    const std::string file = "engine_restart_zero_inputs.cra";
+    std::vector<UInt> pauses;
+    for (UInt pause = 0; pause <= turn_on + 2 * B; ++pause)
+      pauses.push_back(pause);
+    for (UInt pause = modes.maxLength(); pause <= last_pause; ++pause)
+      pauses.push_back(pause);
+    for (UInt pause : pauses) {
+      Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      for (UInt p = 0; p < pause; ++p)
+        paused.push(spectra[p].data());
+      paused.writeRestart(file);
+      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      restarted.readRestart(file);
+      // u3 is zero in the history until a nonzero sample has been pushed
+      EXPECT_EQ(restarted.inputIsZero(2), pause <= turn_on) << "pause " << pause;
+      if (pause > 0)
+        EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
+      for (UInt p = pause; p < pause + nb_continued; ++p) {
+        restarted.push(spectra[p].data());
+        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
+            << "buffer " << block_buffer << ", pause " << pause << ", push " << p + 1;
+      }
+    }
+    std::remove(file.c_str());
+  }
+}
+
+TEST(ModalConvolutionEngine, ZeroInputsRestartScan) {
+  // After a restart the flags come from a scan of the rings on the threads:
+  // u3 zero in the whole history, nonzero from some push on, nonzero only in
+  // a burst that has left every ring (flagged again), and nonzero in one mode
+  // only. Flags and continued outputs must not depend on the thread count,
+  // and the outputs are those of the uninterrupted run.
+  ModeSet modes;
+  for (UInt i = 0; i < 120; ++i)
+    modes.addExact(1 + (i * 37) % 70, 1., 0.);
+  modes.finish();
+  const UInt L = modes.maxLength();
+  struct History {
+    const char * name;
+    UInt from, to;    // u3 nonzero for the pushes in [from, to)
+    long only_mode;   // in this mode only, or in all modes if negative
+    bool zero_after;  // expected flag of u3 after the restart
+  };
+  const UInt pause = 3 * L + 5;
+  const std::vector<History> histories = {
+      {"zero", 0, 0, -1, true},
+      {"nonzero from a push on", 2 * L, pause + 100, -1, false},
+      {"burst that has left the rings", 3, L, -1, true},
+      {"burst still in the rings", 3, 2 * L + 40, -1, false},
+      {"nonzero in the last mode only", pause - 3, pause - 2, long(modes.size()) - 1, false}};
+  const UInt nb_continued = 2 * B + 1;
+  const Idx saved_threshold = Engine::parallel_work_threshold;
+  Engine::parallel_work_threshold = 0;
+#if defined(CRACKLET_USE_OPENMP)
+  const int saved_threads = omp_get_max_threads();
+  const std::vector<int> thread_counts = {1, 2, 3, 4};
+#else
+  const std::vector<int> thread_counts = {1};
+#endif
+  const std::string file = "engine_restart_zero_scan.cra";
+  for (const History & history : histories) {
+    std::mt19937_64 generator(31);
+    std::vector<std::vector<Real>> spectra;
+    for (UInt p = 0; p < pause + nb_continued; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      for (UInt mode = 0; mode < modes.size(); ++mode) {
+        const bool nonzero = (p >= history.from) && (p < history.to) &&
+                             (history.only_mode < 0 || long(mode) == history.only_mode);
+        if (!nonzero) {
+          spectrum[2 * (2 * modes.size() + mode)] = 0.;
+          spectrum[2 * (2 * modes.size() + mode) + 1] = -0.;
+        }
+      }
+      spectra.push_back(spectrum);
+    }
+    std::vector<std::vector<Real>> outputs;
+    {
+      Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      for (UInt p = 0; p < pause + nb_continued; ++p) {
+        reference.push(spectra[p].data());
+        outputs.push_back(allOutputs(reference));
+      }
+    }
+    for (int threads : thread_counts) {
+#if defined(CRACKLET_USE_OPENMP)
+      omp_set_num_threads(threads);
+#endif
+      {
+        Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
+        for (UInt p = 0; p < pause; ++p)
+          paused.push(spectra[p].data());
+        paused.writeRestart(file);
+      }
+      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      restarted.readRestart(file);
+      EXPECT_EQ(restarted.inputIsZero(2), history.zero_after)
+          << history.name << ", " << threads << " threads";
+      EXPECT_FALSE(restarted.inputIsZero(0)) << history.name;
+      EXPECT_FALSE(restarted.inputIsZero(1)) << history.name;
+      for (UInt p = pause; p < pause + nb_continued; ++p) {
+        restarted.push(spectra[p].data());
+        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
+            << history.name << ", " << threads << " threads, push " << p + 1;
+      }
+    }
+  }
+  std::remove(file.c_str());
+#if defined(CRACKLET_USE_OPENMP)
+  omp_set_num_threads(saved_threads);
+#endif
+  Engine::parallel_work_threshold = saved_threshold;
+}
+
+TEST(ModalConvolutionEngine, ZeroInputsThreadCountInvariance) {
+#if defined(CRACKLET_USE_OPENMP)
+  ModeSet modes;
+  for (UInt i = 0; i < 200; ++i)
+    modes.addExact(1 + (i * 37) % 700, 1., 0.);
+  modes.finish();
+  const Idx saved_threshold = Engine::parallel_work_threshold;
+  Engine::parallel_work_threshold = 0;
+  const int saved_threads = omp_get_max_threads();
+  const ZeroedSpectra data{{2}, 2 * B + 3};
+  std::vector<std::vector<Real>> reference;
+  for (int threads : {1, 3, 4}) {
+    omp_set_num_threads(threads);
+    const auto outputs = runZeroed(modes, data, 4 * B + 1, true);
+    if (threads == 1)
+      reference = outputs;
+    else
+      for (UInt p = 0; p < outputs.size(); ++p)
+        EXPECT_TRUE(bitwiseEqual(outputs[p], reference[p])) << threads << " threads, push " << p + 1;
+  }
+  omp_set_num_threads(saved_threads);
+  Engine::parallel_work_threshold = saved_threshold;
+#else
+  GTEST_SKIP() << "built without OpenMP";
+#endif
 }
 
 /* -------------------------------------------------------------------------- */
