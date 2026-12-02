@@ -2,7 +2,7 @@
 
 This page is for readers who know the spectral boundary integral method and want to know what the fork changed in the history convolutions, why it is faster, what it costs and why the results are still upstream's. The code is in `src/modal_convolution_engine.{hh,cc}` (the engine), `src/preintegrated_kernels.{hh,cc}` (the kernel table) and `SpectralModel::assembleTractionSpectrum` in `src/spectral_model.cc` (the traction).
 
-Status, 2 December 2026. The engine was merged in [#16](https://github.com/thomas0903/cracklet-fast/pull/16) on top of the kernel table of [#4](https://github.com/thomas0903/cracklet-fast/pull/4); [#19](https://github.com/thomas0903/cracklet-fast/pull/19) (threads for the rest of the time step) is merged too. One follow-up is in review, [#17](https://github.com/thomas0903/cracklet-fast/pull/17) (block buffer, partial sums by lane, three-pass sweep, huge pages). This page describes the code with #17 merged; every statement or number that depends on it carries the tag "[pending #17]", so it can be found and corrected if #17 changes before it merges. The end-to-end results are in [../benchmarks.md](../benchmarks.md).
+Status, 2 December 2026. The engine was merged in [#16](https://github.com/thomas0903/cracklet-fast/pull/16) on top of the kernel table of [#4](https://github.com/thomas0903/cracklet-fast/pull/4); [#19](https://github.com/thomas0903/cracklet-fast/pull/19) (threads for the rest of the time step) is merged too. The follow-up [#17](https://github.com/thomas0903/cracklet-fast/pull/17) (block buffer, partial sums by lane, three-pass sweep, huge pages) is merged with this page; the page describes the code with it. The end-to-end results are in [../benchmarks.md](../benchmarks.md).
 
 ## Contents
 
@@ -166,9 +166,9 @@ the $N = 6$ newest samples, which is upstream's $y_{12}$ summed in another order
 
 The ring of a mode holds $N$ entries, sample $j$ in entry $(j-1) \bmod N$, as upstream. Storing sample $p$ overwrites sample $p - N$. Its lag in every output from $p$ on is at least $N$, so no remaining output needs it, and its contributions to earlier outputs are already in their lanes. In the example, $U^{12}$ overwrites $U^6$, which $y_{11}$ needed; $y_{11}$ got it in the sweep at push 9.
 
-### The block buffer [pending #17]
+### The block buffer
 
-In #16 each push wrote its sample straight into the mode's ring and lane completion read the block's samples back from there. The rings of different modes are tens of KB apart and the written slot moves every step, so both cost one or two cache misses per mode and step at addresses the prefetcher cannot predict; in the 1-thread profile of #16, `pushMode` and `completeLane` together took 26% of the run. #17 keeps the samples of the current block in a separate buffer laid out mode after mode ($B$ entries per mode), which pushes and lane completion walk in memory order, and moves the block into the ring at the next block start, just before the sweep reads the ring anyway. Modes whose history is no longer than a block keep using their ring directly. The partial sums are laid out `[lane][mode][10]`, so a push reads and writes one contiguous lane of all modes (1.3 MB per step at 256x64 instead of striding through 21 MB). On the 256x64 asperity case at one thread this took `pushMode` plus `completeLane` from 1.13 s to 0.69 s [pending #17]. Results are bitwise those of #16.
+In #16 each push wrote its sample straight into the mode's ring and lane completion read the block's samples back from there. The rings of different modes are tens of KB apart and the written slot moves every step, so both cost one or two cache misses per mode and step at addresses the prefetcher cannot predict; in the 1-thread profile of #16, `pushMode` and `completeLane` together took 26% of the run. #17 keeps the samples of the current block in a separate buffer laid out mode after mode ($B$ entries per mode), which pushes and lane completion walk in memory order, and moves the block into the ring at the next block start, just before the sweep reads the ring anyway. Modes whose history is no longer than a block keep using their ring directly, and so does every mode of an engine with fewer than 4097 modes (`min_modes_for_block_buffer`): with few modes the steps between block starts run on one thread and the rings of the current block fit in the L2 cache, so the copy costs time and saves nothing. The harness measured the 2D cases (at most 1023 modes per side) about 3% slower with the buffer at 4 and 16 threads; every 3D case has more than 8000 modes per side and keeps it. The partial sums are laid out `[lane][mode][10]`, so a push reads and writes one contiguous lane of all modes (1.3 MB per step at 256x64 instead of striding through 21 MB). On the 256x64 asperity case at one thread this took `pushMode` plus `completeLane` from 1.13 s to 0.69 s. Results are bitwise those of #16. `writeRestart` overlays the samples still in the buffer on the rings it writes, so restart files are those of #16; `readRestart` copies the samples of the current block from the rings back into the buffer before it rebuilds the partial sums.
 
 `writeRestart` overlays the samples still in the block buffer onto the ring, so the file holds exactly what #16 and upstream write; `readRestart` copies the current block from the ring back into the buffer.
 
@@ -219,9 +219,9 @@ for (UInt e = 0; e < nb; ++e) {                 // history entries of a tile
 Each lane is an independent sum, so vectorising across lanes changes no rounding: every lane receives the same additions in the same order as the scalar loop. No horizontal reduction is needed, which is what lets the compiler vectorise without `-ffast-math`.
 
 - The history of a mode is swept in tiles of 256 entries (`lag_tile`), so a tile stays in L1/L2 across the passes that read it. A tile ends at the end of the sweep, at the ring wrap, or after 256 entries. The PRs record no measurement of other tile sizes.
-- In #16 each tile is read by five passes, one per convolution. In #17 it is read by three passes, $u_L$ with $H_{11}$ and $H_{12}$, $u_2$ with $H_{12}$ and $H_{22}$, $u_T$ with $H_{33}$, over groups of $G = 8$ lanes, so that the sums of a pass (four families of eight values) fit in eight 256-bit registers [pending #17]. $u_T$ is written `(-s)*u1 + c*u3`, the form of #16: with multiply-add contraction, `c*u3 - s*u1` rounds differently, and an early version of #17 differed from #16 by up to 3.7e-14 of the field scale because of it.
+- In #16 each tile is read by five passes, one per convolution. In #17 it is read by three passes, $u_L$ with $H_{11}$ and $H_{12}$, $u_2$ with $H_{12}$ and $H_{22}$, $u_T$ with $H_{33}$, over groups of $G = 8$ lanes, so that the sums of a pass (four families of eight values) fit in eight 256-bit registers. $u_T$ is written `(-s)*u1 + c*u3`, the form of #16: with multiply-add contraction, `c*u3 - s*u1` rounds differently, and an early version of #17 differed from #16 by up to 3.7e-14 of the field scale because of it.
 - GCC 13 did not vectorise the lane loop on its own (scalar code with stack spills in the AVX2 clone); `#pragma omp simd` fixes that. `src/CMakeLists.txt` compiles `modal_convolution_engine.cc` with `-fopenmp-simd` when the compiler accepts it, so builds without OpenMP vectorise too.
-- `target_clones`. The sweep is compiled three times, for baseline x86-64, `x86-64-v3` (AVX2 and FMA) and `x86-64-v4` (AVX-512), and the dynamic loader picks one at start-up through an ifunc resolver. A CMake probe (`CRACKLET_HAVE_TARGET_CLONES`, x86-64 ELF with GCC or Clang) enables it; elsewhere the macro expands to nothing. With the spelling `"avx2,fma"` GCC makes two clones, `avx2` without FMA and `fma`, and picks the first on AVX2 machines, hence the `arch=` spelling. The sweep has internal linkage and calls no other function (compilers do not inline a baseline function into a clone). In the AVX2 clone GCC 13 emits `vbroadcastsd` and `vfmadd231pd` in the hot loop (perf annotate, #16), 20 packed 256-bit multiply-adds per entry after #17 [pending #17]. The review of #16 measured the baseline clone 22% slower than the AVX2 clone.
+- `target_clones`. The sweep is compiled three times, for baseline x86-64, `x86-64-v3` (AVX2 and FMA) and `x86-64-v4` (AVX-512), and the dynamic loader picks one at start-up through an ifunc resolver. A CMake probe (`CRACKLET_HAVE_TARGET_CLONES`, x86-64 ELF with GCC or Clang) enables it; elsewhere the macro expands to nothing. With the spelling `"avx2,fma"` GCC makes two clones, `avx2` without FMA and `fma`, and picks the first on AVX2 machines, hence the `arch=` spelling. The sweep has internal linkage and calls no other function (compilers do not inline a baseline function into a clone). In the AVX2 clone GCC 13 emits `vbroadcastsd` and `vfmadd231pd` in the hot loop (perf annotate, #16), 20 packed 256-bit multiply-adds per entry after #17. The review of #16 measured the baseline clone 22% slower than the AVX2 clone. The AVX-512 clone has never run on real hardware: the benchmark machine has no AVX-512, so whether its results are bitwise those of the AVX2 clone is not verified (it was not for #16 either).
 - Only the sweep is cloned. The tail and lane completion are compiled for the baseline, which keeps an ifunc dispatch off the per-push path. One consequence is the instruction-set dependence described under [Known limits](#known-limits).
 
 ## Threads
@@ -251,13 +251,13 @@ Per mode and side, in doubles:
 | history | $6N$ | $6N$ (same values, layout `[mode][slot][6]`) |
 | kernels | $4N$, per mode | $4N$ rounded up to a multiple of 8, per distinct (modal number, $N$), shared by both sides of a homogeneous model |
 | partial sums | none | $10B = 160$ |
-| block buffer [pending #17] | none | $6B = 96$ when $N > B$ |
+| block buffer | none | $6B = 96$ when $N > B$ and the engine has at least 4097 modes |
 
-The history dominates both. The fork saves most of the kernel memory and adds $16B$ doubles per mode, which is 4.7% of the engine's memory in the production regime [pending #17].
+The history dominates both. The fork saves most of the kernel memory and adds $16B$ doubles per mode, which is 4.7% of the engine's memory in the production regime (where every mode is longer than a block); a 2D model has no block buffer.
 
 Totals for the production-like configuration (square grid, homogeneous material, $\beta = 0.2$, $t_\text{cut} = 100$, unbounded run length, so every mode keeps its full history), computed from the mode counts in #17; the #16 column matches the blank memory estimate of `initModel(beta, true)`:
 
-| grid | upstream | fork, #16 | fork, with #17 [pending #17] |
+| grid | upstream | fork, #16 | fork, with #17 |
 |---|---|---|---|
 | 256x256 | 1.48 GB | 1.04 GB | 1.09 GB |
 | 512x512 | 5.89 GB | 4.11 GB | 4.32 GB |
@@ -268,7 +268,7 @@ Upstream's 4096x4096 figure is what the JOSS-paper run size would need; the READ
 
 Measured peak RSS of whole runs (benchmark machine):
 
-| case | upstream | fork, #16 | fork, with #17 [pending #17] | source |
+| case | upstream | fork, #16 | fork, with #17 | source |
 |---|---|---|---|---|
 | asperity 256x64, 600 steps | 316 MB | 255 MB | 268 MB | `time_asperity.sh`, #16 and #17 |
 | harness `asperity_3d` 256x64 | 308 MiB | 249 MiB | 262 MiB | harness, standard tier |
@@ -278,7 +278,7 @@ Measured peak RSS of whole runs (benchmark machine):
 
 The 2D bimaterial case is the one case where the fork uses more memory than upstream (3 to 4%); the cause was not investigated.
 
-The blank estimate printed by `initModel(beta, true)` keeps upstream's line of text and counts the engine and table: 220.7 MB instead of 298.2 MB at 256x64 with 600 steps (#16; the #17 buffer adds to it [pending #17]).
+The blank estimate printed by `initModel(beta, true)` keeps upstream's line of text and counts the engine and table: 220.7 MB instead of 298.2 MB at 256x64 with 600 steps (#16; the #17 buffer adds to it for models with at least 4097 modes per side).
 
 ## How we know the results are right
 
@@ -289,7 +289,7 @@ The blank estimate printed by `initModel(beta, true)` keeps upstream's line of t
 - Restart. Bitwise continuation in all four combinations of pausing with upstream or the fork and restarting with either (the first review of #16), and `tools/compat/cross_restart.py` passes with a tolerance of 1e-12 (63 checks).
 - Thread count. Bitwise identical at every thread count tested (see [Threads](#threads)), with ThreadSanitizer and Archer reporting no race (review of #16).
 - Mutations. Dropping lag 0, skipping the tail of live lanes in the replay, or flipping the sign of $s$ in $u_T$ each make 7 to 9 tests fail; the first review of #16 ran 9 mutations of its own, all caught.
-- #17 and #19 are each bitwise identical to the `main` they started from on all upstream test outputs and all harness fields [pending #17].
+- #17 and #19 are each bitwise identical to the `main` they started from on all upstream test outputs and all harness fields.
 
 ## Tried and rejected
 
@@ -299,7 +299,7 @@ These were measured or analysed and left out. They are listed so that nobody has
 |---|---|---|
 | Scatter instead of gather for the in-block step (add each new sample to lanes $h..B-1$) | Bitwise the same sums. Gather was faster at one thread, 5.3 ms against 6.9 ms per engine step (micro-benchmark, 256x64 history sizes), and the same at 16 threads, 0.60 against 0.59 ms. Gather also makes the restart replay two existing calls. | #16 |
 | Zero padding of the kernel rows | Would let every lane run to the same length, but the replay would multiply overwritten entries by zero and could flip the sign of an exact zero. The lane-by-lane tail it would save took 2.6% of the run at one thread. | #16, council review of #16 |
-| Block length 8 or 32 | 512x512 `onset_of_sliding`, 800 requested steps: $B = 8$ 12.6 s at 16 threads and 53.3 s at 1, $B = 16$ 11.8 s and 48.9 s, $B = 32$ 14.3 s and 86.3 s; peak RSS 4.08, 4.34 and 4.87 GB. 256x64 asperity: $B = 8$ 3.93 s and 1.50 s, $B = 16$ 3.67 s and 1.48 s, $B = 32$ 4.10 s and 1.45 s at 1 and 16 threads. $B = 16$ kept. Earlier prototypes on synthetic data had shown the sweep bandwidth-bound at 16 threads, so a longer block helps there and costs registers and cache at one thread. | #17 [pending #17], #16 |
+| Block length 8 or 32 | 512x512 `onset_of_sliding`, 800 requested steps: $B = 8$ 12.6 s at 16 threads and 53.3 s at 1, $B = 16$ 11.8 s and 48.9 s, $B = 32$ 14.3 s and 86.3 s; peak RSS 4.08, 4.34 and 4.87 GB. 256x64 asperity: $B = 8$ 3.93 s and 1.50 s, $B = 16$ 3.67 s and 1.48 s, $B = 32$ 4.10 s and 1.45 s at 1 and 16 threads. $B = 16$ kept. Earlier prototypes on synthetic data had shown the sweep bandwidth-bound at 16 threads, so a longer block helps there and costs registers and cache at one thread. | #17, #16 |
 | Storing the rotated components of the block samples | 5.7 ms against 5.35 ms per engine step: twice the buffer traffic, and lane completion is limited by memory, not by the rotations. Reverted. | #17 |
 | float32 history | Would halve the history. Not implemented and not measured: the owner allowed approximations only as options, with measurements, and it was never needed for the target. | ideation, design |
 | Kernel fitting (sums of exponentials; a Chebyshev table for the $H_{33}$ Bessel kernel, about 1e-15) | Not bitwise, kept out of the default path; not implemented. The table fill already costs 3% of a run at one thread. | ideation, design |
@@ -310,7 +310,7 @@ These were measured or analysed and left out. They are listed so that nobody has
 ## Known limits
 
 - Results depend on the CPU's instruction set at roundoff level. The same binary runs the baseline sweep clone on older x86 machines and the AVX2 clone (with multiply-add contraction) on newer ones. After 600 steps of the 256x64 asperity case the two differ by up to 1.1e-13 of the field scale in the velocities (6e-16 in the histories). Continuing a paused run on a machine of the other kind is therefore not bitwise identical to the uninterrupted run, while it is on one machine. Upstream gave the same bits on every x86-64 machine. Compiling the tail and lane completion with the clone's contraction would make one binary self-consistent but not two machines, and was not done. ARM results differ from x86 at roundoff level, as upstream's do.
-- clang vectorises the sweep less well than GCC. Clang 18 unrolls the eight-lane loops and pairs the real and imaginary parts of a lane in one register for two of the three passes, and uses 128-bit registers for the third. On the 256x64 asperity case with #17 that costs about 3% at one thread (3.53 to 3.55 s against 3.41 to 3.49 s) and nothing at 16 threads [pending #17]; on #16 the review measured 19% at one thread. Apple clang 21 on arm64 vectorises across the lanes (57 `fmla.2d` by element in the sweep).
+- clang vectorises the sweep less well than GCC. Clang 18 unrolls the eight-lane loops and pairs the real and imaginary parts of a lane in one register for two of the three passes, and uses 128-bit registers for the third. On the 256x64 asperity case with #17 that costs about 3% at one thread (3.53 to 3.55 s against 3.41 to 3.49 s) and nothing at 16 threads; on #16 the review measured 19% at one thread. Apple clang 21 on arm64 vectorises across the lanes (57 `fmla.2d` by element in the sweep).
 - Two-socket placement is not tuned. First touch uses the split of the constructor, but the split at block starts changes while the histories fill (in an unbounded run at 512x512 that lasts up to about 40000 steps), so pages and threads can end up on different sockets. All measurements are from one single-socket machine.
 - A 2D restart file loads into a 3D model only if the imported modes have the same history lengths in both models (same $\Delta x_\text{min}$, $\beta$, cut-off and number of steps), as with upstream. A different length shifts the data; the fork detects it only when the file size differs.
 - History lengths of 0 or `UINT_MAX` (a time cut shorter than two steps, or shorter than one step with an unknown run length) stop with an error message. Upstream divided by zero on the first push for 0 and tried to allocate $2^{32}$ entries per mode for `UINT_MAX`.
@@ -321,7 +321,7 @@ These were measured or analysed and left out. They are listed so that nobody has
 | file | what |
 |---|---|
 | `src/modal_convolution_engine.hh` | The class and a comment that states equation, split, restart and threading rules |
-| `src/modal_convolution_engine.cc` | `modalConvolutionSweep` (the cloned sweep), `pushMode`, `moveBlockToHistory` [pending #17], `sweepPastSamples`, `completeLane`, `rebuildPendingSums`, `forEachMode`, restart I/O |
+| `src/modal_convolution_engine.cc` | `modalConvolutionSweep` (the cloned sweep), `pushMode`, `moveBlockToHistory`, `sweepPastSamples`, `completeLane`, `rebuildPendingSums`, `forEachMode`, restart I/O |
 | `src/preintegrated_kernels.{hh,cc}` | The shared kernel table |
 | `src/spectral_model.cc` | Engine set-up (`initConvolutionManagers`), `fftOnDisplacements` (push), `assembleTractionSpectrum` (rotated traction), `computeStress`, `pauseModel` and `restartModel` |
 | `src/convolution_manager*`, `src/spectral_convolution_manager*`, `src/ring_buffer*` | Upstream's classes, unchanged, used as the reference by the tests and by user code |

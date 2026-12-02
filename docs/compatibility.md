@@ -431,7 +431,9 @@ by `SpectralModel`.
   steps of the 256x64 asperity case (6e-16 in the histories). Continuing a
   paused run on a node of the other kind is no longer bitwise identical to the
   uninterrupted run. Upstream gave the same bits on every x86-64 machine. On
-  one node, continuation after a restart is bitwise identical.
+  one node, continuation after a restart is bitwise identical. The AVX-512
+  clone has never run on real hardware (the benchmark machine has none), so
+  whether its results are bitwise those of the AVX2 clone is not verified.
 - `initModel(beta, true)` prints the memory of the new engine and kernel table
   in the same line of text: 220.7 MB instead of 298.2 MB at 256x64 with 600
   steps.
@@ -468,6 +470,23 @@ by `SpectralModel`.
 - The library no longer links `libfftw3_omp` (nothing calls it any more), so
   the exported package needs FFTW3 without its OpenMP library, and a build
   with clang and libomp no longer loads GCC's libgomp through FFTW.
+
+#17 Block buffer. The samples of the current block are kept in a buffer laid
+out mode after mode (engines of at least 4097 modes), the partial sums are
+laid out lane by lane, the sweep reads each tile in three passes, and the
+engine arrays get transparent huge pages on Linux. Results, restart files and
+output files are bitwise those of #16; the engine of a 3D model needs 5% more
+memory (4.32 instead of 4.11 GB at 512x512 in the production configuration,
+still 27% below upstream).
+- `tools/compat/cross_restart.py`, case `cohesive_2d_to_3d`: the driver
+  paused that case with a 3D model, because the case name ends with `_3d`, so
+  the 2D-into-3D import read a file of a 3D model. Upstream reads such a file
+  without complaint, taking the step count from the wrong bytes; since the
+  restart checks of #16 the fork rejects it ("longer than this model
+  expects"), which is how the driver error came to light. The earlier
+  bitwise results for this case (all 1445 comparisons above) compared two
+  builds reading the same wrong bytes. The driver now pauses a 2D model, and
+  the case checks the import it was meant to check.
 
 ## Upstream issues found on the way
 
