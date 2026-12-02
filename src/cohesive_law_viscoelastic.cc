@@ -161,7 +161,8 @@ void CohesiveLawViscoelastic::updateStrengthOfPoints(UInt begin, UInt end,
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeVelocities(){
-  computeVelocitiesOfPoints(0, n_ele[0]*n_ele[1]);
+  // Runs this class's computeVelocitiesOfPoints, which is virtual
+  CohesiveLaw::computeVelocities();
 }
 
 /* -------------------------------------------------------------------------- */

@@ -304,7 +304,47 @@ void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocities(){
-  computeVelocitiesOfPoints(0, n_ele[0]*n_ele[1]);
+
+  const UInt nx = n_ele[0];
+  const UInt nz = n_ele[1];
+
+  // Without a contact law, or with a built-in one, a point needs only its own
+  // fields: the fused loop sets the stuck velocities of each point just before
+  // it uses them.
+  if (hasBuiltInContactLaw()) {
+    computeVelocitiesOfPoints(0, nx*nz);
+    return;
+  }
+
+  // A contact law written by a user may read the velocities of other points.
+  // Keep upstream's order for it: first the stuck velocities of every point,
+  // then the points one by one, x index in the outer loop. At each call the
+  // contact law then finds, at every other point, the velocities of this time
+  // step: final if the point has been visited, stuck if not.
+  CrackProfile & top_stress = *stresses[0];
+  CrackProfile & bot_stress = *stresses[1];
+  CrackProfile & top_velo = *velocities[0];
+  CrackProfile & bot_velo = *velocities[1];
+  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]);
+  Real normal_correction = 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste);
+
+  for (UInt i = 0; i < nx*nz; ++i) {
+    for (UInt d = 0; d < dim; ++d) {
+      Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
+      if (d == 1)
+        velo *= normal_correction;
+      top_velo[i*dim+d] = velo;
+      bot_velo[i*dim+d] = velo;
+    }
+  }
+
+  // computeVelocitiesOfPoints sets the stuck velocities of the point again,
+  // to the same values, and then computes its final velocities
+  for (UInt ix = 0; ix < nx; ++ix)
+    for (UInt iz = 0; iz < nz; ++iz) {
+      UInt i = ix + iz*nx;
+      computeVelocitiesOfPoints(i, i+1);
+    }
 }
 
 /* -------------------------------------------------------------------------- */
