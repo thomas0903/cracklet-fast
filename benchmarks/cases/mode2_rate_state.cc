@@ -23,21 +23,34 @@
  * the upstream repository. This case uses the PMMA parameters of
  * input_pulse_PMMA.dat in the same directory (D 5e-7 m, f0 0.28, a 0.005,
  * b 0.075, v* 1e-7 m/s, phi* 3.3e-4 s, sigma0 1 MPa, velocity predictor
- * 1e-7 m/s) and k = 1. The steady state at 0.35 MPa is then sliding at about
- * 6e-4 m/s on the velocity-weakening branch.
+ * 1e-7 m/s) and k = 1; tests/friction/test_rate_and_state_PMMA.cc uses the
+ * same D, a, b, v*, phi* and k (with f0 0.285). The steady state at 0.35 MPa
+ * is then sliding at about 6e-4 m/s on the velocity-weakening branch.
+ *
+ * The closest 3D program upstream is examples/python/003-mode-III-RAS-3D
+ * (mode_III_RAS_3D.py, the source of rate_state_3d): mode III, the
+ * regularised law, beta 0.1, histories capped at the number of steps, and a
+ * Gaussian perturbation of the slip rate (insertCircularGaussianPerturbation)
+ * at step 5. This case keeps what the maintainers named instead: mode II, the
+ * standard law, beta 0.2, full histories, and a perturbation of the state.
  *
  * Differences from the example:
  *  - the example perturbs the state by epsilon sin(2 pi k x / L) with
  *    epsilon = 1e-7 s, a relative change of about 1e-4. From there the
  *    instability needs far more steps than a benchmark can afford to leave
  *    the quasi-static phase, so this case starts it closer to instability:
- *    in 2D it calls perturbState with epsilon = 0.9 times the mean state at
+ *    in 2D it calls perturbState with epsilon = 0.99 times the mean state at
  *    step 5 (k = 1 as before); in 3D, where perturbState(epsilon, k) would
  *    run along the flattened element index, it lowers the state in a
  *    circular Gaussian patch in the centre (insertCircularGaussianPerturbation
- *    State, standard deviation 0.05 m, by 90% at the centre). Either way the
- *    weakened region slips at centimetres per second within a few steps and
- *    a rupture front runs out from it.
+ *    State, standard deviation 0.1 m, by 99% at the centre). What follows is
+ *    a slow acceleration, not a dynamic rupture: in 2D the slip rate rises to
+ *    about 1e-2 m/s over the whole interface by about step 6000 at 512
+ *    elements, and the interface then slides uniformly at about 9.9e-3 m/s;
+ *    in 3D at 256x256 the patch first slips at about 1 cm/s, then the slip
+ *    rate grows slowly over a widening region (after 1000 steps maximum
+ *    4.2 mm/s, mean 2.2 mm/s). The work per step (one Newton solve per
+ *    element) is that of a production run either way.
  *  - the example's loop runs until the slip rate at x = L/4 passes the
  *    velocity of minimum friction; this case runs --steps steps
  *  - the example writes five binary DataDumper files every 200 steps and
