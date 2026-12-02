@@ -173,8 +173,6 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
       // ask the compiler to vectorise the loops over the lanes (GCC does not
       // on its own); the lanes do not depend on each other, so each lane
       // receives the same additions, in the same order, as without them.
-      // One loop per family of sums: with real and imaginary parts in the
-      // same loop, clang put the two parts of a lane in one vector register.
       const Idx k0 = (Idx)group + 1 + back;
 
       // uL = c*u1 + s*u3 with H11 and H12
@@ -193,17 +191,12 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
           const Real * k11 = K11 + k0 + e;
           const Real * k12 = K12 + k0 + e;
 #pragma omp simd
-          for (UInt l = 0; l < G; ++l)
+          for (UInt l = 0; l < G; ++l) {
             a_re[l] += k11[l] * uL_re;
-#pragma omp simd
-          for (UInt l = 0; l < G; ++l)
             a_im[l] += k11[l] * uL_im;
-#pragma omp simd
-          for (UInt l = 0; l < G; ++l)
             b_re[l] += k12[l] * uL_re;
-#pragma omp simd
-          for (UInt l = 0; l < G; ++l)
             b_im[l] += k12[l] * uL_im;
+          }
         }
         for (UInt l = 0; l < G; ++l) {
           sums[(group + l) * nb_streams + 2 * Engine::_h11_uL + 0] = a_re[l];
@@ -229,17 +222,12 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
           const Real * k12 = K12 + k0 + e;
           const Real * k22 = K22 + k0 + e;
 #pragma omp simd
-          for (UInt l = 0; l < G; ++l)
+          for (UInt l = 0; l < G; ++l) {
             a_re[l] += k12[l] * u2_re;
-#pragma omp simd
-          for (UInt l = 0; l < G; ++l)
             a_im[l] += k12[l] * u2_im;
-#pragma omp simd
-          for (UInt l = 0; l < G; ++l)
             b_re[l] += k22[l] * u2_re;
-#pragma omp simd
-          for (UInt l = 0; l < G; ++l)
             b_im[l] += k22[l] * u2_im;
+          }
         }
         for (UInt l = 0; l < G; ++l) {
           sums[(group + l) * nb_streams + 2 * Engine::_h12_u2 + 0] = a_re[l];
@@ -264,11 +252,10 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
           const Real uT_im = minus_s * entry[1] + c * entry[5];
           const Real * k33 = K33 + k0 + e;
 #pragma omp simd
-          for (UInt l = 0; l < G; ++l)
+          for (UInt l = 0; l < G; ++l) {
             a_re[l] += k33[l] * uT_re;
-#pragma omp simd
-          for (UInt l = 0; l < G; ++l)
             a_im[l] += k33[l] * uT_im;
+          }
         }
         for (UInt l = 0; l < G; ++l) {
           sums[(group + l) * nb_streams + 2 * Engine::_h33_uT + 0] = a_re[l];
