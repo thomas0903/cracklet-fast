@@ -37,6 +37,21 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Without a build type, CMake compiles without optimisation. A new build
+# directory configured with a plain "cmake .." builds Release instead, unless
+# the build type is given on the command line or in the CMAKE_BUILD_TYPE
+# environment variable. Not for generators with several configurations, and
+# not when cRacklet is a subproject: there the parent project decides.
+get_property(_cracklet_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
+    AND NOT _cracklet_multi_config
+    AND NOT DEFINED CMAKE_BUILD_TYPE
+    AND NOT DEFINED ENV{CMAKE_BUILD_TYPE})
+  message(STATUS "cRacklet: no CMAKE_BUILD_TYPE given, building Release")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING
+    "Choose the type of build, options are: None Debug Release RelWithDebInfo MinSizeRel Coverage")
+endif()
+
 project(cRacklet)
 enable_language(CXX Fortran)
 
