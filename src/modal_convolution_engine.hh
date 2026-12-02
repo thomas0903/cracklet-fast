@@ -175,6 +175,9 @@ public:
   // with the buffer at 4 and 16 threads, while the 3D cases (more than 8000
   // modes per side) gain from it. Read when an engine is constructed.
   static UInt min_modes_for_block_buffer;
+  // Skip the convolutions of an input that has been exactly zero so far (see
+  // input_zero). Always on in a simulation; tests turn it off to compare.
+  static bool skip_zero_inputs;
 
   /* ------------------------------------------------------------------------ */
   /* Constructors/Destructors                                                 */
@@ -259,6 +262,11 @@ private:
   void moveBlockToHistory(UInt mode, UInt block_start);
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
+  // Clear the flag of each input (uL, u2, uT) that is not zero in a sample:
+  // the new samples of all modes (spectrum, as given to push), or the whole
+  // history (after a restart)
+  void updateZeroInputs(const Real * spectrum);
+  void updateZeroInputsFromHistory();
 
   // Run body(engine, mode) for every mode of every engine, the modes being split
   // into contiguous ranges of equal total work(engine, mode); serial below the threshold
@@ -276,6 +284,9 @@ private:
 public:
   UInt getNbModes() const { return history_length.size(); }
   UInt getNbPushes() const { return nb_pushes; }
+  // True while every sample pushed so far gave input `which` (0: uL, 1: u2,
+  // 2: uT) of every mode exactly zero; its convolutions are then skipped
+  bool inputIsZero(UInt which) const { return input_zero[which]; }
   UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
 
@@ -308,6 +319,11 @@ private:
   std::unique_ptr<Real[]> block;
   // False for an engine with fewer modes than min_modes_for_block_buffer
   bool use_block_buffer;
+  // Inputs of the convolutions (uL, u2, uT) that have been exactly zero in
+  // every sample of every mode so far, as in the u3 of an in-plane 2D run.
+  // Their convolutions are sums of zero terms, which are +0: they are skipped
+  // and their partial sums left at +0. A flag only goes from true to false.
+  bool input_zero[3] = {true, true, true};
   // Kernel rows of each mode, looked up once
   std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far
