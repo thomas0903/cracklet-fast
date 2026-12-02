@@ -38,6 +38,17 @@
 #endif
 /* -------------------------------------------------------------------------- */
 
+// Compile a hot function once per x86-64 instruction set level (baseline,
+// AVX2+FMA, AVX-512) and let the loader pick the best one for the machine.
+// CRACKLET_USE_TARGET_CLONES is defined by src/CMakeLists.txt after checking
+// that the compiler and the linker support it (GCC or Clang on x86-64 ELF).
+#if defined(CRACKLET_USE_TARGET_CLONES) && defined(__x86_64__) && defined(__ELF__)
+#define CRACKLET_TARGET_CLONES \
+  __attribute__((target_clones("default", "arch=x86-64-v3", "arch=x86-64-v4")))
+#else
+#define CRACKLET_TARGET_CLONES
+#endif
+
 // Below about 0.1 ms of single-thread work, starting threads costs more than it saves
 Idx ModalConvolutionEngine::parallel_work_threshold = 200000;
 
@@ -111,8 +122,6 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
   lane[2 * Engine::_h33_uT] += K33 * u.T_re;
   lane[2 * Engine::_h33_uT + 1] += K33 * u.T_im;
 }
-
-} // namespace
 
 /* -------------------------------------------------------------------------- */
 // Main part of the block sweep: the samples 0..nb_past-1 entries before the
@@ -258,6 +267,8 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
   }
 }
 
+} // namespace
+
 /* -------------------------------------------------------------------------- */
 namespace {
 // Run body(engine, engine index, mode) for the items [begin, end) of the list
@@ -282,7 +293,14 @@ Idx totalNbModes(const std::vector<ModalConvolutionEngine *> & engines) {
     nb_items += engine->getNbModes();
   return nb_items;
 }
+
+// Call f(engine, mode) for the items [begin, end), as runItems
+template <class F>
+void visitItems(const std::vector<ModalConvolutionEngine *> & engines, Idx begin, Idx end, F f) {
+  runItems(engines, begin, end, f);
+}
 } // namespace
+
 
 /* -------------------------------------------------------------------------- */
 template <class Work, class Body>
@@ -292,30 +310,64 @@ void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngin
   const Idx nb_items = totalNbModes(engines);
 
 #if defined(_OPENMP)
-  // Work done before each item
-  std::vector<Idx> work_before(nb_items + 1, 0);
-  Idx item = 0;
-  for (UInt e = 0; e < engines.size(); ++e) {
-    for (UInt mode = 0; mode < engines[e]->getNbModes(); ++mode, ++item)
-      work_before[item + 1] = work_before[item] + work(engines[e], mode);
+  // Above this many modes there is always enough work for threads; below, the
+  // work is added up to decide (cheap at that size)
+  bool parallel = true;
+  if (nb_items <= (Idx(1) << 16)) {
+    Idx total_work = 0;
+    visitItems(engines, 0, nb_items, [&](ModalConvolutionEngine * e, UInt, UInt mode) {
+      total_work += work(e, mode);
+    });
+    parallel = (total_work >= parallel_work_threshold);
   }
-  const Idx total_work = work_before.back();
 
-  if ((total_work >= parallel_work_threshold) && !omp_in_parallel() &&
-      (omp_get_max_threads() > 1)) {
+  if (parallel && !omp_in_parallel() && (omp_get_max_threads() > 1)) {
+    // Contiguous ranges of items of equal total work, found by the threads
+    // themselves so that no serial pass over all modes is needed: each thread
+    // adds up the work of an equal share of the items, then finds the range
+    // boundaries that fall in its share. The work of an item is at least 1.
+    std::vector<Idx> & share_work = engines[0]->split_work;
+    std::vector<Idx> & bounds = engines[0]->split_bounds;
+    const Idx max_threads = omp_get_max_threads();
+    share_work.assign(max_threads + 1, 0);
+    bounds.assign(max_threads + 1, 0);
 #pragma omp parallel
     {
-      // Thread t takes the items that start in the t-th share of the total work
       const Idx t = omp_get_thread_num();
       const Idx nb_threads = omp_get_num_threads();
-      auto first_starting_at = [&](Idx amount) -> Idx {
-        return std::lower_bound(work_before.begin(), work_before.end() - 1, amount) -
-               work_before.begin();
-      };
-      const Idx begin = first_starting_at(total_work * t / nb_threads);
-      const Idx end =
-          (t + 1 == nb_threads) ? nb_items : first_starting_at(total_work * (t + 1) / nb_threads);
-      runItems(engines, begin, end, body);
+      const Idx begin = nb_items * t / nb_threads;
+      const Idx end = nb_items * (t + 1) / nb_threads;
+      Idx my_work = 0;
+      visitItems(engines, begin, end, [&](ModalConvolutionEngine * e, UInt, UInt mode) {
+        my_work += work(e, mode);
+      });
+      share_work[t + 1] = my_work;
+#pragma omp barrier
+#pragma omp single
+      {
+        for (Idx k = 0; k < nb_threads; ++k)
+          share_work[k + 1] += share_work[k]; // work before each share
+        bounds[nb_threads] = nb_items;
+      }
+      // Range k starts at the first item i whose preceding work W(i) reaches
+      // total*k/nb_threads; W is strictly increasing, so for targets in
+      // (W(begin), W(end)] that item lies in (begin, end]
+      const Idx total = share_work[nb_threads];
+      Idx k = 1;
+      while ((k < nb_threads) && (total * k / nb_threads <= share_work[t]))
+        ++k;
+      Idx before = share_work[t]; // W(item) while visiting item
+      Idx item = begin;
+      visitItems(engines, begin, end, [&](ModalConvolutionEngine * e, UInt, UInt mode) {
+        before += work(e, mode);
+        ++item; // now W(item) == before
+        while ((k < nb_threads) && (total * k / nb_threads <= before)) {
+          bounds[k] = item;
+          ++k;
+        }
+      });
+#pragma omp barrier
+      runItems(engines, bounds[t], bounds[t + 1], body);
     }
     return;
   }
@@ -479,6 +531,7 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
   auto push_mode = [&spectra](ModalConvolutionEngine * e, UInt engine_index, UInt mode) {
     e->pushMode(mode, spectra[engine_index]);
   };
+  // Between block starts every mode costs the same
   if (block_start)
     forEachMode(engines, work, push_mode);
   else
@@ -630,7 +683,7 @@ void ModalConvolutionEngine::rebuildPendingSums() {
   kernels->extendTo(kernelEntriesForBlock(block_start));
 
   auto work = [block_start](const ModalConvolutionEngine * e, UInt mode) -> Idx {
-    return (Idx)std::min(block_start, e->history_length[mode] - 1) * 2 * nb_convolutions * B;
+    return (Idx)std::min(block_start, e->history_length[mode] - 1) * 2 * nb_convolutions * B + 1;
   };
   // Same sweep and same completion of lane h, with the same terms in the same
   // order, as the uninterrupted run, for the lanes h..B-1 only. Those never read

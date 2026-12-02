@@ -197,22 +197,23 @@ std::vector<char> fileBytes(const std::string & name) {
 }
 
 // Directory for restart files, and the legacy file name convention
+// (one directory per test: ctest runs tests in parallel)
 struct RestartDirectory {
-  RestartDirectory() {
+  explicit RestartDirectory(const std::string & name) : name(name) {
     saved_output = DataRegister::output_dir;
     saved_restart = DataRegister::restart_dir;
-    std::filesystem::create_directories("engine_restart_test");
+    std::filesystem::create_directories(name);
     DataRegister::output_dir = "./";
-    DataRegister::restart_dir = "engine_restart_test/";
+    DataRegister::restart_dir = name + "/";
   }
   ~RestartDirectory() {
     DataRegister::output_dir = saved_output;
     DataRegister::restart_dir = saved_restart;
   }
   std::string legacyFile(UInt side) const {
-    return "./engine_restart_test/restart_U_" + std::to_string(side) + ".cra";
+    return "./" + name + "/restart_U_" + std::to_string(side) + ".cra";
   }
-  std::string saved_output, saved_restart;
+  std::string name, saved_output, saved_restart;
 };
 
 } // namespace
@@ -339,10 +340,11 @@ TEST(ModalConvolutionEngine, ThreadCountInvariance) {
 // Pause after each of the given numbers of pushes, restart a fresh engine from
 // the file and continue: bitwise identical to the run that was not interrupted.
 // Unused slots of the file are poisoned with NaN to check that they are never read.
-void expectRestartContinuesBitwise(const ModeSet & modes, const std::vector<UInt> & pauses) {
+// file: name of the restart file, distinct per test (ctest runs tests in parallel)
+void expectRestartContinuesBitwise(const ModeSet & modes, const std::vector<UInt> & pauses,
+                                   const std::string & file) {
   const UInt nb_continued = 2 * B + 1;
   const UInt last_pause = *std::max_element(pauses.begin(), pauses.end());
-  const std::string file = "engine_restart_bitwise.cra";
 
   // The uninterrupted run, recording every spectrum and every output
   std::mt19937_64 generator(11);
@@ -395,7 +397,7 @@ TEST(ModalConvolutionEngine, RestartContinuesBitwise) {
   std::vector<UInt> pauses;
   for (UInt pause = 0; pause <= modes.maxLength() + 2 * B; ++pause)
     pauses.push_back(pause);
-  expectRestartContinuesBitwise(modes, pauses);
+  expectRestartContinuesBitwise(modes, pauses, "engine_restart_bitwise.cra");
 }
 
 // Rings longer than one sweep tile: every block phase around the first and
@@ -410,7 +412,7 @@ TEST(ModalConvolutionEngine, RestartContinuesBitwiseMultiTileRings) {
     for (UInt wrap : {N, 2 * N})
       for (UInt pause = wrap - B; pause <= wrap + B; ++pause)
         pauses.push_back(pause);
-  expectRestartContinuesBitwise(modes, pauses);
+  expectRestartContinuesBitwise(modes, pauses, "engine_restart_bitwise_multi_tile.cra");
 }
 
 /* -------------------------------------------------------------------------- */
@@ -447,7 +449,7 @@ TEST(ModalConvolutionEngine, KernelFillNearTheLargestPushCount) {
 // The engine writes the same bytes as the legacy manager, each reads the
 // other's file, and both continue with the same results.
 TEST(ModalConvolutionEngine, RestartFilesCompatibleWithLegacy) {
-  RestartDirectory directory;
+  RestartDirectory directory("engine_restart_legacy");
   ModeSet modes = standardModes();
   std::mt19937_64 generator(5);
 
@@ -495,7 +497,7 @@ TEST(ModalConvolutionEngine, RestartFilesCompatibleWithLegacy) {
 // A file of a 2D model loads into a 3D model as in SpectralConvolutionManager::restart:
 // the 2D modes are the first modes of the 3D model, scaled by nz.
 TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
-  RestartDirectory directory;
+  RestartDirectory directory("engine_restart_2d_into_3d");
   const UInt nz = 4;
   // 2D modes, then the other 3D modes
   ModeSet modes_2d;

@@ -19,8 +19,8 @@ second platform for the API checks.
 | C++ ABI | Not compatible. Four classes changed size and `CohesiveFormulation` has a new virtual function. Code compiled against upstream must be recompiled. |
 | Installed package | Same installed files. The CMake package now carries OpenMP as a dependency and as compile flags for downstream targets. |
 | Python module | Identical: every class, method signature, default argument, property and enum value. NumPy views of registered fields behave the same. |
-| Restart files | Byte-identical in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. |
-| Output files | Byte-identical for every dumper kind, text and binary. |
+| Restart files | Same format, readable in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. Byte-identical up to #12; since #16 the values differ from upstream at roundoff level (see #16 below). |
+| Output files | Same formats for every dumper kind, text and binary. Byte-identical up to #12; since #16 the values differ at roundoff level, while the printed output of the upstream tests is unchanged. |
 | Upstream tests | All 28 upstream tests pass against the fork, with upstream's test sources unchanged. |
 | Upstream examples | All compile against the fork except `examples/003_3d_asperity/single_asp_3d.cc` in an OpenMP build, the one source incompatibility we found. Every example that finishes writes identical files with both. |
 
@@ -395,6 +395,44 @@ needed only a compiler that accepts `-fopenmp` at link time.
 - `RateAndStateLaw`: the private member `phi_at_step_start` became
   `phi_after_step` (the new state variables of a step, copied into `phi` once
   every element succeeded). The class size is unchanged.
+
+#16 Block convolution engine. `SpectralModel` computes its history
+convolutions with `ModalConvolutionEngine` (`src/modal_convolution_engine.*`,
+not installed) and the kernel table of #4; `ConvolutionManager`,
+`SpectralConvolutionManager` and `RingBuffer` are unchanged and no longer used
+by `SpectralModel`.
+- Results differ from upstream at roundoff level: the same terms are summed in
+  a different order. On the upstream tests the largest difference is 4.1e-13 of
+  the field scale (restart files of `test_bima_fract_restart` after 2001
+  steps); on a 20001-step rate and state run, 1.3e-12. Crack positions are the
+  same and the printed test output is unchanged.
+- Results do not depend on the number of threads. They depend on the x86
+  instruction set the main sweep runs on: the library compiles that loop for
+  the baseline, x86-64-v3 (AVX2, FMA) and x86-64-v4 (AVX-512) and picks one at
+  load time, while the rest of the engine is compiled for the baseline. The
+  same binary therefore gives roundoff-level differences between AVX2 and
+  older x86 nodes: a build restricted to the baseline clone differs from the
+  AVX2 clone by up to 1.1e-13 of the field scale in the velocities after 600
+  steps of the 256x64 asperity case (6e-16 in the histories). Continuing a
+  paused run on a node of the other kind is no longer bitwise identical to the
+  uninterrupted run. Upstream gave the same bits on every x86-64 machine. On
+  one node, continuation after a restart is bitwise identical.
+- `initModel(beta, true)` prints the memory of the new engine and kernel table
+  in the same line of text: 220.7 MB instead of 298.2 MB at 256x64 with 600
+  steps.
+- A history length of 0 or `UINT_MAX` (time cut shorter than two steps,
+  respectively shorter than one step with an unknown number of steps) stops
+  with an error message; upstream divided by zero on the first step,
+  respectively tried to allocate 2^32 entries per mode.
+- A convolution restart file that is shorter or longer than the model expects
+  is an error; upstream read it silently. Writing a restart file that cannot be
+  opened or written is an error. Importing a 2D restart into a 3D model
+  requires, as with upstream, the same history lengths for the imported modes
+  (see Restart and output files).
+- In 2D and on the k = 0 and m = 0 modes the traction is computed in a rotated
+  basis whose terms include `0 * u`; an infinite or NaN displacement component
+  therefore reaches the other traction components, where upstream kept it out.
+  This only matters once a run has already gone non-finite.
 
 ## Upstream issues found on the way
 

@@ -280,6 +280,9 @@ private:
   std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far
   UInt nb_pushes;
+  // Scratch of forEachMode (one value per thread), kept to avoid allocations
+  std::vector<Idx> split_work;
+  std::vector<Idx> split_bounds;
 };
 
 /* -------------------------------------------------------------------------- */

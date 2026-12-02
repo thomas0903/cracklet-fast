@@ -1,0 +1,110 @@
+{
+ "schema": 1,
+ "label": "upstream",
+ "tier": "xlarge",
+ "created_utc": "2026-12-01T20:44:32+00:00",
+ "machine": {
+  "cpu_model": "AMD EPYC-Milan Processor",
+  "logical_cpus": 16,
+  "usable_cpus": 16,
+  "memory_gib": 30.6,
+  "os": "Ubuntu 24.04.4 LTS",
+  "kernel": "6.8.0-136-generic",
+  "arch": "x86_64",
+  "python": "3.12.3"
+ },
+ "build": {
+  "case_dir": "cases",
+  "benchmarks_built": "standalone",
+  "compiler": "c++",
+  "compiler_version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "build_type": "Release",
+  "cxx_flags": "-O3 -DNDEBUG -DAKANTU_NDEBUG",
+  "multi_threaded": true,
+  "benchmark_cxx_flags": "-O3 -DNDEBUG",
+  "cracklet_source": {
+   "commit": "64520a3cec59c8c3db0bd5d5636395d969005c71",
+   "dirty": false
+  }
+ },
+ "harness": {
+  "commit": "c13e98810582c7be5f20e384ae67913296a598d6",
+  "dirty": false
+ },
+ "settings": {
+  "threads": [
+   1,
+   2,
+   4,
+   8,
+   16
+  ],
+  "reps": 1,
+  "dump_threads": "minmax",
+  "omp_env": {}
+ },
+ "runs": [
+  {
+   "wall_s": 938.2185585329935,
+   "max_rss_mib": 22871.3828125,
+   "user_s": 9042.196496,
+   "sys_s": 15.936306,
+   "returncode": 0,
+   "loadavg_1min_before": 10.0869140625,
+   "phases": {
+    "setup_s": 8.35843618,
+    "solve_s": 928.353257,
+    "dump_s": 1.37e-06
+   },
+   "case": "rough_surface_3d",
+   "size": "1024x1024_s1000",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 1000,
+   "threads": 16,
+   "rep": 0
+  }
+ ],
+ "summary": [
+  {
+   "case": "rough_surface_3d",
+   "size": "1024x1024_s1000",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 1000,
+   "threads": 16,
+   "reps": 1,
+   "failed": 0,
+   "wall_min_s": 938.2185585329935,
+   "wall_median_s": 938.2185585329935,
+   "wall_max_s": 938.2185585329935,
+   "max_rss_mib": 22871.3828125,
+   "max_rss_median_mib": 22871.3828125,
+   "setup_s_median": 8.35843618,
+   "solve_s_median": 928.353257,
+   "dump_s_median": 1.37e-06
+  }
+ ],
+ "dumps": [
+  {
+   "wall_s": 1003.7976816609953,
+   "max_rss_mib": 22871.2578125,
+   "user_s": 9346.68848,
+   "sys_s": 51.301986,
+   "returncode": 0,
+   "loadavg_1min_before": 7.6748046875,
+   "phases": {
+    "setup_s": 28.3234372,
+    "solve_s": 973.88049,
+    "dump_s": 0.107848506
+   },
+   "case": "rough_surface_3d",
+   "size": "1024x1024_s1000",
+   "nx": 1024,
+   "nz": 1024,
+   "steps": 1000,
+   "threads": 16,
+   "dir": "dumps/rough_surface_3d/1024x1024_s1000/t16"
+  }
+ ]
+}
