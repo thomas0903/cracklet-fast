@@ -542,6 +542,33 @@ TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
 }
 
 /* -------------------------------------------------------------------------- */
+// A restart file of a 3D model given to the 2D-into-3D import is longer than
+// the import consumes: it is rejected instead of being read with the step
+// count taken from the wrong bytes (a compatibility driver did exactly that).
+TEST(ModalConvolutionEngine, RestartFileOf3dModelRejectedAs2dImport) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  ModeSet modes_3d;
+  for (UInt N : {B + 5, 3u, 30u, 1u, B, 7u, 25u})
+    modes_3d.add(N, 0.5 * N);
+  modes_3d.finish();
+  const std::string file = "engine_restart_3d_as_2d.cra";
+  {
+    Engine engine(makeKernels(modes_3d), modes_3d.lengths, modes_3d.c, modes_3d.s);
+    std::mt19937_64 generator(13);
+    for (UInt p = 0; p < 9; ++p)
+      engine.push(randomSpectrum(generator, modes_3d.size()).data());
+    engine.writeRestart(file);
+  }
+  EXPECT_DEATH(
+      {
+        Engine engine(makeKernels(modes_3d), modes_3d.lengths, modes_3d.c, modes_3d.s);
+        engine.readRestart(file, 3, 4.);
+      },
+      "longer than this model expects");
+  std::remove(file.c_str());
+}
+
+/* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, MemoryEstimateMatchesAllocation) {
   ModeSet modes = standardModes();
   // History, plus a block buffer of B entries for each mode longer than a block

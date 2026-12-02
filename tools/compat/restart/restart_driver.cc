@@ -180,9 +180,12 @@ int main(int argc, char * argv[]) {
   const UInt steps = (argc > steps_arg) ? std::atoi(argv[steps_arg]) : 60;
   mkdir(out.c_str(), 0777);
 
-  const bool is_3d = (name.size() > 3 && name.compare(name.size() - 3, 3, "_3d") == 0) ||
-                     (name == "cohesive_2d_to_3d" && !pausing);
-  const bool from_2d = (name == "cohesive_2d_to_3d" && !pausing);
+  // cohesive_2d_to_3d pauses a 2D model and continues it as a 3D one: its name
+  // ends with "_3d", but only its restart phase is 3D
+  const bool two_to_three = (name == "cohesive_2d_to_3d");
+  const bool is_3d = two_to_three ? !pausing
+                                  : (name.size() > 3 && name.compare(name.size() - 3, 3, "_3d") == 0);
+  const bool from_2d = (two_to_three && !pausing);
   const UInt nx = 32;
   const UInt nz = is_3d ? 8 : 1;
 
@@ -268,6 +271,11 @@ int main(int argc, char * argv[]) {
   initDumpers(dumper, nx, nz, cohesive, rate_state != nullptr);
 
   UInt t_start = 0;
+  // The 2D-into-3D import reads a file of a 2D model: check that the paused model is one
+  if (two_to_three && pausing && model->getNbElements()[1] != 1) {
+    std::cerr << "restart_driver: " << name << " must pause a 2D model" << std::endl;
+    return 1;
+  }
   if (!pausing) {
     DataRegister::restart_dir = restart_files;
     model->restartModel(from_2d);
