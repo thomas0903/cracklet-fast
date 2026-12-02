@@ -40,17 +40,6 @@
 #include <cmath>
 #include <memory>
 /* -------------------------------------------------------------------------- */
-// Compile a hot function once per x86-64 instruction set level (baseline,
-// AVX2+FMA, AVX-512) and let the loader pick the best one for the machine.
-// CRACKLET_USE_TARGET_CLONES is defined by src/CMakeLists.txt after checking
-// that the compiler and the linker support it (GCC or Clang on x86-64 ELF).
-#if defined(CRACKLET_USE_TARGET_CLONES) && defined(__x86_64__) && defined(__ELF__)
-#define CRACKLET_TARGET_CLONES \
-  __attribute__((target_clones("default", "arch=x86-64-v3", "arch=x86-64-v4")))
-#else
-#define CRACKLET_TARGET_CLONES
-#endif
-/* -------------------------------------------------------------------------- */
 //Generic Types
 typedef unsigned int UInt;
 typedef size_t Idx;
