@@ -8,6 +8,7 @@ This directory measures how fast a cRacklet build runs and checks that its resul
 - `selftest_compare.py`: checks that `compare.py` catches small perturbations, NaN, missing cases and mismatched result sets
 - `build_baseline.sh`: builds upstream at the pinned commit and the cases against it
 - `results/`: committed baseline results for upstream
+- `cluster/`: a job script that measures upstream against this fork on one cluster node, with or without SLURM (see `cluster/README.md`)
 
 ## Quick start
 
@@ -59,6 +60,12 @@ All 3D cases take `--nx` and `--nz`, the 2D cases only `--nx`. Each case keeps t
 | `bimaterial_2d` | `tests/bima_fract/test_bima_fract.cc` | 2D aluminium/Homalite fracture with contact and four integrators including radiated energy. |
 | `rate_state_2d` | `tests/friction/test_rate_and_state_PMMA.cc` | 2D mode-III rate-and-state friction along PMMA with a state perturbation at step 5. |
 | `viscoelastic_2d` | `tests/cohesive_law_viscoelastic/test_cohesive_viscoelastic.cc` | 2D fracture with the viscoelastic cohesive law under a load ramped every step. |
+| `mode2_slip_weakening_2d` | `examples/005_friction/mode_II_slip_weakening.cc` | One of the two programs the upstream maintainers run in production, in 2D as they run it: homogeneous PMMA-like solid, linear slip-weakening (cohesive) law in its regular formulation without contact, mode II shear load, a seed crack grown by `SimulationDriver::launchCrack` that then runs to the edge of the domain. |
+| `mode2_slip_weakening_3d` | as above | Its 3D analogue at a production grid: single material, `nb_time_steps = 0` (full histories), tcut 100, beta 0.2, the same law set-up, a broken circular patch that grows by itself from the first step. |
+| `mode2_rate_state_2d` | `examples/005_friction/mode_II_rate_and_state.cc` | The other production program, in 2D: standard rate-and-state law with the aging state evolution, mode II load, velocity predictor, state perturbation at step 5, a fixed number of steps instead of the example's open-ended loop. |
+| `mode2_rate_state_3d` | as above | Its 3D analogue: single material, `nb_time_steps = 0`, tcut 100, beta 0.2, the same law set-up, a Gaussian dip of the state variable in the centre from which a fast-slip front runs out. |
+
+The four `mode2_*` cases stand for the production runs of the upstream maintainers, who use the rate-and-state and the slip-weakening law on power-of-two grids, typically 4096x4096 in 3D for 20 000 steps or more with full histories, tcut 100 and beta 0.2, on one cluster node of 2 x 36 Ice Lake cores and up to 512 GB. Each program runs 2D with `nz = 1` and 3D otherwise; `run.py` passes `--nz` only for the 3D entries. The 3D cases also report the wall time of the last fifth of their steps (see "What run.py measures"), which stands for the bulk of a long run better than the whole-run time.
 
 `asperity_3d` and `rough_surface_3d` matter most. The first is the bimaterial case the project started from. The second is the closest program in the repository to the long production runs that need a cluster node (the JOSS paper ran it with 2^24 points on a 512 GiB node), where memory is what limits the problem size. Its microcontact map `microcontacts_profile.txt` is 512x512; for other grids the case resamples it by nearest neighbour (every other row and column at 256, each value repeated 2x2 at 1024). `run.py` always passes it `--output`, so its timing includes the binary dumps a production run writes.
 
@@ -75,6 +82,10 @@ Every case takes its grid and step count from the command line and prints nothin
 - `bimaterial_2d`: the integrator file `energetics.cra` that the test writes every 1% of the steps is left out. The number of steps caps the mode histories, as in the test.
 - `rate_state_2d`: none in the program. The standard tier runs it at 256 elements for the test's 20001 steps; the test uses 512.
 - `viscoelastic_2d`: input file parameters set in code; the test's per-step `setLoadingCase` call appends the loading to `Simulation_Summary.cra` and `Parameters.cra` with a flush each time, this case passes `write = false`; the crack-state text dump every 100 steps is left out.
+- `mode2_slip_weakening_2d`: the example calls `launchCrack(L/2, 1.75 G/2, 0.075, false)`, which grows the seed crack to 0.875 Griffith lengths G in total. That is below the critical length G at the example's load, and with upstream at 1024 elements the crack stops when the launch ends and the slip rates die away. This case launches it to 1.75 G, and it then runs by itself to the edge of the domain (at 1024 elements its tip reaches 90% of the domain, where the example stops, after about 4860 steps). The example also stops at that point and searches the crack tip every step for it; this case always runs `--steps` steps (the steps of the launch included), so a run never ends at a different step in upstream and in the fork. The four text `DataDumper` files the example writes every 10 steps are left out.
+- `mode2_slip_weakening_3d`: square domain of 15 x 15 Griffith lengths for a square grid. `launchCrack` grows a crack through the whole width in z, which would leave the problem uniform in z; this case starts instead from a broken circular patch of radius one Griffith length in the centre (strength set to the residual strength, crack state 2, as `createThroughCrack` does), above the critical size, so the crack grows from the first step as mode II along x and mode III along z.
+- `mode2_rate_state_2d`: the example reads its law parameters from `input_PMMA.dat`, which is not in the upstream repository. The case uses the PMMA values of `input_pulse_PMMA.dat` from the same directory (D 5e-7 m, f0 0.28, a 0.005, b 0.075, v* 1e-7 m/s, phi* 3.3e-4 s, sigma0 1 MPa, velocity predictor 1e-7 m/s) and k = 1. These are a guess at the maintainers' file. At the example's load of 0.35 MPa they give steady sliding at 6.0e-4 m/s on the velocity-weakening branch. The example's state perturbation of epsilon = 1e-7 s (a relative change of about 1e-4) would need far more steps than a benchmark can afford to leave the quasi-static phase, so the case perturbs the state by 0.99 times its mean at step 5 (`perturbState(epsilon, k)` with k = 1, as before). The slip rate then rises to about 1e-2 m/s over the whole interface between steps 3000 and 4500 at 512 elements, after which the interface slides uniformly at that rate, held by radiation damping (the domain is periodic and the load fixed). The open-ended loop becomes `--steps` steps; the five binary `DataDumper` files every 200 steps and the progress output are left out.
+- `mode2_rate_state_3d`: square domain of 0.5 x 0.5 m for a square grid, parameters as in 2D. `perturbState(epsilon, k)` runs along the flattened element index, so in 3D the state is instead lowered in a circular Gaussian patch in the centre (`insertCircularGaussianPerturbationState`, standard deviation 0.1 m, by 99% at the centre) at step 5. The patch slips at centimetres per second within a few steps and a fast-slip front runs out from it at roughly 0.3 times the shear wave speed, which is about 0.06 elements per step at any grid: at 256x256 it covers the domain in about 1500 steps; at 1024x1024 in 400 steps it moves about 25 elements. With a smaller patch (standard deviation 0.05 m) the perturbation decays and the whole periodic interface goes unstable together after about 1 ms of simulated time, which is 16 x nx steps.
 
 ### Command line
 
@@ -84,11 +95,11 @@ Running a case without arguments uses the size of the upstream program it comes 
 bench_<case> [--nx N] [--nz N] [--steps N] [--out DIR] [--dump] [--log-every N] [--output]
 ```
 
-`--output` is accepted by `rough_surface_3d` and `asperity_restart_3d` only and writes the output files of the upstream program as described above.
+`--output` is accepted by `rough_surface_3d` and `asperity_restart_3d` only and writes the output files of the upstream program as described above. `--nz` is accepted by the 3D cases and by the `mode2_*` programs, which run 2D without it; their defaults are the 2D sizes of the examples (1024 elements and 4000 steps for slip weakening, 512 elements and 20000 steps for rate and state).
 
 `--out` is where cRacklet writes its summary, parameter and restart files. With `--dump` the case also writes, into the same directory, the final fields and the observable time series described below. Without `--dump` nothing beyond cRacklet's own files and the `--output` files is written, which is how `run.py` makes its timing runs. The kernel `.dat` files and `microcontacts_profile.txt` are read from the working directory; CMake copies them next to the executables and `run.py` starts every case there.
 
-Every case prints one line at exit with the wall time of its phases, for example `[bench] setup_s=0.12 solve_s=23.3 dump_s=0`. `setup_s` covers model construction and kernel loading, `solve_s` the time loop, `dump_s` the field dump. In `asperity_restart_3d` the 2D phase is reported as `launch_2d_s` and `solve_s` includes both 3D model constructions and the restart file I/O.
+Every case prints one line at exit with the wall time of its phases, for example `[bench] setup_s=0.12 solve_s=23.3 dump_s=0`. `setup_s` covers model construction and kernel loading, `solve_s` the time loop, `dump_s` the field dump. The `mode2_*` cases add `tail_s`, the wall time of the last fifth of the time steps (part of `solve_s`). In `asperity_restart_3d` the 2D phase is reported as `launch_2d_s` and `solve_s` includes both 3D model constructions and the restart file I/O.
 
 ## Size tiers
 
@@ -105,10 +116,18 @@ Every case prints one line at exit with the wall time of its phases, for example
 | `bimaterial_2d` | 512x1_s500 | 2048x1_s3500 |  |  |
 | `rate_state_2d` | 128x1_s2000 | 256x1_s20001 |  |  |
 | `viscoelastic_2d` | 32x1_s2000 | 512x1_s5000 |  |  |
+| `mode2_slip_weakening_3d` | 32x32_s100 | 256x256_s1000 | 512x512_s500 (4, 16 threads) | 1024x1024_s400 (16 threads) |
+| `mode2_rate_state_3d` | 32x32_s100 | 256x256_s1000 | 512x512_s500 (4, 16 threads) | 1024x1024_s400 (16 threads) |
+| `mode2_slip_weakening_2d` | 256x1_s1200 | 1024x1_s5000 |  |  |
+| `mode2_rate_state_2d` | 128x1_s2000 | 512x1_s20000 |  |  |
 
 `smoke` takes a few seconds per run and is meant for CI. `standard` gives the headline numbers, with upstream 1-thread runs of 20 to 50 s on a 16 vCPU AMD EPYC Milan. `large` takes a few minutes per upstream 1-thread run and includes the headline case at 512x128. `xlarge` holds the 1024x1024 production-size run, which needs 22.3 GiB with upstream; run it once with `--reps 1`.
 
 `rough_surface_3d` is sized differently. Upstream peaks at 1.4 GiB at 256x256, 5.6 GiB at 512x512 and 22.3 GiB at 1024x1024, and takes 11.5 minutes at 256x256 on one thread, so these entries run only at the thread counts listed in the table.
+
+The `mode2_*` step counts follow from a budget: the upstream baseline for all of them, with the repetitions and field dumps the committed baseline files use, should take about three hours on the benchmark machine. The 2D programs run as the maintainers run them, with the 20 000 steps of a production run for rate and state, and 5000 steps for slip weakening, about where the example stops because the crack reaches the edge of the domain. The 3D cases cost about 0.42 s per step on one thread at 256x256 with full histories in upstream (0.07 to 0.08 s on 16), so 1000 steps at 256x256 at all five thread counts, 500 steps at 512x512 and 400 steps at 1024x1024 are what fits. Their last fifth of steps runs with the convolution histories 92%, 84% and 80% full (next section), against 99.6% in the last fifth of a 20 000-step run at any grid.
+
+`run.py --grid NX,NZ,STEPS --cases A,B` runs the given cases at one size outside the tiers; the results get the tier name `custom`. The cluster script uses it.
 
 Thread counts default to 1, 2, 4, 8 and 16, leaving out counts above the number of usable cores. An entry with its own thread list uses those counts, again capped at the core count and intersected with `--threads` when that is given. `run.py` sets `OMP_NUM_THREADS` for each run and leaves every other OpenMP variable as it finds it.
 
@@ -127,6 +146,12 @@ Each Fourier mode keeps a history of up to `floor(tcut / (beta * dxmin * q)) - 1
 | `bimaterial_2d` | 2048, 3500 steps | 55% | 42% |
 | `rate_state_2d` | 256, 20001 steps | 99.7% | 85% |
 | `viscoelastic_2d` | 512, 5000 steps | 61% | 45% |
+| `mode2_slip_weakening_3d`, `mode2_rate_state_3d` | 256x256, 1000 steps | 93% | 76% |
+| `mode2_slip_weakening_3d`, `mode2_rate_state_3d` | 512x512, 500 steps | 86% | 61% |
+| `mode2_slip_weakening_3d`, `mode2_rate_state_3d` | 1024x1024, 400 steps | 82% | 55% |
+| `mode2_slip_weakening_2d` | 1024, 5000 steps | 65% | 51% |
+| `mode2_rate_state_2d` | 512, 20000 steps | 92% | 77% |
+| 3D production run with full histories | any grid, 20000 steps | 99.6% | 98% |
 | smoke tier, 3D cases and `bimaterial_2d` | | 9 to 38% | 5 to 22% |
 | smoke tier, `rate_state_2d` and `viscoelastic_2d` | | 73 to 79% | 53 to 55% |
 
@@ -176,7 +201,7 @@ The baseline defines what is compared. Every timing row (case, size, thread coun
 
 First `compare.py` checks that the two sets are comparable. It refuses (exit 2) when CPU model, core counts, compiler version, build type, OpenMP on or off, the OpenMP environment of the timing runs or the tier differ, unless `--allow-mismatch` is given. Differences in compiler flags, libraries, kernel, memory, huge page and SMT settings are listed in the report without refusing.
 
-Timing: the speedup is baseline median wall time divided by candidate median wall time; a "speedup (min)" column uses the fastest repetition instead. The RSS ratio is candidate peak RSS divided by baseline peak RSS, so below 1 means the candidate uses less memory. A row passes when its speedup is at least `--min-speedup` (default 1.0), no repetition failed, and no run failed the CPU time check of `run.py` (`--allow-cpu-flags` turns that last condition off; the check is recomputed for older result files). Fewer than 3 successful repetitions on either side give a warning. When the two sets do not share a session name, the report and the result line say "different sessions".
+Timing: the speedup is baseline median wall time divided by candidate median wall time; a "speedup (min)" column uses the fastest repetition instead. For the cases that report `tail_s`, the column "speedup, last fifth" gives the same ratio for the median wall time of the last fifth of the steps. The RSS ratio is candidate peak RSS divided by baseline peak RSS, so below 1 means the candidate uses less memory. A row passes when its speedup, and its last-fifth speedup where there is one, is at least `--min-speedup` (default 1.0), no repetition failed, and no run failed the CPU time check of `run.py` (`--allow-cpu-flags` turns that last condition off; the check is recomputed for older result files). Fewer than 3 successful repetitions on either side give a warning. When the two sets do not share a session name, the report and the result line say "different sessions".
 
 Correctness is compared for every baseline dump against the candidate dump with the same case, size and thread count. With `--cross-threads` every candidate dump is compared with the baseline dump that used the fewest threads instead, which is how to check that results do not depend on the thread count. For each field, with `a` the baseline and `b` the candidate:
 
