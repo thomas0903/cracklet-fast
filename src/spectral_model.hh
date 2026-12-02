@@ -48,6 +48,9 @@
 #include <math.h>
 #include <vector>
 /* -------------------------------------------------------------------------- */
+// Private to the library (src/modal_convolution_engine.hh)
+class ModalConvolutionEngine;
+/* -------------------------------------------------------------------------- */
 
 // Structure used to compute field variation across the interface
 struct InterfaceFields {
@@ -194,8 +197,10 @@ private:
   // functors) If blank is true, the convolution managers only return the size
   // of the required memory
   void initConvolutionManagers(bool blank);
-  // Compute the various convolution integrals
-  template <UInt interface_dim> void computeConvolutions(Real *F_it, UInt side);
+  // Write the traction spectrum of one side for the modes [first_mode, end_mode)
+  // from its convolution integrals and its current displacement spectrum
+  template <UInt interface_dim>
+  void assembleTractionSpectrum(Real *F_it, UInt side, UInt first_mode, UInt end_mode);
 
 public:
   /** Initialization of the model. Specify a beta only to modify stable time
@@ -382,14 +387,16 @@ private:
   CrackProfile intfc_trac;
   // Uniform loading condition per dimension applied along the interface
   std::vector<Real> uniform_loading;
-  // Objects managing convolution integrals for top and bottom half-space
-  SpectralConvolutionManager *convo_manager_top;
-  SpectralConvolutionManager *convo_manager_bot;
-  // Arrays allocated to store result of convolution integrals
-  Real *h11u1, *h22u2, *h33u3, *h12u1, *h12u2, *h12u3, *h13u3, *h11u3, *h33u1;
+  // Objects computing the convolution integrals of the top and bottom half-spaces
+  ModalConvolutionEngine *convolutions_top = NULL;
+  ModalConvolutionEngine *convolutions_bot = NULL;
+  // Cosine and sine of the angle between each mode's wavevector and the x axis
+  // (k/q and m/q; 1 and 0 for a 2D interface)
+  std::vector<Real> cos_angle;
+  std::vector<Real> sin_angle;
   // Arrays allocated to store Fourier decomposition of the current
   // displacements field
-  Real *U_top, *U_bot, *F_k;
+  Real *U_top = NULL, *U_bot = NULL;
   // Number of convolution kernel per domain used by the model
   UInt nb_kernels;
   // Plan for the Fastest Fourier Transform in the West

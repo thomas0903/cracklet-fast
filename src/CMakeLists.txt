@@ -45,6 +45,7 @@ set(cRacklet_SRC
   convolution_manager.cc
   spectral_convolution_manager.cc
   preintegrated_kernels.cc
+  modal_convolution_engine.cc
   cohesive_law.cc
   cohesive_law_viscoelastic.cc
   rate_and_state_law.cc
@@ -96,6 +97,30 @@ target_link_libraries(cRacklet PUBLIC ${FFTW_LIBRARIES} ${GSL_LIBRARIES})
 target_include_directories(cRacklet PUBLIC ${FFTW_INCLUDE_PATH})
 
 target_include_directories(cRacklet PUBLIC ${GSL_INCLUDE_PATH})
+
+# Per-instruction-set clones of the convolution sweep (see CRACKLET_TARGET_CLONES
+# in modal_convolution_engine.cc). Only used if the compiler and the linker accept them.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#if !defined(__x86_64__) || !defined(__ELF__)
+#error only on x86-64 ELF systems
+#endif
+__attribute__((target_clones(\"default\", \"arch=x86-64-v3\", \"arch=x86-64-v4\")))
+double cracklet_probe(const double * x, int n) { double s = 0; for (int i = 0; i < n; ++i) s += x[i]; return s; }
+int main() { double x[4] = {1, 2, 3, 4}; return cracklet_probe(x, 4) == 10. ? 0 : 1; }
+" CRACKLET_HAVE_TARGET_CLONES)
+if(CRACKLET_HAVE_TARGET_CLONES)
+  target_compile_definitions(cRacklet PRIVATE CRACKLET_USE_TARGET_CLONES)
+endif()
+
+# The lane loop of the convolution sweep carries an "omp simd" pragma, which
+# -fopenmp-simd honours without OpenMP threads (it changes no floating-point
+# semantics). Builds with OpenMP honour it anyway.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fopenmp-simd CRACKLET_HAVE_OPENMP_SIMD)
+if(CRACKLET_HAVE_OPENMP_SIMD)
+  set_source_files_properties(modal_convolution_engine.cc PROPERTIES COMPILE_OPTIONS -fopenmp-simd)
+endif()
 
 if(CRACKLET_MULTI_THREADED)
   # PUBLIC so that everything including the cRacklet headers (tests, examples,

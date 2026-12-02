@@ -174,6 +174,12 @@ if(CRACKLET_EXAMPLES)
   add_subdirectory(examples)
 endif()
 
+option(CRACKLET_BENCHMARKS "Build the benchmark cases in benchmarks/" OFF)
+
+if(CRACKLET_BENCHMARKS)
+  add_subdirectory(benchmarks)
+endif()
+
 #===============================================================================
 # Install
 #===============================================================================
