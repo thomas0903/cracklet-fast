@@ -8,8 +8,11 @@ restrict the comparison to a subset on purpose; the report says so.
 
 Before comparing, the two sets must be comparable: same CPU model and core
 count, same compiler, build type and OpenMP setting, same OpenMP environment
-and the same tier. Otherwise compare.py refuses (exit 2) unless
---allow-mismatch is given.
+and the same tier, and the cases of each set must have loaded the libcRacklet
+of their own build (not one from LD_LIBRARY_PATH). Otherwise compare.py
+refuses (exit 2) unless --allow-mismatch is given. The report notes
+differences in flags, libraries, machine settings and CRACKLET_* variables,
+and says so when both sets loaded the same libcRacklet.
 
 Timing: per row, the speedup baseline/candidate of the median wall time and
 the ratio of peak RSS candidate/baseline. Cases that also report the wall
@@ -83,8 +86,21 @@ def timing_env(results):
     envs = set()
     for r in results["runs"]:
         env = r.get("env", results.get("settings", {}).get("omp_env", {}))
-        envs.add(tuple(sorted((k, v) for k, v in env.items() if k != "OMP_NUM_THREADS")))
+        envs.add(tuple(sorted((k, v) for k, v in env.items()
+                              if k != "OMP_NUM_THREADS" and not k.startswith("CRACKLET_"))))
     return envs
+
+
+def cracklet_env(results):
+    """The set of CRACKLET_* environments of all runs (empty for result sets that did not record them)."""
+    return {tuple(sorted((k, v) for k, v in r.get("env", {}).items() if k.startswith("CRACKLET_")))
+            for r in results["runs"] + results["dumps"]}
+
+
+def same_library(base, cand):
+    """True when both sets recorded the libcRacklet they loaded and it is the same file."""
+    a, b = (r.get("build", {}).get("cracklet_library") or {} for r in (base, cand))
+    return a.get("sha256") is not None and a.get("sha256") == b.get("sha256")
 
 
 def comparability(base, cand):
@@ -108,6 +124,18 @@ def comparability(base, cand):
     for name, envs in (("baseline", env_a), ("candidate", env_b)):
         if len(envs) > 1:
             note.append(f"{name} timing runs used several OpenMP environments: {sorted(envs)}")
+    # The CRACKLET_* switches change how the fork runs, not its results, and
+    # upstream ignores them: a variant of the fork (CRACKLET_HUGE_PAGES=0) is
+    # meant to be compared with upstream, so a difference is noted.
+    crack_a, crack_b = cracklet_env(base), cracklet_env(cand)
+    if crack_a and crack_b and crack_a != crack_b:
+        note.append(f"CRACKLET_ environment of the runs: baseline {sorted(crack_a)}, candidate {sorted(crack_b)}")
+    # Results from another library than the build recorded belong to no
+    # build the report can name.
+    for name, results in (("baseline", base), ("candidate", cand)):
+        if (results.get("build", {}).get("cracklet_library") or {}).get("overridden_by_environment"):
+            refuse.append(f"{name}: the cases loaded a libcRacklet from LD_LIBRARY_PATH or LD_PRELOAD, "
+                          "not the one of their build")
     return refuse, note
 
 
@@ -500,6 +528,9 @@ def main():
             print(f"  {r}", file=sys.stderr)
         return 2
     context = [f"not comparable, compared anyway: {r}" for r in refuse] + [f"differs: {n}" for n in notes]
+    if same_library(base, cand):
+        context.append("baseline and candidate loaded the same libcRacklet (identical SHA-256): "
+                       "this compares one library with itself")
 
     timing = correctness = None
     warnings = []
@@ -538,6 +569,7 @@ def main():
             "settings": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
             "comparability": {"not_comparable": refuse, "notes": notes},
             "same_session": same_session(base, cand),
+            "same_cracklet_library": same_library(base, cand),
             "timing": timing, "correctness": correctness, "warnings": warnings,
             "timing_pass": timing_pass, "correctness_pass": corr_pass,
         }), indent=1) + "\n")

@@ -27,6 +27,7 @@ START_AFFINITY = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") els
 
 import argparse
 import datetime
+import hashlib
 import json
 import platform
 import re
@@ -133,8 +134,14 @@ CASE_OUTPUTS = {"rough_surface_3d": {"ST_*.cra": "<f8"},
                                                "mid-points_fields*.cra": "<f8"}}
 
 # Build and machine properties a resumed run must share with the first session.
-RESUME_KEYS = {"build": ["compiler_version", "build_type", "cxx_flags", "multi_threaded", "cracklet_source"],
+RESUME_KEYS = {"build": ["compiler_version", "build_type", "cxx_flags", "multi_threaded", "cracklet_source",
+                         "cracklet_library"],
                "machine": ["cpu_model", "logical_cpus", "usable_cpus"]}
+
+# Environment variables recorded with every run: the OpenMP set-up, and the
+# switches the fork reads (CRACKLET_HUGE_PAGES), which upstream ignores.
+OPENMP_ENV_PREFIXES = ("OMP_", "GOMP_", "KMP_")
+CRACKLET_ENV_PREFIX = "CRACKLET_"
 
 DEFAULT_THREADS = [1, 2, 4, 8, 16]
 BENCH_LINE = re.compile(r"^\[bench\](.*)$", re.MULTILINE)
@@ -154,9 +161,9 @@ def usable_cpus():
 # --------------------------------------------------------------------------
 # Machine and build information
 # --------------------------------------------------------------------------
-def command_output(args, cwd=None):
+def command_output(args, cwd=None, env=None):
     try:
-        out = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=30)
+        out = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
         return out.stdout.strip() if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -285,7 +292,7 @@ else:
 def library_version(path, name):
     if name not in ("fftw3", "gsl"):
         return None
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OMP_", "GOMP_", "KMP_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(OPENMP_ENV_PREFIXES)}
     try:
         out = subprocess.run([sys.executable, "-c", VERSION_PROBE, path, name], capture_output=True,
                              text=True, timeout=30, env=env)
@@ -322,6 +329,29 @@ def library_versions(executable):
     return libraries
 
 
+def cracklet_library(executable):
+    """File name and SHA-256 of the libcRacklet the cases load (Linux; None elsewhere or when linked statically).
+
+    overridden_by_environment is true when LD_LIBRARY_PATH or LD_PRELOAD makes
+    the cases load another libcRacklet than the one their own run path finds,
+    so that the results belong to another build than the one recorded here.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+
+    def resolve(env):
+        m = re.search(r"libcRacklet\S*\s+=>\s+(/\S+)", command_output(["ldd", str(executable)], env=env) or "")
+        return os.path.realpath(m.group(1)) if m else None
+
+    loaded = resolve(None)
+    if loaded is None:
+        return None
+    linked = resolve({k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")})
+    return {"file": Path(loaded).name,
+            "sha256": hashlib.sha256(Path(loaded).read_bytes()).hexdigest(),
+            "overridden_by_environment": linked is not None and linked != loaded}
+
+
 def build_info(case_dir):
     """Compiler, flags and source commit of the cRacklet library the cases link to."""
     info = {"case_dir": case_dir.name}
@@ -351,6 +381,7 @@ def build_info(case_dir):
             bench_cache.get(f"CMAKE_CXX_FLAGS_{bench_cache.get('CMAKE_BUILD_TYPE', '').upper()}", "")])).strip(),
         "cracklet_source": git_info(lib_cache.get("cRacklet_SOURCE_DIR")),
         "libraries": library_versions(case_dir / "bench_asperity_3d"),
+        "cracklet_library": cracklet_library(case_dir / "bench_asperity_3d"),
     })
     return info
 
@@ -416,8 +447,8 @@ def measure(cmd, cwd, env, log_path, timeout):
         # Machine-wide CPU seconds stolen by the hypervisor during the run.
         "steal_s": (steal_after - steal_before) / os.sysconf("SC_CLK_TCK")
         if steal_before is not None and steal_after is not None else None,
-        # The OpenMP environment as the case saw it (inside any prefix command).
-        "env": {k: v for k, v in env.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))},
+        # The OpenMP and cRacklet environment as the case saw it (inside any prefix command).
+        "env": {k: v for k, v in env.items() if k.startswith(OPENMP_ENV_PREFIXES + (CRACKLET_ENV_PREFIX,))},
     }
 
 
@@ -651,8 +682,9 @@ def main():
         "settings": {
             "threads": threads, "reps": args.reps, "reps_top": reps_top, "dump_threads": args.dump_threads,
             "exclusive_prefix": bool(args.exclusive_prefix), "shared_prefix": bool(args.shared_prefix),
-            "omp_env": {k: v for k, v in os.environ.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))
+            "omp_env": {k: v for k, v in os.environ.items() if k.startswith(OPENMP_ENV_PREFIXES)
                         and k != "OMP_NUM_THREADS"},
+            "cracklet_env": {k: v for k, v in os.environ.items() if k.startswith(CRACKLET_ENV_PREFIX)},
         },
     }
     # The top-level machine, build, harness and settings are those of the first

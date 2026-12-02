@@ -19,6 +19,11 @@ original and the copy:
                                                   once for the dumps and once
                                                   for the timing rows
   a different tier in the candidate               must be refused (exit 2)
+  the candidate's cases loaded libcRacklet from LD_LIBRARY_PATH
+                                                  must be refused (exit 2)
+  both sets loaded the same libcRacklet           must pass, saying so
+  OMP_PROC_BIND set in the candidate's runs       must be refused (exit 2)
+  CRACKLET_HUGE_PAGES=0 in the candidate's runs   must pass, with a note
   timing of an identical copy (--min-speedup 0.5) must pass
   last fifth of the steps (tail_s) three times slower in the candidate
                                                   must fail: last-fifth speedup,
@@ -115,6 +120,37 @@ def fail_run_before_rerun(root):
     fail_before_rerun(root, "runs")
 
 
+def set_library(root, overridden):
+    """Record a libcRacklet, the same in every set this is applied to."""
+    results = read_results(root)
+    results["build"]["cracklet_library"] = {"file": "libcRacklet.so", "sha256": "0" * 64,
+                                            "overridden_by_environment": overridden}
+    write_results(root, results)
+
+
+def library_from_environment(root):
+    set_library(root, True)
+
+
+def same_library(root):
+    set_library(root, False)
+
+
+def set_run_env(root, name, value):
+    results = read_results(root)
+    for record in results["runs"] + results["dumps"]:
+        record.setdefault("env", {})[name] = value
+    write_results(root, results)
+
+
+def no_huge_pages(root):
+    set_run_env(root, "CRACKLET_HUGE_PAGES", "0")
+
+
+def bind_threads(root):
+    set_run_env(root, "OMP_PROC_BIND", "close")
+
+
 def change_tier(root):
     results = read_results(root)
     results["tier"] = "another-tier"
@@ -169,6 +205,15 @@ def failure_reasons(report):
     return reasons
 
 
+def says_same_library(report):
+    return None if report["same_cracklet_library"] else "the report does not say the library is the same"
+
+
+def notes_huge_pages(report):
+    notes = report["comparability"]["notes"]
+    return None if any("CRACKLET_HUGE_PAGES" in n for n in notes) else f"no note on CRACKLET_HUGE_PAGES: {notes}"
+
+
 def no_tail_column(report):
     """None when no timing row has a last-fifth speedup, else what is wrong."""
     if any("tail_speedup" in row for row in report["timing"]):
@@ -217,6 +262,14 @@ def main():
         ("one case missing in the candidate, timing", drop_case, False, TIMING, 1,
          r"^missing in candidate$", None),
         ("different tier", change_tier, False, ["--correctness-only"], 2, r"tier: baseline", None),
+        ("candidate cases loaded libcRacklet from LD_LIBRARY_PATH", library_from_environment, False,
+         ["--correctness-only"], 2, r"candidate: the cases loaded a libcRacklet from LD_LIBRARY_PATH", None),
+        ("both sets loaded the same libcRacklet", same_library, True, ["--correctness-only"], 0, None,
+         says_same_library),
+        ("OMP_PROC_BIND set in the candidate's runs", bind_threads, False, TIMING, 2,
+         r"OpenMP environment of the timing runs", None),
+        ("CRACKLET_HUGE_PAGES=0 in the candidate's runs", no_huge_pages, False, TIMING, 0, None,
+         notes_huge_pages),
         ("timing of an identical copy", None, False, TIMING, 0, None, None),
         ("last fifth three times slower in the candidate", slow_tail, False, TIMING, 1,
          r"^last-fifth speedup", None),
