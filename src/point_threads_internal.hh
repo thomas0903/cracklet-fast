@@ -53,7 +53,8 @@ namespace internal {
    after the first call, the shorter spinning of GCC's runtime when there are
    more threads than CPUs, and threads that fall asleep after spinning for
    a while (between time steps that leave long gaps between parallel
-   regions). */
+   regions). Such runs get the rule for spinning threads, which costs speed
+   only (docs/design/threading.md#idle-threads-that-sleep). */
 inline bool idleThreadsSleep() {
   static const bool sleep = [] {
     // value of the variable, lower case, without surrounding blanks
@@ -91,6 +92,9 @@ inline bool idleThreadsSleep() {
 // True when a loop over n_points interface points should run on the threads
 // of a new parallel region (omp_get_max_threads() of them). Always false
 // inside a parallel region, where a new region would get one thread.
+// idleThreadsSleep() is consulted only on teams of four threads or more and
+// from threshold.points points on, so the environment is read at the first
+// loop of that kind.
 inline bool useThreads(UInt n_points, ThreadThreshold threshold) {
 #if defined(_OPENMP)
   const std::uint64_t team_size = omp_get_max_threads();
@@ -136,7 +140,9 @@ inline UInt maxTeamSize() {
 
 // Contiguous block [begin, end) of the n_points interface points handled by
 // the calling thread: blocks of equal size in thread order inside a parallel
-// region, all the points outside of one.
+// region, all the points outside of one. Every point loop of the time step
+// uses this split, so that a thread finds in its cache what it wrote in the
+// loop before (docs/design/threading.md).
 inline void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
   const std::uint64_t nb_threads = teamSize();
   const std::uint64_t thread = threadNumber();
