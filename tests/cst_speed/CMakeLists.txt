@@ -40,6 +40,14 @@ register_cRacklet_test(test_constant_speed_writing_time_ctrl
 register_cRacklet_test(test_constant_speed_writing_space_ctrl
   "Test tailoring fracture at constant speed with space-dependant loading")
 
+# Both programs write and then read ./test_time_loading_file.txt, with
+# different contents. ctest must not run them at the same time, or one reads
+# the file of the other and its output differs from the reference.
+set_tests_properties(
+  test_constant_speed_writing_time_ctrl
+  test_constant_speed_writing_space_ctrl
+  PROPERTIES RESOURCE_LOCK cst_speed_loading_file)
+
 copy_kernel_files(35 FALSE)
 
 copy_kernel_files(33 FALSE)
