@@ -269,10 +269,13 @@ void CrackProfile::stridedFFT(Real * output, UInt dim){
   if(data_fft==NULL)
     cRacklet::error("CrackProfile::stridedFFT called before initFFT(true, dim)");
 
-  if (fft_method == FFTMethod::rows_then_columns)
-    transformRowsThenColumns(true);
-  else
-    fftw_execute(whole_grid_plan);
+  if (fft_method == FFTMethod::rows_then_columns) {
+    // the copy below, done by the threads of the transform
+    transformRowsThenColumns(true, output, dim);
+    return;
+  }
+
+  fftw_execute(whole_grid_plan);
 
   // copy the spectrum of each component without its mean (mode 0)
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
@@ -306,7 +309,8 @@ void CrackProfile::backwardFFT() {
 }
 
 /* -------------------------------------------------------------------------- */
-void CrackProfile::transformRowsThenColumns(bool forward_fft) {
+void CrackProfile::transformRowsThenColumns(bool forward_fft, Real * spectrum_out,
+                                            UInt n_components) {
 
   const UInt nex = n[0];
   const UInt nez = n[1];
@@ -343,11 +347,28 @@ void CrackProfile::transformRowsThenColumns(bool forward_fft) {
     fftw_complex * columns = data_fft + d*n_fft_per_dim + first_column;
     fftw_execute_dft(partial ? component.partial_columns : component.full_columns, columns, columns);
   };
+  // the spectrum without its mean, in pieces of modes_per_copy modes: the
+  // copy of a plane of 2^16 points or more took a quarter of the time step of
+  // the main thread on 16 threads when it ran after the transform
+  const UInt n_modes_out = n_fft_per_dim - 1;
+  const UInt modes_per_copy = 4096;
+  const UInt n_copies_per_component = (n_modes_out + modes_per_copy - 1)/modes_per_copy;
+  auto copySpectrum = [&](UInt task) {
+    const UInt d = task/n_copies_per_component;
+    const UInt first_mode = (task%n_copies_per_component)*modes_per_copy;
+    const UInt n_modes = std::min(modes_per_copy, n_modes_out - first_mode);
+    memcpy(spectrum_out + 2*(d*n_modes_out + first_mode), data_fft[d*n_fft_per_dim + 1 + first_mode],
+           sizeof(Real)*2*n_modes);
+  };
 
   // The loops below only decide which thread transforms which block; each
   // block goes through the same plan whatever the thread count. Called from
-  // inside a parallel region, the transform runs on the calling thread.
-#pragma omp parallel num_threads(fft_threads) if (fft_threads > 1)
+  // inside a parallel region, the transform runs on the calling thread. The
+  // region takes the whole team even when fft_threads is smaller (a plane of
+  // fewer than 4096 points per thread): GCC's OpenMP runtime ends the threads
+  // that a smaller team leaves out and starts new ones for the next full
+  // team, which costs more than threads without a block to transform.
+#pragma omp parallel if (fft_threads > 1)
   {
     if (forward_fft) {
 #pragma omp for schedule(static)
@@ -356,6 +377,11 @@ void CrackProfile::transformRowsThenColumns(bool forward_fft) {
 #pragma omp for schedule(static)
       for (UInt task = 0; task < dim*n_column_blocks; ++task)
         transformColumns(task);
+      if (spectrum_out) {
+#pragma omp for schedule(static)
+        for (UInt task = 0; task < n_components*n_copies_per_component; ++task)
+          copySpectrum(task);
+      }
     } else {
 #pragma omp for schedule(static)
       for (UInt task = 0; task < dim*n_column_blocks; ++task)

@@ -31,6 +31,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "spectral_model.hh"
+#include "point_threads_internal.hh"
 #include "modal_convolution_engine.hh"
 #include "preintegrated_kernels.hh"
 #include <vector>
@@ -50,81 +51,27 @@
 /* -------------------------------------------------------------------------- */
 namespace {
 
-/* When the stages of the time step run on the threads of a parallel region.
+/* When the stages of the time step run on the threads of a parallel region:
+   the loops over the interface points follow the rule of the interface laws
+   (point_threads.hh), and the transforms of the two sides run side by side
+   with serial FFT plans from 4096 points, on two or three threads too.
 
-   Each stage that runs on threads splits the interface points into the same
-   blocks as the point loops of the interface laws, so that from one stage to
-   the next a thread mostly reads what it wrote itself. Once the cohesive law
-   runs on threads (teams of four or more from 4096 points, see
-   InterfaceLaw::min_points_for_threads), a serial loop over the points has to
-   fetch the fields from the caches of the other cores: on 16 threads the
-   serial displacement update took 0.20 ms per step at 256x64 points instead
-   of 0.07 ms on one thread, and the four serial transforms 1.1 ms instead of
-   0.45 ms. A single loop left serial between threaded stages also slows the
-   stages around it, so on these teams all the point loops follow one rule.
+   Measured for #19 (16-core AMD EPYC Milan, GCC 13.3, 3D asperity case):
+   with the cohesive law on threads, the serial displacement update took
+   0.20 ms per step at 256x64 points on 16 threads instead of 0.07 ms on one
+   thread, and the four serial transforms 1.1 ms instead of 0.45 ms. The
+   transforms side by side took the step at 256x64 from 1.42 to 0.92 ms on
+   16 threads and from 1.99 to 1.48 ms on 4. On two threads at 4096 points,
+   with the rest of the step serial, the step took 0.54 ms instead of 0.57
+   by default and 0.53 ms instead of 0.56 with passive waiting. */
+using cRacklet::ThreadThreshold;
+using cRacklet::internal::pointBlockOfThisThread;
+using cRacklet::internal::useThreads;
 
-   Starting a parallel region costs a few microseconds while idle threads
-   spin (the default) and about 10 microseconds per thread when they sleep
-   (OMP_WAIT_POLICY=passive), hence the minimum number of points per thread.
-   On a team of two or three threads the cohesive laws run serially, and
-   moving the fields they read into the caches of other cores slows them down
-   (0.25 ms to 0.61 ms per step at 256x64 on two threads), so only the
-   transforms run on threads there, unless the model is very large.
-
-   Median time per step of the 3D asperity case (nez = nex/4, one case
-   512x128), 16-core AMD EPYC Milan, GCC 13.3, in ms: every stage serial
-   (the code before these thresholds) / every stage on threads / the
-   thresholds below, with the default wait policy and with
-   OMP_WAIT_POLICY=passive:
-
-     points   team   default               passive
-       4096      2   0.57 / 0.70 / 0.54    0.56 / 0.69 / 0.53
-       4096      3   0.53 / 0.60 / 0.53    0.59 / 0.61 / 0.59
-       4096      4   0.61 / 0.37 / 0.37    0.68 / 0.59 / 0.57
-       4096     16   0.60 / 0.30 / 0.60    0.92 / 0.98 / 0.99 (*)
-       9216     16   1.30 / 0.60 / 0.61    1.89 / 1.27 / 1.30
-      16384      2   2.32 / 2.65 / 2.28    2.36 / 2.88 / 2.31
-      16384      3   2.14 / 2.38 / 2.11    2.22 / 2.61 / 2.30 (*)
-      16384     16   2.21 / 0.94 / 0.95    3.00 / 1.65 / 1.63
-      65536      3   11.1 / 11.5 / 10.7    11.8 / 11.0 / 10.3
-      65536     16   8.64 / 4.06 / 4.11    10.7 / 6.11 / 6.23
-     131072      3   25.3 / 23.6 / 21.5    25.3 / 23.6 / 21.4
-     262144      3   44.1 / 41.0 / 40.5    43.1 / 40.2 / 39.6
-
-   (*) Within the spread between runs, about 10% for the small models with
-   passive waiting: at 4096 points on 16 threads the thresholds run the same
-   code as the serial stages, and over five whole runs at 16384 points on
-   three threads the median went from 2.18 s to 2.10 s. */
-struct ThreadThreshold {
-  // on a team of two or three threads: smallest number of points
-  UInt points_for_small_teams;
-  // on a team of four threads or more: smallest number of points, and
-  // smallest number of points per thread
-  UInt points;
-  UInt points_per_thread;
-};
-// The loops over the interface points
-constexpr ThreadThreshold points_threshold = {262144, 4096, 512};
+// The loops over the interface points follow the rule of the interface laws
+constexpr ThreadThreshold points_threshold = cRacklet::point_loop_threshold;
 // The transforms of both sides at the same time, one on each of two threads
 constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
-
-// True when a stage over n_points interface points should run on the threads
-// of a new parallel region (omp_get_max_threads() of them)
-bool useThreads(UInt n_points, ThreadThreshold threshold) {
-#if defined(_OPENMP)
-  const std::uint64_t team_size = omp_get_max_threads();
-  if (team_size < 2 || omp_in_parallel())
-    return false;
-  if (team_size < 4)
-    return n_points >= threshold.points_for_small_teams;
-  return n_points >= threshold.points &&
-    n_points >= threshold.points_per_thread * team_size;
-#else
-  (void)n_points;
-  (void)threshold;
-  return false;
-#endif
-}
 
 // True when the FFTs of the top and bottom profiles (n_points points each)
 // should run at the same time, one on each of two threads. Only for serial
@@ -134,23 +81,6 @@ bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & b
                                 UInt n_points) {
   return top.getFFTThreads() == 1 && bot.getFFTThreads() == 1 &&
     useThreads(n_points, transforms_threshold);
-}
-
-// Contiguous block [begin, end) of the n_points interface points handled by
-// the calling thread: blocks of equal size in thread order inside a parallel
-// region (the split of InterfaceLaw::getPointBlockOfThisThread, so that a
-// thread finds the points of its block in its cache from one loop to the
-// next), all points outside of one.
-void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
-#if defined(_OPENMP)
-  const std::size_t nb_threads = omp_get_num_threads();
-  const std::size_t thread = omp_get_thread_num();
-#else
-  const std::size_t nb_threads = 1;
-  const std::size_t thread = 0;
-#endif
-  begin = n_points * thread / nb_threads;
-  end = n_points * (thread + 1) / nb_threads;
 }
 
 // Run body(begin, end) on the block of points of each thread of a new
@@ -872,31 +802,20 @@ void SpectralModel::computeStress() {
   // false for multi-threaded plans
   const bool sides_concurrently =
     transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
-  const bool serial_fft_plans =
-    stresses[0].getFFTThreads() == 1 && stresses[1].getFFTThreads() == 1;
 
-  if (serial_fft_plans && (parallel_points || sides_concurrently)) {
+  if (sides_concurrently) {
     // The stage in one parallel region: the threads share the modes, the
-    // sides' transforms run on one or two of them, and the threads share the
-    // points if there are enough of them.
+    // sides' transforms run on two of them, and the threads share the points
+    // if there are enough of them.
 #pragma omp parallel
     {
       computeSpectra();
       // each transform reads the modes of all threads
 #pragma omp barrier
-      if (sides_concurrently) {
 #pragma omp for schedule(static)
-        for (UInt side = 0; side < 2; ++side)
-          transformSide(side);
-      }
-      else {
-#pragma omp single
-        {
-          transformSide(0);
-          transformSide(1);
-        }
-      }
-      // (implicit barrier at the end of the for and of the single)
+      for (UInt side = 0; side < 2; ++side)
+        transformSide(side);
+      // (implicit barrier at the end of the for)
       if (parallel_points) {
         UInt begin, end;
         pointBlockOfThisThread(total_n_ele, begin, end);
@@ -939,6 +858,10 @@ void SpectralModel::increaseTimeStep() {
    computeJumpFieldsOfPoints(*displ_jump, begin, end);
    computeJumpFieldsOfPoints(*veloc_jump, begin, end);
  });
+ // The energy integrators stay serial: run one per thread at the end of the
+ // region above, they saved 0.04 ms per step at 256x64 on 16 threads but
+ // cost 0.05 ms when idle threads sleep (OMP_WAIT_POLICY=passive), the price
+ // of one more barrier.
  computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
  ++it;
 

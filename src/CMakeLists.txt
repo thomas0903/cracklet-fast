@@ -75,6 +75,7 @@ set(CRACKLET_LIBRARY_PUBLIC_HDRS
   interface_law.hh
   interfacer.hh
   interfacer_inline_impl.hh
+  point_threads.hh
   rate_and_state_law.hh
   rate_and_state_formulations.hh
   regularized_coulomb_law.hh
@@ -109,7 +110,23 @@ __attribute__((target_clones(\"default\", \"arch=x86-64-v3\", \"arch=x86-64-v4\"
 double cracklet_probe(const double * x, int n) { double s = 0; for (int i = 0; i < n; ++i) s += x[i]; return s; }
 int main() { double x[4] = {1, 2, 3, 4}; return cracklet_probe(x, 4) == 10. ? 0 : 1; }
 " CRACKLET_HAVE_TARGET_CLONES)
-if(CRACKLET_HAVE_TARGET_CLONES)
+# ThreadSanitizer instruments the resolver that picks the clone when the
+# library is loaded, which then runs before the sanitizer is set up and
+# crashes: no clones in such builds. The flag is looked for in
+# CMAKE_CXX_FLAGS (which includes CXXFLAGS from the environment), in the
+# flags of every build configuration, and in the compile options of this
+# directory and of the library known at this point. Options added later, or
+# hidden in generator expressions or toolchain wrappers, are not seen: set
+# CRACKLET_HAVE_TARGET_CLONES=OFF in such builds.
+set(cracklet_compile_flags "${CMAKE_CXX_FLAGS}")
+foreach(config ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES} Debug Release RelWithDebInfo MinSizeRel)
+  string(TOUPPER "${config}" config)
+  string(APPEND cracklet_compile_flags " ${CMAKE_CXX_FLAGS_${config}}")
+endforeach()
+get_property(cracklet_directory_options DIRECTORY PROPERTY COMPILE_OPTIONS)
+get_target_property(cracklet_target_options cRacklet COMPILE_OPTIONS)
+string(APPEND cracklet_compile_flags " ${cracklet_directory_options} ${cracklet_target_options}")
+if(CRACKLET_HAVE_TARGET_CLONES AND NOT cracklet_compile_flags MATCHES "-fsanitize=[^ ;]*thread")
   target_compile_definitions(cRacklet PRIVATE CRACKLET_USE_TARGET_CLONES)
 endif()
 

@@ -31,6 +31,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "cohesive_law.hh"
+#include "point_threads_internal.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
 #include <fstream>
@@ -155,7 +156,7 @@ void CohesiveLaw::updateInterfaceConditions() {
   // parallel region, which costs a call to the runtime): for laws that
   // involve user code, small interfaces and small teams.
   if (!canUpdatePointsConcurrently() ||
-      !useThreadsFor(n_points, min_points_for_small_teams, min_points_for_threads)) {
+      !cRacklet::internal::useThreads(n_points, pointLoopThreshold())) {
     updateCohesiveLaw();
     computeVelocities();
     return;
@@ -173,7 +174,7 @@ void CohesiveLaw::updateInterfaceConditions() {
 #endif
   {
     UInt begin, end;
-    getPointBlockOfThisThread(n_points, begin, end);
+    cRacklet::internal::pointBlockOfThisThread(n_points, begin, end);
     updateStrengthOfPoints(begin, end, *nor_opening, *shr_opening);
     computeVelocitiesOfPoints(begin, end);
   }
