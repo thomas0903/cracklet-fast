@@ -110,11 +110,19 @@ void RateAndStateLaw::setVelocityPredictor(std::vector<Real> v_0_pred) {
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::setV0(std::vector<Real> v_0) {
 
+  // V_0 holds the two shear components (x, z) of each element
+  if (v_0.size() != 2) {
+    std::stringstream err;
+    err << "setV0 takes the two shear components (x, z) of the steady-state "
+        << "velocity, but got a vector of size " << v_0.size();
+    cRacklet::error(err);
+  }
+
   std::cout << "SETTING V0" << std::endl;
 
   for (UInt h = 0; h < n_ele[0]; ++h) {
     for (UInt j = 0; j < n_ele[1]; ++j) {
-      for (UInt dir = 0; dir < dim; ++dir) {
+      for (UInt dir = 0; dir < 2; ++dir) {
         UInt i = h + j * n_ele[0];
         V_0[i * 2 + dir] = v_0[dir];
       }
