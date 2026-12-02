@@ -25,7 +25,24 @@ if(FORCE_COLORED_OUTPUT)
   endif()
 endif()
 
-set(_cracklet_release_flags "-O3 -DNDEBUG -DAKANTU_NDEBUG")
+# cRacklet's compiler flags for its build types are set as variables of this
+# directory, not in the cache. They apply to cRacklet's own targets (the
+# library, the Python module, the tests and the examples), a value given with
+# -DCMAKE_CXX_FLAGS_<CONFIG> is kept, and a parent project that adds cRacklet
+# with add_subdirectory keeps its own flags. The release flags below replace
+# CMake's default; the flags appended with _cracklet_append_cxx_flag are added
+# to any value.
+macro(_cracklet_append_cxx_flag config flag)
+  if(NOT " ${CMAKE_CXX_FLAGS_${config}} " MATCHES " ${flag} ")
+    string(STRIP "${CMAKE_CXX_FLAGS_${config}} ${flag}" CMAKE_CXX_FLAGS_${config})
+  endif()
+endmacro()
+
+string(STRIP "${CMAKE_CXX_FLAGS_RELEASE}" _cracklet_given_release_flags)
+string(STRIP "${CMAKE_CXX_FLAGS_RELEASE_INIT}" _cracklet_default_release_flags)
+if(_cracklet_given_release_flags STREQUAL _cracklet_default_release_flags)
+  set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -DAKANTU_NDEBUG")
+endif()
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # std::sqrt and the other <cmath> functions set errno on a domain error
   # unless told otherwise. Keeping that possible makes GCC and Clang on Linux
@@ -34,15 +51,11 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # contain them cannot be vectorized and repeated calls cannot be merged.
   # cRacklet never reads errno, and the flag changes no computed value
   # (Apple Clang already defaults to it).
-  string(APPEND _cracklet_release_flags " -fno-math-errno")
+  _cracklet_append_cxx_flag(RELEASE -fno-math-errno)
 endif()
-set(CMAKE_CXX_FLAGS_RELEASE "${_cracklet_release_flags}"
-  CACHE STRING "Flags used by the compiler during release builds" FORCE)
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-  set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG_INIT} -ggdb3"
-    CACHE STRING "Flags used by the compiler during debug builds" FORCE)
-  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO_INIT} -ggdb3"
-    CACHE STRING "Flags used by the compiler during debug builds" FORCE)
+  _cracklet_append_cxx_flag(DEBUG -ggdb3)
+  _cracklet_append_cxx_flag(RELWITHDEBINFO -ggdb3)
 endif()
 
 function(declare_compilation_profile name)
