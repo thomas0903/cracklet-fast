@@ -7,10 +7,11 @@
 // threads, one model after the other in one child process, and compares every
 // registered field byte for byte. The sizes follow the thresholds at the top
 // of spectral_model.cc: on four threads every stage of every model runs on
-// threads; on two and three threads the transforms of both sides run on two
-// threads, and the point loops too in the model of 2^18 points. The FFTW plans
-// are made with the same number of threads in every run, so that only the
-// thread count of the time stepping changes.
+// threads; on two and three threads the transforms of the two sides run on two
+// threads in the models with serial FFTs, and the point loops use the threads
+// in the model of 2^18 points. The FFTs are set up with the same number of
+// threads in every run, so that only the thread count of the time stepping
+// changes.
 #include "cohesive_law.hh"
 #include "interfacer.hh"
 #include "regularized_coulomb_law.hh"
@@ -250,13 +251,13 @@ void runInChild(Failures (*check)()) {
 }
 
 /* -------------------------------------------------------------------------- */
-// A plane whose sides are not powers of two: serial FFT plans, so that the
-// transforms of the two sides can run on two threads
+// A plane below 2^16 points: serial FFT plans (see CrackProfile::initFFT), so
+// that the transforms of the two sides can run on two threads
 Failures checkSerialPlans() {
-  return compareThreadCounts(320, 216, 24, {2, 3, 4}, "step_threads_serial_plans");
+  return compareThreadCounts(240, 160, 24, {2, 3, 4}, "step_threads_serial_plans");
 }
 
-// A plane of 2^18 points with power-of-two sides: multi-threaded FFT plans
+// A plane of 2^18 points: multi-threaded FFTs
 Failures checkThreadedPlans() {
   return compareThreadCounts(1024, 256, 16, {3, 4}, "step_threads_threaded_plans");
 }
