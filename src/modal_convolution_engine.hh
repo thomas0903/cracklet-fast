@@ -121,16 +121,12 @@ class PreintegratedKernels;
  *  - Huge pages: on Linux the history, the partial sums and the block
  *    buffer are advised to use transparent huge pages
  *    (madvise(MADV_HUGEPAGE)), unless the environment variable
- *    CRACKLET_HUGE_PAGES is 0 (read once, when the first engine is built;
- *    any other value, or none, leaves the hint on). Where huge pages are
- *    available they speed up the time loop (4 to 22% on the 3D benchmark
- *    cases on a freshly started 16-vCPU machine, most at 16 threads); on a
- *    server whose memory is fragmented each first write of a page tries
- *    compaction, which cost 13 to 16 s of set-up on rough_surface_3d
- *    1024x1024 with the time loop unchanged. The first is gained over a
- *    whole run, the second paid once, so the hint is on for long runs, and
- *    CRACKLET_HUGE_PAGES=0 is for short runs on such machines.
- *    Results do not depend on it.
+ *    CRACKLET_HUGE_PAGES is 0 (read once, when the first engine is built).
+ *    Results do not depend on it. Where huge pages are available a long run
+ *    gains in every step, while a machine with fragmented memory pays once,
+ *    at set-up, when the pages are first written; CRACKLET_HUGE_PAGES=0 is
+ *    for short runs on such machines. Measurements in
+ *    docs/design/convolution-engine.md#known-limits.
  *  - The history ring of each mode: N entries of six values (u1, u2, u3,
  *    real and imaginary parts), sample j in entry (j-1) mod N, as upstream.
  *  - The samples of the current block: for a mode longer than a block, in
@@ -175,6 +171,10 @@ public:
   // The five convolutions of a mode
   enum Convolution { _h11_uL = 0, _h12_uL = 1, _h12_u2 = 2, _h22_u2 = 3, _h33_uT = 4 };
   static constexpr UInt nb_convolutions = 5;
+  // The inputs of the convolutions: the displacement along the wavevector,
+  // normal to the interface and across the wavevector
+  enum Input { _uL = 0, _u2 = 1, _uT = 2 };
+  static constexpr UInt nb_inputs = 3;
   // Number of pushes per block (B)
   static constexpr UInt block_length = 16;
   // Number of lags the sweep processes at once, so that the history and
@@ -182,6 +182,8 @@ public:
   static constexpr UInt lag_tile = 256;
   // A history entry: one sample (u1, u2, u3), real and imaginary parts
   static constexpr UInt entry_size = 6;
+  // The three settings below are static so that tests can change them; the
+  // library only reads them.
   // Below this amount of work (roughly in multiply-adds) a phase runs serially
   static Idx parallel_work_threshold;
   // An engine with fewer modes keeps no block buffer. With few modes the steps
@@ -253,9 +255,9 @@ private:
   const KernelRows & kernelRows(UInt mode) const { return kernel_rows[mode]; }
   inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
   inline const Real * historyOf(UInt mode) const { return history.get() + history_offset[mode]; }
-  // Partial sum of lane l of a mode: nb_streams values
+  // Partial sum of lane l of a mode: values_per_lane values
   inline Real * laneOf(UInt mode, UInt l) {
-    return pending.get() + ((Idx)l * history_length.size() + mode) * nb_streams;
+    return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
   }
   // A mode keeps the samples of the current block in the block buffer when its
   // history is longer than a block and the engine has enough modes
@@ -278,6 +280,13 @@ private:
   void moveBlockToHistory(UInt mode, UInt block_start);
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
+  // Where the last push stored its sample: the block started after block_start
+  // pushes and the sample went to lane `lane` ({0, 0} before the first push)
+  struct BlockPosition {
+    UInt block_start;
+    UInt lane;
+  };
+  BlockPosition lastPushPosition() const;
   // Clear the flags of the inputs noted in input_nonzero (after the modes of a push)
   void updateZeroInputs();
   // Set the flags from the whole history, on the threads (after a restart)
@@ -299,10 +308,10 @@ private:
 public:
   UInt getNbModes() const { return history_length.size(); }
   UInt getNbPushes() const { return nb_pushes; }
-  // True while input `which` (0: uL, 1: u2, 2: uT) has been exactly zero in
-  // every sample of every mode pushed so far, or, after a restart, in every
-  // sample in the rings; the sweep then skips its convolutions
-  bool inputIsZero(UInt which) const { return input_zero[which]; }
+  // True while input `which` has been exactly zero in every sample of every
+  // mode pushed so far, or, after a restart, in every sample in the rings; the
+  // sweep then skips its convolutions
+  bool inputIsZero(Input which) const { return input_zero[which]; }
   UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
 
@@ -310,9 +319,10 @@ public:
   /* Class Members                                                            */
   /* ------------------------------------------------------------------------ */
 private:
-  // Values of the partial sums of one mode (B lanes of nb_streams values)
-  static constexpr UInt nb_streams = 2 * nb_convolutions;
-  static constexpr UInt pending_size = nb_streams * block_length;
+  // A lane holds the real and imaginary parts of the five convolutions
+  static constexpr UInt values_per_lane = 2 * nb_convolutions;
+  // Values of the partial sums of one mode (B lanes)
+  static constexpr UInt pending_values_per_mode = values_per_lane * block_length;
 
   std::shared_ptr<PreintegratedKernels> kernels;
   // N of each mode
@@ -347,12 +357,12 @@ private:
   // sets the flags from the samples in the rings, so an input whose nonzero
   // samples have all left the rings is flagged again (the sweep reads only
   // the rings, so skipping it is still exact).
-  bool input_zero[3] = {true, true, true};
+  bool input_zero[nb_inputs] = {true, true, true};
   // Set during the modes of a push for the flagged inputs found nonzero, and
   // turned into input_zero after them, so that no pass over the modes runs on
   // one thread. Written only while an input is still flagged and the first
   // nonzero samples arrive, so the threads rarely write it at all.
-  std::atomic<bool> input_nonzero[3] = {false, false, false};
+  std::atomic<bool> input_nonzero[nb_inputs] = {false, false, false};
   // Kernel rows of each mode, looked up once
   std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far
@@ -368,9 +378,11 @@ private:
 inline std::complex<Real>
 ModalConvolutionEngine::convolution(UInt mode, Convolution which) const {
 
-  // Lane of the last push; before the first push every lane is zero
+  // Lane of the last push; before the first push every lane is zero. Computed
+  // here rather than with lastPushPosition and laneOf: this runs five times per
+  // mode and step, and stays as small as possible.
   const UInt lane = nb_pushes == 0 ? 0 : (nb_pushes - 1) % block_length;
-  const Real * sums = pending.get() + ((Idx)lane * history_length.size() + mode) * nb_streams;
+  const Real * sums = pending.get() + ((Idx)lane * history_length.size() + mode) * values_per_lane;
   return {sums[2 * which], sums[2 * which + 1]};
 }
 
