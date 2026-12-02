@@ -750,19 +750,12 @@ void SpectralModel::computeStress() {
   
   Real normalize = 1/(Real)total_n_ele; //manuel FFTW
 
-  // Traction spectra of both sides. Inside a parallel region, each thread
-  // takes an equal share of the modes of each side. The two sides are written
-  // into separate buffers (the input of each side's backward FFT) and every
-  // mode is written by one thread only.
-  auto computeSpectra = [&]() {
-    Idx thread = 0, nb_threads = 1;
-#if defined(_OPENMP)
-    thread = omp_get_thread_num();
-    nb_threads = omp_get_num_threads();
-#endif
-    const Idx nb_modes = total_nele_fft-1;
-    const UInt first_mode = nb_modes*thread/nb_threads;
-    const UInt end_mode = nb_modes*(thread+1)/nb_threads;
+  const Idx nb_modes = total_nele_fft-1;
+
+  // Traction spectra of both sides for the modes [first_mode, end_mode). The
+  // two sides are written into separate buffers (the input of each side's
+  // backward FFT).
+  auto computeSpectra = [&](UInt first_mode, UInt end_mode) {
     for (UInt side = 0; side < 2; ++side) {
       Real * F_it = stresses[side].getSpectrum();
       if (interface_dim==2)
@@ -770,6 +763,20 @@ void SpectralModel::computeStress() {
       else if (interface_dim==1)
         assembleTractionSpectrum<1>(F_it, side, first_mode, end_mode);
     }
+  };
+
+  // Each thread takes an equal share of the modes, so that every mode is
+  // written by one thread only. Only for the parallel regions opened below:
+  // called by one thread of a team of the caller, it would write that
+  // thread's share of the modes and leave the others as the last backward
+  // FFT left them.
+  auto computeSpectraOfThisThread = [&]() {
+    Idx thread = 0, nb_threads = 1;
+#if defined(_OPENMP)
+    thread = omp_get_thread_num();
+    nb_threads = omp_get_num_threads();
+#endif
+    computeSpectra(nb_modes*thread/nb_threads, nb_modes*(thread+1)/nb_threads);
   };
 
   // Stress of one side in space, without the load
@@ -809,7 +816,7 @@ void SpectralModel::computeStress() {
     // if there are enough of them.
 #pragma omp parallel
     {
-      computeSpectra();
+      computeSpectraOfThisThread();
       // each transform reads the modes of all threads
 #pragma omp barrier
 #pragma omp for schedule(static)
@@ -836,10 +843,10 @@ void SpectralModel::computeStress() {
 #endif
   if (parallel_spectra) {
 #pragma omp parallel
-    computeSpectra();
+    computeSpectraOfThisThread();
   }
   else
-    computeSpectra();
+    computeSpectra(0, nb_modes);
 
   // Called outside a parallel region, so that multi-threaded transforms get
   // their threads
