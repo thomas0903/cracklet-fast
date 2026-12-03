@@ -331,6 +331,7 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
   Real residual_convergence = 1.0;
   Real velocity_step = 0.0;
   UInt newton_iteration_count = 0;
+  const Real state_log = formulation->stateLog(state, element.phi_star);
 
   // Newton iterations on the slip rate, at a fixed state. They stop as soon as
   // either the relative step or the residual is below the tolerance.
@@ -339,8 +340,9 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
 
     slip_rate += velocity_step;
 
-    cf[i] = (*formulation)(slip_rate, state, element.a, element.b, element.D,
-                           element.f_0, element.v_star, element.phi_star);
+    cf[i] = formulation->frictionAtStateLog(slip_rate, state_log, element.a,
+                                            element.b, element.f_0,
+                                            element.v_star);
     // Shear stress minus frictional strength minus radiation damping, divided
     // by sigma_0: zero at the solution
     const Real stress_residual =
@@ -360,9 +362,8 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
     // Minus the derivative of the residual with respect to the slip rate
     const Real jacobian =
         newton.impedance_jacobian +
-        formulation->getTangent(slip_rate, state, element.a, element.b,
-                                element.D, element.f_0, element.v_star,
-                                element.phi_star);
+        formulation->tangentAtStateLog(slip_rate, state_log, element.a,
+                                       element.b, element.f_0, element.v_star);
     velocity_step = limitNewtonStep(stress_residual / jacobian, slip_rate);
 
     velocity_convergence = velocity_step / slip_rate;
