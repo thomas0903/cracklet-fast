@@ -101,19 +101,28 @@ struct HybridStateEvolution : public StateEvolution {
 };
 
 /* -------------------------------------------------------------------------- */
+/* A friction formulation defines, by overriding the virtual methods below:
+     stateLog            the term of the friction coefficient that depends on
+                         the state alone (a logarithm of the state)
+     frictionAtStateLog  the friction coefficient, from the slip rate and
+                         stateLog
+     tangentAtStateLog   its derivative with respect to the slip rate
+     getSteadyTangent    the derivative of the steady-state friction
+                         coefficient with respect to the steady slip rate
+     getStableState      the state at which the friction balances a traction
+   The Newton iterations on the slip rate keep the state fixed, so they
+   compute stateLog once per solve and call the two others in every
+   iteration. operator() is built from stateLog and frictionAtStateLog and
+   is final: a formulation that overrides operator() and getTangent, as
+   upstream's formulations did, would not be used by the solver, and the
+   final makes that a compile error. */
 struct RandSFormulation {
   RandSFormulation(){};
   virtual ~RandSFormulation(){};
   virtual inline Real operator()(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
+				 Real f0, Real rate_st, Real state_st) final {
     return frictionAtStateLog(rate, stateLog(state, state_st), a, b, f0, rate_st);
   }
-  /** The logarithm of the state in the friction coefficient. The Newton
-      iterations on the slip rate keep the state fixed, so they compute it
-      once per solve and call frictionAtStateLog, which gives the same bits
-      as operator(), and tangentAtStateLog, the derivative of the friction
-      coefficient with respect to the slip rate.
-   */
   virtual inline Real stateLog(Real state, Real state_st){
     return log(1+state/state_st);
   }
