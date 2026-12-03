@@ -696,13 +696,12 @@ void SpectralModel::fftOnDisplacements() {
   using Engine = ModalConvolutionEngine;
   if (!convolutions_bot && !Engine::isMirrorImage(U_top, U_bot, total_nele_fft-1)) {
     createBottomEngine();
-    // After the first block of steps the memory it adds is reported: a job
-    // sized for one engine could end here.
+    // After the first push the memory it adds is reported: a job sized for
+    // one engine could end here.
     if (convolutions_top->getNbPushes() > 0) {
       convolutions_bot->setToMirrorImageOf(*convolutions_top);
-      if (convolutions_top->getNbPushes() > Engine::block_length)
-        std::cerr << "The bottom side gets a convolution engine of its own at step " << it
-                  << ": " << convolutions_bot->memoryInBytes()*1e-6 << " MB more" << std::endl;
+      std::cerr << "The bottom side gets a convolution engine of its own at step " << it
+                << ": " << convolutions_bot->memoryInBytes()*1e-6 << " MB more" << std::endl;
     }
   }
   // Store the new spectra in the convolution histories of both sides
