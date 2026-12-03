@@ -208,6 +208,10 @@ bool CohesiveLaw::hasBuiltInContactLaw() const {
 /* -------------------------------------------------------------------------- */
 bool CohesiveLaw::canUpdatePointsConcurrently() const {
 
+  // The viscoelastic formulation is always a built-in one: it can only be set
+  // by the init*Formulation methods
+  if (typeid(*this) == typeid(CohesiveLawViscoelastic))
+    return hasBuiltInContactLaw();
   if (typeid(*this) != typeid(CohesiveLaw) || formulation == nullptr)
     return false;
   const CohesiveFormulation & form = *formulation;

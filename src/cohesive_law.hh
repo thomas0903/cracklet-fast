@@ -128,13 +128,14 @@ protected:
   /** Loop of computeVelocitiesOfPoints, with the per-point methods of Law
       inlined: *this must be a Law */
   template <class Law> void velocityLoop(UInt begin, UInt end);
-  /** True when the law, its formulation and its contact law, if any, are
-      built-in types, which update every point from its own data: blocks of
-      points may then be updated on several threads at once */
-  virtual bool canUpdatePointsConcurrently() const;
+  /** May strength and velocity be updated block by block on threads? True
+      when the law, its formulation and its contact law, if any, are built-in
+      types, which update every point from its own data */
+  bool canUpdatePointsConcurrently() const;
   /** Smallest number of points on which the law runs on threads */
   virtual UInt pointLoopThreshold() const;
-  /** True for no contact law or a built-in one (CoulombLaw, RegularizedCoulombLaw) */
+  /** May the velocities be computed in one pass over the points? True for no
+      contact law or a built-in one (CoulombLaw, RegularizedCoulombLaw) */
   bool hasBuiltInContactLaw() const;
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);

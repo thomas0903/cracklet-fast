@@ -33,7 +33,6 @@
 #include <fstream>
 #include <algorithm>
 #include <math.h> 
-#include <typeinfo>
 
 /* -------------------------------------------------------------------------- */
 CohesiveLawViscoelastic::CohesiveLawViscoelastic()
@@ -87,13 +86,6 @@ void CohesiveLawViscoelastic::initInterfaceConditions() {
   memcpy(&this->max_shr_strength[0],&this->shr_strength[0],this->shr_strength.size()*sizeof(Real));
   
   this->computeInitialVelocities();
-}
-
-/* -------------------------------------------------------------------------- */
-bool CohesiveLawViscoelastic::canUpdatePointsConcurrently() const {
-  // The viscoelastic formulation is always a built-in one: it can only be set
-  // by the init*Formulation methods.
-  return typeid(*this) == typeid(CohesiveLawViscoelastic) && hasBuiltInContactLaw();
 }
 
 /* -------------------------------------------------------------------------- */
