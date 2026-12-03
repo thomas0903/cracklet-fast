@@ -34,109 +34,13 @@
 /* -------------------------------------------------------------------------- */
 void PointsDumper::dump() {
 
-  // Each field is read once per dump. Its values at every point are copied
-  // into staged_values, and the write functions then put them in file order.
-  const UInt nb_points = points.size();
-  const UInt nb_fields = fields.size();
-  staged_values.clear();
-  staged_size.resize(nb_fields);
-  staged_offset.resize(nb_fields);
-  staged_is_integer.resize(nb_fields);
-
-  for (UInt f = 0; f < nb_fields; ++f) {
-    forFieldData(fields[f], [&](const auto & data) {
-      // Number of values per point. In integers: (UInt)(ratio*data.size())
-      // is one less on some grid sizes, 49 points for one.
-      UInt size = data.size()/nb_elements;
-      staged_size[f] = size;
-      staged_offset[f] = staged_values.size();
-      staged_is_integer[f] = std::is_integral<std::decay_t<decltype(data[0])>>::value;
-      for (UInt p = 0; p < nb_points; ++p) {
-	for (UInt i = 0; i < size; ++i) {
-	  staged_values.push_back((Real)(data[points[p]*size+i]));
-	}
-      }
-    });
-  }
-
-  switch (output_format) {
-  case _text:
-    writeStagedText();
-    break;
-  case _binary:
-    writeStagedBinary();
-    break;
-  default:
-    cRacklet::error("DataDumper do not know how to dump using this OutputFormat");
-    break;
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-void PointsDumper::writeStagedText() {
-
-  if (staged_values.empty())
-    return;
-
-  file << std::scientific << std::setprecision(9);
-
-  const UInt nb_points = points.size();
-  const UInt nb_fields = fields.size();
-
-  // The stream loop below and the buffered loop after it must print the same
-  // characters; test_data_dumper_output.cc checks that they do.
-  if (!cRacklet::text_output::streamMatchesFormatValue(file)) {
-    for (UInt p = 0; p < nb_points; ++p) {
-      for (UInt f = 0; f < nb_fields; ++f) {
-	const Real * values = stagedValues(p, f);
-	for (UInt i = 0; i < staged_size[f]; ++i) {
-	  if (staged_is_integer[f])
-	    file << (UInt)(values[i]) << " ";
-	  else
-	    file << values[i] << " ";
-	}
-      }
-    }
-    return;
-  }
-
-  ChunkWriter writer(*this);
-  for (UInt p = 0; p < nb_points; ++p) {
-    for (UInt f = 0; f < nb_fields; ++f) {
-      const Real * values = stagedValues(p, f);
-      for (UInt i = 0; i < staged_size[f]; ++i) {
-	char * position = writer.reserve(cRacklet::text_output::max_value_chars + 1);
-	if (staged_is_integer[f])
-	  position = cRacklet::text_output::formatValue(position, (UInt)(values[i]));
-	else
-	  position = cRacklet::text_output::formatValue(position, values[i]);
-	*position++ = ' ';
-	writer.commit(position);
-      }
+  for (UInt i = 0; i < points.size(); ++i) {
+    this->start = points[i];
+    for (UInt f = 0; f < fields.size(); ++f) {
+      this->field_name = fields[f];
+      Dumper::dump();
     }
   }
-  writer.finish();
-}
-
-/* -------------------------------------------------------------------------- */
-void PointsDumper::writeStagedBinary() {
-
-  if (staged_values.empty())
-    return;
-
-  const UInt nb_points = points.size();
-  const UInt nb_fields = fields.size();
-
-  ChunkWriter writer(*this);
-  for (UInt p = 0; p < nb_points; ++p) {
-    for (UInt f = 0; f < nb_fields; ++f) {
-      const std::size_t field_bytes = staged_size[f]*sizeof(Real);
-      char * position = writer.reserve(field_bytes);
-      std::memcpy(position, stagedValues(p, f), field_bytes);
-      writer.commit(position + field_bytes);
-    }
-  }
-  writer.finish();
 }
 
 /* -------------------------------------------------------------------------- */

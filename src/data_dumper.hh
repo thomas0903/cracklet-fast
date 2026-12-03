@@ -42,12 +42,10 @@
 #include <typeinfo>
 #include <vector>
 #include <map>
-#include <string>
 #include <clocale>
 #include <cstdio>
 #include <cstring>
 #include <locale>
-#include <type_traits>
 #if __has_include(<charconv>)
 #include <charconv>
 #endif
@@ -139,14 +137,10 @@ public:
 
 protected:
   // Output current state of registered data of type Bed
-  // (kept because it is part of upstream's API; dump() no longer calls it)
   template<class Bed>
   inline void dump();
-  // Call action(data) where data is the registered field, typed as
-  // CrackProfile, std::vector<Real> or std::vector<UInt> depending on the field
-  template<class Action>
-  inline void forFieldData(DataFields field, Action && action);
 
+private:
   // Collects the bytes of a dump in output_buffer and writes them to file in
   // pieces of output_chunk_size bytes: a few write calls per dump instead of
   // one stream operation per value, in memory that does not grow with the field
@@ -168,10 +162,6 @@ protected:
   };
   static constexpr std::size_t output_chunk_size = 1 << 16;
 
-private:
-  // Output the selected part (ratio, stride, start) of data
-  template<class Bed>
-  inline void dumpValues(const Bed & data);
   // Dumping methods for OutputFormat _text
   template<class Bed>
   inline void dump_text(Bed & data, UInt size);
@@ -223,22 +213,10 @@ public:
   // Output current state of registered data
   void dump();
 
-  // Write the size values of point start of data, as text or as Real binary.
-  // Kept because they are part of upstream's API; dump() no longer calls them.
   template<class Bed>
   inline void dump_text(Bed & data, UInt size);
   template<class Bed>
   inline void dump_binary(Bed & data, UInt size);
-
-private:
-  // Write the values gathered in staged_values in the order of the output
-  // file: point after point, and for each point field after field
-  void writeStagedText();
-  void writeStagedBinary();
-  // The staged values of field f at the p-th point. For a field without
-  // values at the end of the list, this is the end of staged_values, an
-  // address that staged_values[] must not be used to form.
-  inline const Real * stagedValues(UInt p, UInt f) const;
   
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */
@@ -250,15 +228,7 @@ private:
   std::vector<DataFields> fields;
   //Number of interface points, which divides the size of every field
   UInt nb_elements;
-  //Values of the current dump grouped by field: the values of field f at the
-  //p-th point start at staged_offset[f]+p*staged_size[f]
-  std::vector<Real> staged_values;
-  //Number of values per point of each field (1 for scalars, 3 for vectors)
-  std::vector<UInt> staged_size;
-  //Position of the first value of each field in staged_values
-  std::vector<std::size_t> staged_offset;
-  //Whether each field holds integers (printed without exponent in text files)
-  std::vector<bool> staged_is_integer;
+  friend class Dumper;
 };
 
 /* -------------------------------------------------------------------------- */
