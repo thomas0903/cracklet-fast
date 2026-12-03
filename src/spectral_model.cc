@@ -142,6 +142,51 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
   }
 }
 
+// Name of the file of the pre-computed kernel H11, H22 or K12 of a half-space
+// of Poisson ratio nu: nu_.35_h11.dat for nu = 0.35. The bottom side of a
+// model with two different materials reads the files with a "b" before the
+// extension (nu_.35_h11b.dat), as upstream.
+std::string kernelFileName(Real nu, ModalConvolutionEngine::Kernel kernel, UInt side,
+                           bool same_materials) {
+
+  const char * kernel_name = (kernel == ModalConvolutionEngine::_h11) ? "h11"
+    : (kernel == ModalConvolutionEngine::_h22) ? "h22" : "k12";
+  UInt nu_digits = (UInt)(nu*1000);
+  nu_digits = 0.1*(nu_digits+1);
+
+  std::ostringstream name;
+  name << "nu_." << nu_digits << "_" << kernel_name;
+  if (side == 1 && !same_materials)
+    name << "b";
+  name << ".dat";
+  return name.str();
+}
+
+// Reads the kernel files of one side and checks that they are those of its
+// Poisson ratio nu. If table is not null, gives it their kernels and H33.
+void loadKernelFunctors(Real nu, UInt side, bool same_materials, PreintegratedKernels * table) {
+
+  using Engine = ModalConvolutionEngine;
+  for (Engine::Kernel kernel : {Engine::_h11, Engine::_h22, Engine::_h12}) {
+    const std::string file_name = kernelFileName(nu, kernel, side, same_materials);
+    auto functor = std::make_unique<ConvolutionManager::KernelFunctor>();
+    const Real nu_of_file = functor->loadKernelFromFile(file_name);
+
+    if (fabs(nu_of_file - nu) > 1e-4) {
+      std::stringstream err;
+      err << "WARNING !!! nu read from " << file_name
+          << " is not consistent with the input parameters"
+          << std::endl;
+      cRacklet::error(err);
+    }
+    std::cout << "Convolution kernel correctly loaded from " << file_name << std::endl;
+    if (table)
+      table->setFunctor(kernel, std::move(functor));
+  }
+  if (table)
+    table->setFunctor(Engine::_h33, std::make_unique<ConvolutionManager::H_33>());
+}
+
 } // namespace
 
 /* -------------------------------------------------------------------------- */
@@ -256,7 +301,7 @@ void SpectralModel::initModel(Real reset_beta, bool blank) {
   
   this->nb_kernels = 4;
 
-  initConvolutionManagers(blank);
+  initConvolutionEngines(blank);
 
   if(!blank) {
     registerModelFields();
@@ -304,43 +349,30 @@ void SpectralModel::resetStableTimeStep(Real new_beta) {
 }
 
 /* -------------------------------------------------------------------------- */
-void SpectralModel::initConvolutionManagers(bool blank){
+void SpectralModel::initConvolutionEngines(bool blank) {
 
-  std::stringstream nuk;
-  UInt nu_int;
-  std::string name1 = "nu_.";
-  std::vector<std::string> name3((nb_kernels-1)*2);;
-  name3 = {"_h11.dat","_h11b.dat","_h22.dat","_h22b.dat","_k12.dat","_k12b.dat",};
-
-  // Check if the materials are the same on top and bottom, and if so only one occurence of the kernel is required
-  
-  if((nu[0] == nu[1])&&(mu[0]==mu[1])){
-      name3 = {"_h11.dat","_h11.dat","_h22.dat","_h22.dat","_k12.dat","_k12.dat",};
-    }
-
-  std::string name2;
- 
-  std::vector<Real> kside = {1, ksi};
+  const UInt nb_modes = total_nele_fft-1;
+  const bool same_materials = (nu[0] == nu[1]) && (mu[0] == mu[1]);
+  // Modal number of a mode of wavenumber q on each side: q, then q/ksi
+  const std::vector<Real> kside = {1, ksi};
   std::vector<Real> mod_numb[2];
   std::vector<UInt> history_lengths[2];
   std::shared_ptr<PreintegratedKernels> kernels[2];
-  Real nu_f;
   Idx size = 0; // memory in bytes
 
   // Direction of the wavevector of each mode (see ModalConvolutionEngine)
-  cos_angle.assign(total_nele_fft-1, 1.);
-  sin_angle.assign(total_nele_fft-1, 0.);
+  cos_angle.assign(nb_modes, 1.);
+  sin_angle.assign(nb_modes, 0.);
   if (interface_dim==2) {
-    for (UInt m = 0; m < total_nele_fft-1; ++m) {
+    for (UInt m = 0; m < nb_modes; ++m) {
       cos_angle[m] = kk[m]/q00[m];
       sin_angle[m] = mm[m]/q00[m];
     }
   }
 
   for (UInt side = 0; side < 2; ++side) {
-    mod_numb[side].resize(total_nele_fft-1);
-    
-    for (UInt m = 0; m < total_nele_fft-1; ++m) {
+    mod_numb[side].resize(nb_modes);
+    for (UInt m = 0; m < nb_modes; ++m) {
       mod_numb[side][m] = q00[m]/kside[side];
     }
 
@@ -348,7 +380,7 @@ void SpectralModel::initConvolutionManagers(bool blank){
                                                                     mod_numb[side]);
 
     // A homogeneous model has the same kernel rows on both sides: one table is enough
-    bool same_kernels_as_top = (side == 1) && (nu[0] == nu[1]) && (mu[0] == mu[1])
+    bool same_kernels_as_top = (side == 1) && same_materials
       && (mod_numb[1] == mod_numb[0]) && (history_lengths[1] == history_lengths[0]);
 
     if (same_kernels_as_top)
@@ -361,31 +393,11 @@ void SpectralModel::initConvolutionManagers(bool blank){
     }
     size += ModalConvolutionEngine::memoryInBytes(history_lengths[side]);
 
-    for (UInt i = 0; i < (nb_kernels-1); ++i) {
-      
-      nuk.seekp(std::ios_base::beg);
-      nu_int = (UInt)(nu[side]*1000);
-      nu_int = 0.1*(nu_int+1);
-      nuk << nu_int;
-      name2 = nuk.str();
-      std::string f90file = name1+name2+name3[2*i+side];
-      auto functor = std::make_unique<ConvolutionManager::KernelFunctor>();
-      nu_f = functor->loadKernelFromFile(f90file);
-      
-      if (fabs(nu_f - nu[side]) > 1e-4) { 
-	std::stringstream err;
-	err << "WARNING !!! nu read from " << f90file
-	    << " is not consistent with the input parameters"
-	    << std::endl;
-	cRacklet::error(err);
-      }
-      std::cout << "Convolution kernel correctly loaded from " << f90file << std::endl;
-      if (kernels[side] && !same_kernels_as_top)
-        kernels[side]->setFunctor(i, std::move(functor));
-    }
-    if (kernels[side] && !same_kernels_as_top)
-      kernels[side]->setFunctor(ModalConvolutionEngine::_h33,
-                                std::make_unique<ConvolutionManager::H_33>());
+    // The kernel files of each side are read also when the table of the top
+    // side is reused, and in a blank run (no table): the check of nu and the
+    // lines printed stay those of upstream
+    loadKernelFunctors(nu[side], side, same_materials,
+                       same_kernels_as_top ? nullptr : kernels[side].get());
 
     if (!blank) {
       ModalConvolutionEngine *& convolutions = (side == 0) ? convolutions_top : convolutions_bot;
@@ -393,7 +405,7 @@ void SpectralModel::initConvolutionManagers(bool blank){
                                                 cos_angle, sin_angle);
     }
   }
-  
+
   if(blank)
     std::cout << "Required memory size would be: " << size*1e-6 << " MB " << std::endl;
 }
