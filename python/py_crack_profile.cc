@@ -38,7 +38,13 @@ namespace cracklet {
     py::class_<CrackProfile>(mod, "CrackProfile")
       .def(py::init<>())
       .def(py::init<std::vector<UInt>,UInt>())
-      .def("__call__",[](CrackProfile&crack, int i){return crack[i];})
+      .def("__call__",[](CrackProfile&crack, int i){
+	  // operator[] takes an unsigned index: a negative one would read far
+	  // outside the profile, so it raises like one past the end
+	  if (i < 0 || (UInt)i >= crack.size())
+	    throw py::index_error("CrackProfile index " + std::to_string(i)
+				  + " is outside [0, " + std::to_string(crack.size()) + ")");
+	  return crack[i];})
       .def("__call__",[](CrackProfile&crack, py::array_t<UInt> idx){
 			py::buffer_info buf = idx.request();
 			auto profile = py::array_t<Real>(buf.size);
