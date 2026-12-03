@@ -189,6 +189,10 @@ The cohesive cases write top and bottom displacements and velocities, interface 
 
 `observables.txt` holds one row every `--log-every` steps (default: steps / 100) and after the last step. The first column is the number of completed steps, the others are printed with 17 significant digits so that a text round trip loses nothing. The header line names the columns. Depending on the case they include simulated time, crack tip position along a grid row (in elements), fracture and friction energy integrals, displacement jumps, strength and traction at a probe element, and the maximum velocity jump over the interface. The rate-and-state cases log the maximum and probe slip rates and the minimum, mean and probe state variable.
 
+### Adding a case or a result field
+
+A new case is a source file in `cases/` listed in `BENCHMARK_CASES` of `cases/CMakeLists.txt`, its name in `CASES` and its sizes in `TIERS` of `run.py`, and, where it needs them, entries in `CASE_ARGS` (extra arguments), `CASE_EXECUTABLE` (when it shares a program with another case) and `CASE_OUTPUTS` (binary files to keep from a dump run). A phase time the case measures itself goes on its `[bench]` line: `parse_bench_phases` reads it and the summary gets its median as `<name>_median`. Anything else measured for every run goes into `measure`, and a property of the machine or the build into `machine_info` or `build_info`. `compare.py` reads `results.json` by key, so a new key changes no verdict until `compare.py` uses it.
+
 ## compare.py
 
 ```sh

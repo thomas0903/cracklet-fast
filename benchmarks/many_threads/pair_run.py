@@ -36,11 +36,8 @@ import os
 import re
 import shlex
 import shutil
-import statistics
 import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -86,44 +83,17 @@ def allowed(field):
 
 
 def measure(cmd, cwd, env, log_path, timeout, numa_every):
-    """Wall time, peak RSS and CPU time of one run (os.wait4), as run.py measures."""
-    samples = []
-    with open(log_path, "wb") as log:
-        load = os.getloadavg()
-        started = now()
-        start = time.perf_counter()
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
-        done = threading.Event()
-
-        def sample():
-            while not done.wait(numa_every):
-                s = numa_resident(proc.pid)
-                if s:
-                    samples.append({"t_s": round(time.perf_counter() - start, 1), "mib": s})
-
-        sampler = threading.Thread(target=sample, daemon=True) if numa_every else None
-        if sampler:
-            sampler.start()
-        timer = threading.Timer(timeout, proc.kill)
-        timer.start()
-        _, status, rusage = os.wait4(proc.pid, 0)
-        wall = time.perf_counter() - start
-        done.set()
-        timer.cancel()
-    rc = os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status)
-    rec = {"wall_s": wall, "max_rss_mib": rusage.ru_maxrss / 1024, "user_s": rusage.ru_utime,
-           "sys_s": rusage.ru_stime, "returncode": rc, "loadavg_1min_before": load[0],
-           "loadavg_before": list(load), "started_utc": started,
-           "env": {k: v for k, v in env.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))}}
+    """One run measured by run.py's measure, with the load average and, every
+    numa_every seconds, the resident memory per NUMA node."""
+    load = os.getloadavg()
+    rec = harness.measure(cmd, cwd, env, log_path, timeout,
+                          sampler=numa_resident if numa_every else None, sample_every=numa_every)
+    rec["loadavg_before"] = list(load)
     if numa_every:
-        rec["numa_samples"] = samples
+        rec["numa_samples"] = [{"t_s": s["t_s"], "mib": s["value"]} for s in rec.pop("samples")]
     threads = int(env["OMP_NUM_THREADS"])
-    rec["cpu_check"] = harness.cpu_check(threads, rec["user_s"], rec["sys_s"], wall)
-    rec["phases"] = {}
-    match = harness.BENCH_LINE.findall(Path(log_path).read_text(errors="replace"))
-    for item in (match[-1].split() if match else []):
-        key, _, value = item.partition("=")
-        rec["phases"][key] = float(value)
+    rec["cpu_check"] = harness.cpu_check(threads, rec["user_s"], rec["sys_s"], rec["wall_s"])
+    rec["phases"] = harness.parse_bench_phases(log_path)
     return rec
 
 
@@ -212,21 +182,7 @@ def main():
     if args.dump:
         for label, _ in builds:
             rec, run_dir = execute(label, "dump", True)
-            dest = args.out / label / "dumps" / args.case / size / f"t{args.threads}"
-            shutil.rmtree(dest, ignore_errors=True)
-            dest.mkdir(parents=True)
-            for name in ("fields", "observables.txt", "case.json"):
-                if (run_dir / name).exists():
-                    shutil.move(str(run_dir / name), str(dest / name))
-            dtypes = {f.name: dt for pat, dt in harness.CASE_OUTPUTS.get(args.case, {}).items()
-                      for f in run_dir.glob(pat)}
-            if dtypes:
-                (dest / "outputs").mkdir()
-                for name in dtypes:
-                    shutil.move(str(run_dir / name), str(dest / "outputs" / name))
-                (dest / "outputs" / "dtypes.json").write_text(json.dumps(dtypes, indent=1) + "\n")
-            shutil.rmtree(run_dir)
-            rec["dir"] = str(dest.relative_to(args.out / label))
+            harness.keep_dump(rec, run_dir, args.out / label)
             results[label]["dumps"].append(rec)
             write(label)
 
