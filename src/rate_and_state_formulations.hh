@@ -112,16 +112,22 @@ struct HybridStateEvolution : public StateEvolution {
      getStableState      the state at which the friction balances a traction
    The Newton iterations on the slip rate keep the state fixed, so they
    compute stateLog once per solve and call the two others in every
-   iteration. operator() is built from stateLog and frictionAtStateLog and
-   is final: a formulation that overrides operator() and getTangent, as
-   upstream's formulations did, would not be used by the solver, and the
-   final makes that a compile error. */
+   iteration. operator() and getTangent, the friction coefficient and its
+   derivative from the state itself, are built from these methods and are
+   final: a formulation that overrides them, as upstream's formulations did,
+   would not be used by the solver, and the final makes that a compile
+   error. Callers of operator() and getTangent get the same values as
+   before. */
 struct RandSFormulation {
   RandSFormulation(){};
   virtual ~RandSFormulation(){};
   virtual inline Real operator()(Real rate, Real state, Real a, Real b, Real D,
 				 Real f0, Real rate_st, Real state_st) final {
     return frictionAtStateLog(rate, stateLog(state, state_st), a, b, f0, rate_st);
+  }
+  virtual inline Real getTangent(Real rate, Real state, Real a, Real b, Real D,
+				 Real f0, Real rate_st, Real state_st) final {
+    return tangentAtStateLog(rate, stateLog(state, state_st), a, b, f0, rate_st);
   }
   virtual inline Real stateLog(Real state, Real state_st){
     return log(1+state/state_st);
