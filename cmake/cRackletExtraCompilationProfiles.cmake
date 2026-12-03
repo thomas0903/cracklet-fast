@@ -29,9 +29,11 @@ endif()
 # directory, not in the cache. They apply to cRacklet's own targets (the
 # library, the Python module, the tests and the examples), a value given with
 # -DCMAKE_CXX_FLAGS_<CONFIG> is kept, and a parent project that adds cRacklet
-# with add_subdirectory keeps its own flags. The release flags below replace
-# CMake's default; the flags appended with _cracklet_append_cxx_flag are added
-# to any value.
+# with add_subdirectory keeps its own flags. The cache entries
+# CMAKE_CXX_FLAGS_<CONFIG>, which ccmake shows, are therefore not what
+# cRacklet compiles with; CRACKLET_CXX_FLAGS_<CONFIG> records that, below.
+# The release flags below replace CMake's default; the flags appended with
+# _cracklet_append_cxx_flag are added to any value.
 macro(_cracklet_append_cxx_flag config flag)
   if(NOT " ${CMAKE_CXX_FLAGS_${config}} " MATCHES " ${flag} ")
     string(STRIP "${CMAKE_CXX_FLAGS_${config}} ${flag}" CMAKE_CXX_FLAGS_${config})
@@ -57,6 +59,13 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clan
   _cracklet_append_cxx_flag(DEBUG -ggdb3)
   _cracklet_append_cxx_flag(RELWITHDEBINFO -ggdb3)
 endif()
+
+# The flags cRacklet's targets use, for tools that read the cache, such as
+# benchmarks/run.py.
+foreach(_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+  set(CRACKLET_CXX_FLAGS_${_config} "${CMAKE_CXX_FLAGS_${_config}}" CACHE INTERNAL
+    "C++ flags of cRacklet's targets in the ${_config} configuration")
+endforeach()
 
 function(declare_compilation_profile name)
   include(CMakeParseArguments)
