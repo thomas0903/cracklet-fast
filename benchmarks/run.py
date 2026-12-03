@@ -696,7 +696,9 @@ def parse_arguments():
                    help="continue an interrupted run in --out: run what is missing or failed; earlier "
                         "failures stay in the results")
     p.add_argument("--dry-run", action="store_true", help="print the matrix and exit")
-    return p.parse_args()
+    args = p.parse_args()
+    args.reps_top = max(args.reps, args.reps_top)
+    return args
 
 
 def build_matrix(args):
@@ -713,24 +715,24 @@ def build_matrix(args):
     if unknown:
         sys.exit(f"run.py: cases not in tier {tier_name}: {', '.join(unknown)}")
     cpus = usable_cpus()
-    threads = parse_int_list(args.threads) if args.threads else [t for t in DEFAULT_THREADS if t <= cpus]
-    reps_top = max(args.reps, args.reps_top)
+    # A thread count given twice (--threads 1,1,4) runs once; the order is kept.
+    threads = (list(dict.fromkeys(parse_int_list(args.threads))) if args.threads
+               else [t for t in DEFAULT_THREADS if t <= cpus])
     configs = []
     for case in cases:
         for nx, nz, steps, *only in tier[case]:
             run_threads = ([t for t in only[0] if t <= cpus and (not args.threads or t in threads)]
                            if only else threads)
             if run_threads:
-                reps = {t: reps_top if t == max(run_threads) else args.reps for t in run_threads}
+                reps = {t: args.reps_top if t == max(run_threads) else args.reps for t in run_threads}
                 configs.append(Config(case, nx, nz, steps, reps,
                                       select_dump_threads(args.dump_threads, run_threads)))
     return tier_name, threads, configs
 
 
 def print_matrix(tier_name, configs, args):
-    reps_top = max(args.reps, args.reps_top)
     nb_runs = sum(sum(c.reps.values()) + len(c.dump_threads) for c in configs)
-    print(f"tier {tier_name}: {len(configs)} case sizes, {args.reps} reps ({reps_top} at the highest "
+    print(f"tier {tier_name}: {len(configs)} case sizes, {args.reps} reps ({args.reps_top} at the highest "
           f"thread count), {nb_runs} runs")
     for c in configs:
         print(f"  {c.case:22s} {c.size:16s} threads {c.threads}, dumps at {c.dump_threads or 'none'}")
@@ -762,7 +764,7 @@ def new_session(args, threads, case_dir):
         "build": build_info(case_dir),
         "harness": git_info(Path(__file__).resolve().parent),
         "settings": {
-            "threads": threads, "reps": args.reps, "reps_top": max(args.reps, args.reps_top),
+            "threads": threads, "reps": args.reps, "reps_top": args.reps_top,
             "dump_threads": args.dump_threads,
             "exclusive_prefix": bool(args.exclusive_prefix), "shared_prefix": bool(args.shared_prefix),
             "omp_env": {k: v for k, v in os.environ.items() if k.startswith(OPENMP_ENV_PREFIXES)
@@ -796,7 +798,7 @@ def resume_results(results, previous, session, args, out):
     for key in ("label", "created_utc", "machine", "build", "harness", "settings"):
         results[key] = previous.get(key, results[key])
     results["settings"]["reps"] = max(args.reps, results["settings"].get("reps", 0))
-    results["settings"]["reps_top"] = max(max(args.reps, args.reps_top), results["settings"].get("reps_top", 0))
+    results["settings"]["reps_top"] = max(args.reps_top, results["settings"].get("reps_top", 0))
     results["sessions"] = previous.get("sessions") or [{
         "session": f"session-{previous.get('created_utc')}", "started_utc": previous.get("created_utc"),
         "ended_utc": previous.get("resumed_utc"), "machine": previous["machine"],
