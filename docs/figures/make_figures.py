@@ -87,18 +87,23 @@ THEMES = (LIGHT, DARK)
 # ---------------------------------------------------------------- data ----
 
 # Columns that hold names; every other cell is a number (or empty).
-TEXT_COLUMNS = {"case", "dim", "group", "tier", "grid", "binding", "run", "variant", "stage", "fork_commit"}
+TEXT_COLUMNS = {"case", "dim", "group", "tier", "grid", "binding", "run", "variant", "stage", "fork_commit",
+                "kind", "label", "exact", "law", "label_ha"}
 
 
 def read_csv(name):
-    """Rows of data/<name>.csv, with the numeric cells converted to numbers."""
+    """Rows of data/<name>.csv, with the numeric cells converted to numbers.
+
+    Lines starting with "#" are comments (a file of estimates says so there).
+    """
     def convert(column, value):
         if column in TEXT_COLUMNS or value == "":
             return value
         return int(value) if value.isdigit() else float(value)
 
     with open(DATA / f"{name}.csv", newline="") as fh:
-        return [{k: convert(k, v) for k, v in row.items()} for row in csv.DictReader(fh)]
+        lines = (line for line in fh if not line.startswith("#"))
+        return [{k: convert(k, v) for k, v in row.items()} for row in csv.DictReader(lines)]
 
 
 def grid_points(grid):
@@ -636,6 +641,121 @@ def fig_speedup_progress(data, theme):
     return fig
 
 
+# The two figures of docs/further-improvements.md draw estimates from desk
+# studies, not measurements; their data files say so in their first lines.
+IMPROVEMENT_GROUPS = {  # group in the data file: (legend label, index into Theme.series)
+    "in progress": ("ready or in progress", 0),
+    "small exact": ("small exact change", 2),
+    "settings": ("setting, no code", 3),
+    "approximation": ("approximation", 1),
+    "hardware": ("other hardware", 4),
+}
+WORKING_DAYS = {"4 hours": 0.5, "1 week": 5, "1 month": 21, "6 months": 126}
+
+
+def time_saved(speedup_factor):
+    """Share of the run time a speedup saves: 1.25x saves 20%, 2x 50%, 10x 90%."""
+    return 1 - 1 / speedup_factor
+
+
+def fig_improvements_effort(data, theme):
+    rows = data["further-improvements"]
+    title = "One engine for identical materials gains most for its effort; larger factors need months or GPUs"
+    subtitle = ("Estimates, not measurements. Effort: one person without AI. Marker at the middle of "
+                "each range, lines across the ranges. Filled: same results up to roundoff; open: results change.")
+    fig, axes = new_figure(theme, title, subtitle, height=9.4, nrows=2, legend_rows=3.6, left=0.8,
+                           right=0.4, hspace=0.32)
+    panels = {"speed": axes[0], "memory": axes[1]}
+    for row in rows:
+        ax = panels[row["kind"]]
+        color = theme.series[IMPROVEMENT_GROUPS[row["group"]][1]]
+        exact = row["exact"] == "yes"
+        to_y = time_saved if row["kind"] == "speed" else (lambda gb: gb)
+        x_lo, x_hi = row["effort_lo"], row["effort_hi"]
+        y_lo, y_hi = to_y(row["gain_lo"]), to_y(row["gain_hi"])
+        x, y = (x_lo * x_hi) ** 0.5, (y_lo + y_hi) / 2  # middle of a range on each axis's own scale
+        ax.plot([x_lo, x_hi], [y, y], color=color, alpha=0.5, linewidth=1.6, solid_capstyle="round", zorder=2)
+        ax.plot([x, x], [y_lo, y_hi], color=color, alpha=0.5, linewidth=1.6, solid_capstyle="round", zorder=2)
+        ax.plot([x], [y], marker="o", markersize=7.5, linestyle="none", color=color,
+                markerfacecolor=color if exact else theme.surface,
+                markeredgecolor=theme.surface if exact else color,
+                markeredgewidth=1.4 if exact else 1.8, zorder=3)
+        ax.annotate(row["label"], xy=(x, y), xytext=(row["label_dx"], row["label_dy"]),
+                    textcoords="offset points", ha=row["label_ha"], va="center", fontsize=8.5,
+                    color=theme.ink, zorder=4)
+    speed, memory = axes
+    factors = [1, 1.25, 1.5, 2, 4, 10, 50]
+    speed.set_ylim(-0.03, 1.0)
+    speed.yaxis.set_major_locator(FixedLocator([time_saved(f) for f in factors]))
+    speed.set_yticklabels([f"{f:g}x" for f in factors])
+    speed.set_ylabel("Speedup (spaced by time saved)")
+    speed.set_title("Speed of a production run at 4096x4096, 32 to 64 threads", loc="left",
+                    fontsize=9.5, color=theme.muted, pad=4)
+    memory.set_ylim(0, 240)
+    memory.yaxis.set_major_locator(FixedLocator(range(0, 241, 50)))
+    memory.set_ylabel("Memory saved (GB)")
+    memory.set_title("Memory saved at 4096x4096, from about 283 GB today", loc="left",
+                     fontsize=9.5, color=theme.muted, pad=4)
+    for ax in axes:
+        horizontal_grid(ax, theme)
+        ax.set_xscale("log")
+        ax.set_xlim(0.2, 170)
+        ax.xaxis.set_major_locator(FixedLocator(list(WORKING_DAYS.values())))
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_xticklabels(list(WORKING_DAYS))
+    memory.set_xlabel("Effort, one person without AI (log scale)")
+    handles = [swatch(label, theme.series[i]) for label, i in IMPROVEMENT_GROUPS.values()]
+    handles += [Line2D([], [], linestyle="none", marker="o", markersize=7, color=theme.muted,
+                       markeredgecolor=theme.surface, label="same results"),
+                Line2D([], [], linestyle="none", marker="o", markersize=7, color=theme.muted,
+                       markerfacecolor=theme.surface, markeredgewidth=1.6, label="results change")]
+    add_legend(fig, handles, ncol=2)
+    return fig
+
+
+def fig_memory_options_4096(data, theme):
+    rows = data["memory-options-4096"]
+    requests = [16, 32, 64]
+    smallest = requests[0] * GB_PER_CORE
+    exact_fits_smallest = any(r["gb_hi"] <= smallest for r in rows if r["exact"] == "yes")
+    title = ("With one engine both laws fit the 32-core request; "
+             + ("exact changes reach 16 cores too" if exact_fits_smallest
+                else "16 cores need an approximation"))
+    subtitle = (f"Estimated peak memory at 4096x4096 (only today's figure is extrapolated from measured runs), "
+                f"against what 16, 32 or 64 cores give at {GB_PER_CORE} GB per core.")
+    fig, (ax,) = new_figure(theme, title, subtitle, height=5.9, legend_rows=2.4, left=2.2, right=0.2)
+    for y, row in enumerate(rows):
+        color = (theme.upstream if row["label"] == "today"
+                 else theme.fork if row["exact"] == "yes" else theme.series[1])
+        middle = (row["gb_lo"] + row["gb_hi"]) / 2
+        ax.barh(y, middle, height=0.6, color=color, zorder=2)
+        if row["gb_hi"] - row["gb_lo"] > 10:
+            ax.plot([row["gb_lo"], row["gb_hi"]], [y, y], color=theme.ink, linewidth=1.2, zorder=3)
+        if row["gb_hi"] > row["gb_lo"]:
+            text = f"{row['gb_lo']:.0f} to {row['gb_hi']:.0f} GB"
+        else:
+            text = f"about {middle:.0f} GB"
+        ax.annotate(text, xy=(row["gb_hi"], y), xytext=(4, 0), textcoords="offset points",
+                    va="center", ha="left", fontsize=9, color=theme.ink)
+    for cores in requests:
+        gb = cores * GB_PER_CORE
+        ax.axvline(gb, color=theme.muted, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
+        ax.annotate(f"{cores} cores\n{gb} GB", xy=(gb, 1), xycoords=("data", "axes fraction"),
+                    xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
+                    fontsize=9, color=theme.muted)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([r["label"] + (f"\n({r['law']} only)" if r["law"] else "") for r in rows],
+                       color=theme.ink, fontsize=9.5)
+    ax.tick_params(axis="y", length=0)
+    ax.set_ylim(len(rows) - 0.5, -0.5)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlim(0, requests[-1] * GB_PER_CORE * 1.04)
+    ax.set_xlabel("Peak memory (GB, estimated)")
+    add_legend(fig, [swatch("today", theme.upstream), swatch("same results", theme.fork),
+                     swatch("results change", theme.series[1])], ncol=3)
+    return fig
+
+
 FIGURES = {
     "speedup-production-3d": fig_speedup_production_3d,
     "speedup-other-3d": fig_speedup_other_3d,
@@ -649,6 +769,8 @@ FIGURES = {
     "epyc9654-scaling": fig_epyc9654_scaling,
     "epyc9654-huge-pages": fig_epyc9654_huge_pages,
     "speedup-progress": fig_speedup_progress,
+    "improvements-effort": fig_improvements_effort,
+    "memory-options-4096": fig_memory_options_4096,
 }
 
 
