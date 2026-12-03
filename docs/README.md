@@ -29,6 +29,8 @@ Compatibility: the same C++ API, Python module, output files and restart files, 
 
 [benchmarks.md](benchmarks.md) has the figures for every case, the method and the limits; [benchmark-tables.md](benchmark-tables.md) has every number behind them.
 
+New to the code? [how-it-got-faster.md](how-it-got-faster.md) explains in plain words what made the fork faster and why the results stay the same.
+
 ## How the work was organised
 
 | Document | Contents |
