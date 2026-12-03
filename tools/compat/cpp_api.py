@@ -18,6 +18,8 @@ Commands:
   probe SNAPSHOT [-o FILE]  write a C++ file that compiles only if every entry
                             of SNAPSHOT is still declared with the same
                             signature (tests/compat/api_surface_probe.cc)
+  sizes SNAPSHOT [-o FILE]  write a program that prints the size of every
+                            class, to compare the ABI of two builds
 
 The dump uses libclang (pip install libclang). The probe needs nothing but
 a C++17 compiler, so the test that compiles it runs everywhere.
@@ -26,18 +28,34 @@ How the snapshot of upstream was made (commit 64520a3):
 
   git worktree add /tmp/upstream 64520a3cec59c8c3db0bd5d5636395d969005c71
   python3 tools/compat/cpp_api.py dump /tmp/upstream \\
+      --source-label "upstream cRacklet 64520a3cec59c8c3db0bd5d5636395d969005c71" \\
       -o tests/compat/upstream_cpp_api.txt
   python3 tools/compat/cpp_api.py probe tests/compat/upstream_cpp_api.txt \\
       -o tests/compat/api_surface_probe.cc
+
+A dump is one JSON object per declaration. The keys every entry has are kind,
+scope, name and file; the other keys depend on the kind (see function_entry()
+and the add_* methods of ApiCollector). After a libclang upgrade, compare a dump of upstream
+with tests/compat/upstream_cpp_api.txt: a difference points at the function
+that reads that kind of declaration.
 """
 
 import argparse
+import glob
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+
+# The bindings are needed by dump and check only. Without them, check reports
+# the test as skipped instead of failing.
+try:
+    import clang.cindex as cindex
+    from clang.cindex import AccessSpecifier, CursorKind
+except ImportError:
+    cindex = None
 
 # Headers that pull in all the others (directly or through their own
 # includes). The dump checks that every public header was reached.
@@ -59,12 +77,13 @@ TOP_HEADERS = [
 # Template arguments used to check member function templates that have no
 # explicit specialization in the headers. Each listed instantiation must
 # keep compiling.
+DUMPED_TYPES = [["CrackProfile"], ["std::vector<Real>"], ["std::vector<UInt>"]]
 TEMPLATE_ARGS = {
-    "Dumper::dump": [["CrackProfile"], ["std::vector<Real>"], ["std::vector<UInt>"]],
-    "Dumper::dump_text": [["CrackProfile"], ["std::vector<Real>"], ["std::vector<UInt>"]],
-    "Dumper::dump_binary": [["CrackProfile"], ["std::vector<Real>"], ["std::vector<UInt>"]],
-    "PointsDumper::dump_text": [["CrackProfile"], ["std::vector<Real>"], ["std::vector<UInt>"]],
-    "PointsDumper::dump_binary": [["CrackProfile"], ["std::vector<Real>"], ["std::vector<UInt>"]],
+    "Dumper::dump": DUMPED_TYPES,
+    "Dumper::dump_text": DUMPED_TYPES,
+    "Dumper::dump_binary": DUMPED_TYPES,
+    "PointsDumper::dump_text": DUMPED_TYPES,
+    "PointsDumper::dump_binary": DUMPED_TYPES,
     "cRacklet::is_equal": [["Real"]],
     "cRacklet::is_negative": [["Real"]],
     "operator<<": [["Real"]],
@@ -79,23 +98,70 @@ CLASS_TEMPLATE_ARGS = {
                    "_regularized_weakening_rate_and_state"],
 }
 
+# The libclang of the pip package is older than the C++ headers of recent
+# macOS SDKs; Apple's own libclang matches them.
+APPLE_LIBCLANG = [
+    "/Library/Developer/CommandLineTools/usr/lib/libclang.dylib",
+    "/Applications/Xcode.app/Contents/Developer/Toolchains/"
+    "XcodeDefault.xctoolchain/usr/lib/libclang.dylib",
+]
+
+# Kinds of entries that describe a function. They share the keys written by
+# function_entry() and are told apart by their parameter types.
+FUNCTION_KINDS = ("method", "constructor", "function", "method_template",
+                  "function_template", "method_specialization")
+
+# Spellings of standard library types that differ between libstdc++ and libc++
+# or carry the default template arguments, replaced by the plain name.
+STD_TYPE_NAMES = [
+    ("std::basic_string<char>", "std::string"),
+    ("std::basic_ifstream<char>", "std::ifstream"),
+    ("std::basic_fstream<char>", "std::fstream"),
+    ("std::basic_ofstream<char>", "std::ofstream"),
+    ("std::basic_ostream<char>", "std::ostream"),
+    ("std::basic_istream<char>", "std::istream"),
+    ("std::basic_stringstream<char>", "std::stringstream"),
+    ("std::basic_ostringstream<char>", "std::ostringstream"),
+]
+
+
+def is_class_scope(scope):
+    """True for the scope of a class member. Namespace scopes start with
+    cRacklet; the empty scope is the global namespace."""
+    return bool(scope) and not scope.startswith("cRacklet")
+
+
+def qualified(entry):
+    """The qualified name of an entry, as written in C++."""
+    return (entry["scope"] + "::" if entry.get("scope") else "") + entry["name"]
+
+
+def write_output(text, path):
+    """Write text to the file at path, or to stdout if path is None."""
+    if path is None:
+        sys.stdout.write(text)
+    else:
+        with open(path, "w") as f:
+            f.write(text)
+
 
 # --------------------------------------------------------------------------
 # Dump
 # --------------------------------------------------------------------------
 def public_headers(src_dir):
     """The CRACKLET_LIBRARY_PUBLIC_HDRS list of src/CMakeLists.txt."""
-    text = open(os.path.join(src_dir, "src", "CMakeLists.txt")).read()
+    with open(os.path.join(src_dir, "src", "CMakeLists.txt")) as f:
+        text = f.read()
     match = re.search(r"set\(CRACKLET_LIBRARY_PUBLIC_HDRS(.*?)\)", text, re.S)
     return sorted(match.group(1).split())
 
 
 def include_flags():
-    """Include directories for FFTW and GSL headers."""
+    """Include directories for FFTW and GSL headers: those listed in
+    CRACKLET_COMPAT_INCLUDES, then the usual Homebrew and /usr/local ones."""
     flags = []
-    for var in ("CRACKLET_COMPAT_INCLUDES",):
-        if os.environ.get(var):
-            flags += ["-I" + d for d in os.environ[var].split(os.pathsep)]
+    if os.environ.get("CRACKLET_COMPAT_INCLUDES"):
+        flags += ["-I" + d for d in os.environ["CRACKLET_COMPAT_INCLUDES"].split(os.pathsep)]
     for prefix in ("/opt/homebrew/include", "/usr/local/include"):
         if os.path.isdir(prefix):
             flags.append("-I" + prefix)
@@ -117,10 +183,8 @@ def system_include_flags():
         elif line.startswith("End of search list"):
             inside = False
         elif inside:
-            path = line.strip().replace(" (framework directory)", "")
-            if path.endswith("(framework directory)"):
-                continue
-            flags += ["-isystem", path]
+            # Apple's compiler marks framework directories with a suffix.
+            flags += ["-isystem", line.strip().replace(" (framework directory)", "")]
     return flags
 
 
@@ -131,330 +195,433 @@ def norm_type(spelling):
     s = re.sub(r"\bstd::(__1|__cxx11|__debug)::", "std::", s)
     s = re.sub(r",\s*std::allocator<[^<>]*(<[^<>]*>)?[^<>]*>", "", s)
     s = re.sub(r",\s*std::char_traits<char>", "", s)
-    s = s.replace("std::basic_string<char>", "std::string")
-    s = s.replace("std::basic_ifstream<char>", "std::ifstream")
-    s = s.replace("std::basic_fstream<char>", "std::fstream")
-    s = s.replace("std::basic_ofstream<char>", "std::ofstream")
-    s = s.replace("std::basic_ostream<char>", "std::ostream")
-    s = s.replace("std::basic_istream<char>", "std::istream")
-    s = s.replace("std::basic_stringstream<char>", "std::stringstream")
-    s = s.replace("std::basic_ostringstream<char>", "std::ostringstream")
+    for long_name, short_name in STD_TYPE_NAMES:
+        s = s.replace(long_name, short_name)
     s = re.sub(r"\s+", " ", s).strip()
     s = s.replace(" *", "*").replace(" &", "&")
     return s
 
 
-def dump(src_dir):
-    import clang.cindex as ci
-    from clang.cindex import CursorKind as K, AccessSpecifier as A
-    libclang = os.environ.get("CRACKLET_LIBCLANG")
-    if not libclang and sys.platform == "darwin":
-        # The libclang of the pip package is older than the C++ headers of
-        # recent macOS SDKs; Apple's own libclang matches them.
-        for candidate in ("/Library/Developer/CommandLineTools/usr/lib/libclang.dylib",
-                          "/Applications/Xcode.app/Contents/Developer/Toolchains/"
-                          "XcodeDefault.xctoolchain/usr/lib/libclang.dylib"):
-            if os.path.exists(candidate):
-                libclang = candidate
-                break
-    if libclang:
-        ci.Config.set_library_file(libclang)
-    else:
-        try:
-            ci.conf.lib
-        except Exception:
-            # Distribution packages of the bindings (python3-clang) may not
-            # find the shared library by its plain name
-            import glob
-            candidates = sorted(glob.glob("/usr/lib/llvm-*/lib/libclang.so*") +
-                                glob.glob("/usr/lib/*/libclang-*.so*"), reverse=True)
-            if not candidates:
-                raise
-            ci.Config.set_library_file(candidates[0])
+def load_libclang():
+    """Point the bindings at a libclang that parses the system headers: the
+    one named by CRACKLET_LIBCLANG, Apple's on macOS, or the default one."""
+    library = os.environ.get("CRACKLET_LIBCLANG")
+    if not library and sys.platform == "darwin":
+        library = next((path for path in APPLE_LIBCLANG if os.path.exists(path)), None)
+    if library:
+        cindex.Config.set_library_file(library)
+        return
+    try:
+        cindex.conf.lib
+    except Exception:
+        # Distribution packages of the bindings (python3-clang) may not
+        # find the shared library by its plain name
+        candidates = sorted(glob.glob("/usr/lib/llvm-*/lib/libclang.so*") +
+                            glob.glob("/usr/lib/*/libclang-*.so*"), reverse=True)
+        if not candidates:
+            raise
+        cindex.Config.set_library_file(candidates[0])
 
-    src = os.path.realpath(os.path.join(src_dir, "src"))
-    headers = public_headers(src_dir)
-    with tempfile.TemporaryDirectory() as tmp:
-        tu_file = os.path.join(tmp, "all_headers.cc")
-        with open(tu_file, "w") as f:
-            for h in TOP_HEADERS:
-                f.write('#include "%s"\n' % h)
-        args = ["-x", "c++", "-std=c++17", "-I" + src] + include_flags() + system_include_flags()
-        index = ci.Index.create()
-        tu = index.parse(tu_file, args=args)
-        errors = [d for d in tu.diagnostics if d.severity >= ci.Diagnostic.Error]
-        if errors:
-            for d in errors:
-                print(d, file=sys.stderr)
-            sys.exit("cpp_api.py: the headers do not parse, see above")
 
-        entries = []
-        seen_files = set()
+def parse_headers(src, work_dir):
+    """Parse one file that includes TOP_HEADERS. Exits if the headers do not
+    parse: a dump of a partial parse would report false removals."""
+    tu_file = os.path.join(work_dir, "all_headers.cc")
+    with open(tu_file, "w") as f:
+        for header in TOP_HEADERS:
+            f.write('#include "%s"\n' % header)
+    args = ["-x", "c++", "-std=c++17", "-I" + src] + include_flags() + system_include_flags()
+    tu = cindex.Index.create().parse(tu_file, args=args)
+    errors = [d for d in tu.diagnostics if d.severity >= cindex.Diagnostic.Error]
+    if errors:
+        for d in errors:
+            print(d, file=sys.stderr)
+        sys.exit("cpp_api.py: the headers do not parse, see above")
+    return tu
 
-        def in_public_header(c):
-            loc = c.location
-            if loc.file is None:
-                return False
-            path = os.path.realpath(loc.file.name)
-            if os.path.dirname(path) != src:
-                return False
-            name = os.path.basename(path)
-            if name in headers:
-                seen_files.add(name)
+
+def access_of(cursor):
+    """public, protected or private. Declarations outside a class count as
+    public."""
+    return {AccessSpecifier.PUBLIC: "public", AccessSpecifier.PROTECTED: "protected",
+            AccessSpecifier.PRIVATE: "private"}.get(cursor.access_specifier, "public")
+
+
+def file_of(cursor):
+    return os.path.basename(cursor.location.file.name)
+
+
+def qualified_name(cursor):
+    """Qualified name of a declaration, from its semantic parents."""
+    parts = []
+    while cursor is not None and cursor.kind != CursorKind.TRANSLATION_UNIT:
+        parts.append(cursor.spelling)
+        cursor = cursor.semantic_parent
+    return "::".join(reversed(parts))
+
+
+def tokens_of(cursor):
+    return [t.spelling for t in cursor.get_tokens()]
+
+
+def declared_in_class(cursor):
+    """True for a member written outside its class (an out-of-line
+    definition or specialization), which the class visit already covers."""
+    parent = cursor.semantic_parent
+    return parent is not None and parent.kind in (CursorKind.CLASS_DECL, CursorKind.STRUCT_DECL,
+                                                  CursorKind.CLASS_TEMPLATE)
+
+
+def parameters_of(cursor):
+    return [child for child in cursor.get_children() if child.kind == CursorKind.PARM_DECL]
+
+
+def default_argument(parameter):
+    """The default argument of a parameter as written, or None."""
+    tokens = tokens_of(parameter)
+    return " ".join(tokens[tokens.index("=") + 1:]) if "=" in tokens else None
+
+
+def template_params(cursor):
+    """Template parameters of a class or function template, as written in a
+    template<...> list."""
+    params = []
+    for child in cursor.get_children():
+        if child.kind == CursorKind.TEMPLATE_TYPE_PARAMETER:
+            params.append("class " + child.spelling)
+        elif child.kind == CursorKind.TEMPLATE_NON_TYPE_PARAMETER:
+            params.append(child.type.spelling + " " + child.spelling)
+    return params
+
+
+def type_fields(clang_type):
+    """The type of a data member, variable or typedef as written and in the
+    form that compares equal across standard libraries."""
+    return {"type": clang_type.spelling,
+            "type_canonical": norm_type(clang_type.get_canonical().spelling)}
+
+
+def function_entry(cursor, scope, kind):
+    """Entry of a function of any of the FUNCTION_KINDS. The canonical
+    parameter types identify an overload; the types as written and the
+    default arguments are what a user sees."""
+    params = parameters_of(cursor)
+    is_method = kind in ("method", "method_template")
+    entry = {
+        "kind": kind,
+        "scope": scope,
+        "name": cursor.spelling,
+        "access": access_of(cursor) if is_class_scope(scope) else "public",
+        "params": [p.type.spelling for p in params],
+        "params_canonical": [norm_type(p.type.get_canonical().spelling) for p in params],
+        "return": cursor.result_type.spelling,
+        "return_canonical": norm_type(cursor.result_type.get_canonical().spelling),
+        "const": cursor.is_const_method() if is_method else False,
+        "static": cursor.is_static_method() if is_method else False,
+        "virtual": cursor.is_virtual_method() if kind == "method" else False,
+        "pure": cursor.is_pure_virtual_method() if kind == "method" else False,
+        "defaults": [default_argument(p) for p in params],
+        "file": file_of(cursor),
+    }
+    if kind.endswith("template"):
+        entry["template_params"] = template_params(cursor)
+    if cursor.kind == CursorKind.CONSTRUCTOR:
+        entry["explicit"] = "explicit" in tokens_of(cursor)[:3]
+    return entry
+
+
+def signature_key(method):
+    """What makes two methods the same for overriding: name, canonical
+    parameter types and const."""
+    return (method.spelling,
+            tuple(norm_type(p.type.get_canonical().spelling) for p in parameters_of(method)),
+            method.is_const_method())
+
+
+def base_classes(cls):
+    """Declarations of the direct base classes of cls."""
+    return [child.type.get_canonical().get_declaration()
+            for child in cls.get_children() if child.kind == CursorKind.CXX_BASE_SPECIFIER]
+
+
+def overrides_base_method(method, cls):
+    """True if a (direct or indirect) base class of cls declares a
+    virtual method with the same name and parameters."""
+    key = signature_key(method)
+    todo = base_classes(cls)
+    while todo:
+        base = todo.pop()
+        for child in base.get_children():
+            if (child.kind == CursorKind.CXX_METHOD and child.is_virtual_method()
+                    and signature_key(child) == key):
                 return True
+        todo += base_classes(base)
+    return False
+
+
+class ApiCollector:
+    """Walks the parsed headers and collects one entry per public declaration.
+
+    visit_scope() and visit_class() dispatch on the cursor kind to one add_*
+    method per kind of declaration. A libclang upgrade that changes how a
+    declaration is reported shows up as a difference in the dump of upstream
+    for that kind only.
+    """
+
+    def __init__(self, src, headers):
+        self.src = src
+        self.headers = headers
+        self.entries = []
+        # Public headers in which a declaration was found
+        self.seen_files = set()
+        K = CursorKind
+        self.scope_handlers = {
+            K.CLASS_DECL: self.add_class,
+            K.STRUCT_DECL: self.add_class,
+            K.CLASS_TEMPLATE: self.add_class_template,
+            K.ENUM_DECL: self.add_enum,
+            K.FUNCTION_DECL: self.add_free_function,
+            K.FUNCTION_TEMPLATE: self.add_free_function_template,
+            K.CXX_METHOD: self.add_member_specialization,
+            K.CONVERSION_FUNCTION: self.add_member_specialization,
+            K.VAR_DECL: self.add_variable,
+            K.TYPEDEF_DECL: self.add_typedef,
+            K.TYPE_ALIAS_DECL: self.add_typedef,
+        }
+        self.member_handlers = {
+            K.CXX_METHOD: self.add_method,
+            K.FUNCTION_TEMPLATE: self.add_method_template,
+            K.CONSTRUCTOR: self.add_constructor,
+            K.DESTRUCTOR: self.add_destructor,
+            K.FIELD_DECL: self.add_data_member,
+            K.VAR_DECL: self.add_data_member,
+            K.STRUCT_DECL: self.add_nested_class,
+            K.CLASS_DECL: self.add_nested_class,
+            K.ENUM_DECL: self.add_member_enum,
+            K.TYPEDEF_DECL: self.add_member_typedef,
+            K.TYPE_ALIAS_DECL: self.add_member_typedef,
+        }
+
+    def in_public_header(self, cursor):
+        """True if cursor is declared in one of the public headers of src."""
+        if cursor.location.file is None:
             return False
-
-        def qual_name(c):
-            parts = []
-            while c is not None and c.kind != K.TRANSLATION_UNIT:
-                parts.append(c.spelling)
-                c = c.semantic_parent
-            return "::".join(reversed(parts))
-
-        def access(c):
-            return {A.PUBLIC: "public", A.PROTECTED: "protected",
-                    A.PRIVATE: "private"}.get(c.access_specifier, "public")
-
-        def default_texts(fn):
-            out = []
-            for p in fn.get_arguments():
-                toks = [t.spelling for t in p.get_tokens()]
-                if "=" in toks:
-                    out.append(" ".join(toks[toks.index("=") + 1:]))
-                else:
-                    out.append(None)
-            return out
-
-        def template_params(c):
-            out = []
-            for ch in c.get_children():
-                if ch.kind == K.TEMPLATE_TYPE_PARAMETER:
-                    out.append("class " + ch.spelling)
-                elif ch.kind == K.TEMPLATE_NON_TYPE_PARAMETER:
-                    out.append(ch.type.spelling + " " + ch.spelling)
-            return out
-
-        def function_entry(c, scope, kind):
-            params = [ch.type.spelling for ch in c.get_children() if ch.kind == K.PARM_DECL]
-            canon = []
-            for ch in c.get_children():
-                if ch.kind == K.PARM_DECL:
-                    canon.append(norm_type(ch.type.get_canonical().spelling))
-            if c.kind == K.FUNCTION_TEMPLATE:
-                ret = c.result_type.spelling if c.result_type.spelling else ""
-            else:
-                ret = c.result_type.spelling
-            defaults = []
-            for ch in c.get_children():
-                if ch.kind == K.PARM_DECL:
-                    toks = [t.spelling for t in ch.get_tokens()]
-                    defaults.append(" ".join(toks[toks.index("=") + 1:]) if "=" in toks else None)
-            e = {
-                "kind": kind,
-                "scope": scope,
-                "name": c.spelling,
-                "access": access(c) if scope and not scope.startswith("cRacklet") else "public",
-                "params": params,
-                "params_canonical": canon,
-                "return": ret,
-                "return_canonical": norm_type(c.result_type.get_canonical().spelling),
-                "const": c.is_const_method() if kind in ("method", "method_template") else False,
-                "static": c.is_static_method() if kind in ("method", "method_template") else False,
-                "virtual": c.is_virtual_method() if kind == "method" else False,
-                "pure": c.is_pure_virtual_method() if kind == "method" else False,
-                "defaults": defaults,
-                "file": os.path.basename(c.location.file.name),
-            }
-            if kind.endswith("template"):
-                e["template_params"] = template_params(c)
-            if c.kind == K.CONSTRUCTOR:
-                e["explicit"] = "explicit" in [t.spelling for t in c.get_tokens()][:3]
-            return e
-
-        def signature_key(m):
-            return (m.spelling, tuple(norm_type(a.type.get_canonical().spelling)
-                                      for a in m.get_children() if a.kind == K.PARM_DECL),
-                    m.is_const_method())
-
-        def overrides_base_method(method, cls):
-            """True if a (direct or indirect) base class of cls declares a
-            virtual method with the same name and parameters."""
-            key = signature_key(method)
-            todo = [ch.type.get_canonical().get_declaration()
-                    for ch in cls.get_children() if ch.kind == K.CXX_BASE_SPECIFIER]
-            while todo:
-                base = todo.pop()
-                for ch in base.get_children():
-                    if ch.kind == K.CXX_METHOD and ch.is_virtual_method() and signature_key(ch) == key:
-                        return True
-                    if ch.kind == K.CXX_BASE_SPECIFIER:
-                        todo.append(ch.type.get_canonical().get_declaration())
+        path = os.path.realpath(cursor.location.file.name)
+        if os.path.dirname(path) != self.src:
             return False
+        name = os.path.basename(path)
+        if name in self.headers:
+            self.seen_files.add(name)
+            return True
+        return False
 
-        def visit_class(c, scope_prefix, template=None):
-            name = c.spelling
-            qual = scope_prefix + name
-            bases = []
-            for ch in c.get_children():
-                if ch.kind == K.CXX_BASE_SPECIFIER:
-                    bases.append("%s %s%s" % (access(ch), "virtual " if "virtual" in
-                                              [t.spelling for t in ch.get_tokens()] else "",
-                                              ch.type.spelling))
-            entries.append({
-                "kind": "class_template" if template is not None else "class",
-                "scope": scope_prefix.rstrip(":"),
-                "name": name,
-                "bases": bases,
-                "template_params": template or [],
-                "final": any(ch.kind == K.CXX_FINAL_ATTR for ch in c.get_children()),
-                "abstract": bool(c.is_abstract_record()) if template is None else None,
-                "file": os.path.basename(c.location.file.name),
-            })
-            for ch in c.get_children():
-                acc = access(ch)
-                if ch.kind == K.CXX_METHOD:
-                    if acc == "private" and not ch.is_virtual_method():
-                        continue
-                    if acc == "private" and overrides_base_method(ch, c):
-                        # A private override cannot be called by users, and a
-                        # subclass overrides the base class's virtual instead.
-                        continue
-                    entries.append(function_entry(ch, qual, "method"))
-                elif ch.kind == K.FUNCTION_TEMPLATE:
-                    if acc == "private":
-                        continue
-                    entries.append(function_entry(ch, qual, "method_template"))
-                elif ch.kind == K.CONSTRUCTOR:
-                    if acc == "private":
-                        continue
-                    e = function_entry(ch, qual, "constructor")
-                    e["name"] = name  # libclang spells template constructors differently by version
-                    e["deleted"] = "delete" in [t.spelling for t in ch.get_tokens()]
-                    entries.append(e)
-                elif ch.kind == K.DESTRUCTOR:
-                    entries.append({"kind": "destructor", "scope": qual, "name": "~" + name,
-                                    "access": acc, "virtual": ch.is_virtual_method(),
-                                    "file": os.path.basename(ch.location.file.name)})
-                elif ch.kind in (K.FIELD_DECL, K.VAR_DECL):
-                    if acc == "private":
-                        continue
-                    entries.append({"kind": "static_member" if ch.kind == K.VAR_DECL else "data_member",
-                                    "scope": qual, "name": ch.spelling, "access": acc,
-                                    "type": ch.type.spelling,
-                                    "type_canonical": norm_type(ch.type.get_canonical().spelling),
-                                    "file": os.path.basename(ch.location.file.name)})
-                elif ch.kind in (K.STRUCT_DECL, K.CLASS_DECL) and ch.is_definition():
-                    if acc == "private":
-                        continue
-                    visit_class(ch, qual + "::")
-                elif ch.kind == K.ENUM_DECL:
-                    if acc != "private":
-                        visit_enum(ch, qual + "::")
-                elif ch.kind in (K.TYPEDEF_DECL, K.TYPE_ALIAS_DECL):
-                    if acc != "private":
-                        entries.append({"kind": "typedef", "scope": qual, "name": ch.spelling,
-                                        "access": acc,
-                                        "type": ch.underlying_typedef_type.spelling,
-                                        "type_canonical": norm_type(ch.underlying_typedef_type.get_canonical().spelling),
-                                        "file": os.path.basename(ch.location.file.name)})
+    # Namespace scope ------------------------------------------------------
 
-        def visit_enum(c, scope_prefix):
-            entries.append({"kind": "enum", "scope": scope_prefix.rstrip(":"), "name": c.spelling,
-                            "scoped": c.is_scoped_enum(),
-                            "file": os.path.basename(c.location.file.name)})
-            for v in c.get_children():
-                if v.kind == K.ENUM_CONSTANT_DECL:
-                    entries.append({"kind": "enumerator", "scope": scope_prefix + c.spelling,
-                                    "name": v.spelling, "value": v.enum_value,
-                                    "file": os.path.basename(v.location.file.name)})
+    def visit_scope(self, cursor, namespace_prefix):
+        """Collect the declarations of a namespace (or of the translation
+        unit) that are written in a public header."""
+        for child in cursor.get_children():
+            if child.kind == CursorKind.NAMESPACE:
+                if child.spelling != "std":
+                    self.visit_scope(child, namespace_prefix + child.spelling + "::")
+            elif self.in_public_header(child):
+                handler = self.scope_handlers.get(child.kind)
+                if handler is not None:
+                    handler(child, namespace_prefix)
 
-        def visit_scope(cursor, ns_prefix):
-            for c in cursor.get_children():
-                if c.kind == K.NAMESPACE:
-                    if c.spelling == "std":
-                        continue
-                    visit_scope(c, ns_prefix + c.spelling + "::")
-                    continue
-                if not in_public_header(c):
-                    continue
-                if c.kind in (K.CLASS_DECL, K.STRUCT_DECL) and c.is_definition():
-                    visit_class(c, ns_prefix)
-                elif c.kind == K.CLASS_TEMPLATE and c.is_definition():
-                    visit_class(c, ns_prefix, template=template_params(c))
-                elif c.kind == K.ENUM_DECL:
-                    visit_enum(c, ns_prefix)
-                elif c.kind == K.FUNCTION_DECL:
-                    if c.semantic_parent != c.lexical_parent:
-                        continue  # out-of-line definition of a declared function
-                    sem = c.semantic_parent
-                    if sem is not None and sem.kind in (K.CLASS_DECL, K.STRUCT_DECL, K.CLASS_TEMPLATE):
-                        continue
-                    entries.append(function_entry(c, ns_prefix.rstrip(":"), "function"))
-                elif c.kind == K.FUNCTION_TEMPLATE:
-                    sem = c.semantic_parent
-                    if sem is not None and sem.kind in (K.CLASS_DECL, K.STRUCT_DECL, K.CLASS_TEMPLATE):
-                        continue
-                    entries.append(function_entry(c, ns_prefix.rstrip(":"), "function_template"))
-                elif c.kind in (K.CXX_METHOD, K.CONVERSION_FUNCTION):
-                    # Out-of-line definitions are skipped; explicit
-                    # specializations of member templates are recorded,
-                    # unless the template is private.
-                    spec = ci.conf.lib.clang_getSpecializedCursorTemplate(c)
-                    if spec is None or spec.kind != K.FUNCTION_TEMPLATE:
-                        continue
-                    if spec.access_specifier == A.PRIVATE:
-                        continue
-                    sem = c.semantic_parent
-                    if sem.kind not in (K.CLASS_DECL, K.STRUCT_DECL):
-                        continue
-                    if c.kind == K.CONVERSION_FUNCTION:
-                        entries.append({"kind": "conversion", "scope": qual_name(sem),
-                                        "name": "operator " + c.result_type.spelling,
-                                        "target": c.result_type.spelling,
-                                        "target_canonical": norm_type(c.result_type.get_canonical().spelling),
-                                        "const": c.is_const_method(),
-                                        "access": access(spec),
-                                        "file": os.path.basename(c.location.file.name)})
-                        continue
-                    e = function_entry(c, qual_name(sem), "method_specialization")
-                    e["access"] = access(spec)
-                    e["template"] = spec.spelling
-                    toks = [t.spelling for t in c.get_tokens()]
-                    # template arguments as written: name < ... > (
-                    try:
-                        i = toks.index(c.spelling)
-                        j = toks.index("(", i)
-                        e["template_args"] = " ".join(toks[i + 1:j])[1:-1].strip()
-                    except ValueError:
-                        e["template_args"] = ""
-                    entries.append(e)
-                elif c.kind == K.VAR_DECL:
-                    entries.append({"kind": "variable", "scope": ns_prefix.rstrip(":"),
-                                    "name": c.spelling, "type": c.type.spelling,
-                                    "type_canonical": norm_type(c.type.get_canonical().spelling),
-                                    "file": os.path.basename(c.location.file.name)})
-                elif c.kind in (K.TYPEDEF_DECL, K.TYPE_ALIAS_DECL):
-                    entries.append({"kind": "typedef", "scope": ns_prefix.rstrip(":"), "name": c.spelling,
-                                    "access": "public",
-                                    "type": c.underlying_typedef_type.spelling,
-                                    "type_canonical": norm_type(c.underlying_typedef_type.get_canonical().spelling),
-                                    "file": os.path.basename(c.location.file.name)})
+    def add_class(self, cursor, namespace_prefix):
+        if cursor.is_definition():
+            self.visit_class(cursor, namespace_prefix)
 
-        visit_scope(tu.cursor, "")
+    def add_class_template(self, cursor, namespace_prefix):
+        if cursor.is_definition():
+            self.visit_class(cursor, namespace_prefix, template=template_params(cursor))
 
-    # Macros: read from the header text, ignoring macros that a header
-    # defines and undefines again.
-    for h in headers:
-        text = open(os.path.join(src, h)).read()
+    def add_enum(self, cursor, namespace_prefix):
+        self.visit_enum(cursor, namespace_prefix)
+
+    def add_free_function(self, cursor, namespace_prefix):
+        if cursor.semantic_parent != cursor.lexical_parent:
+            return  # out-of-line definition of a declared function
+        if declared_in_class(cursor):
+            return
+        self.entries.append(function_entry(cursor, namespace_prefix.rstrip(":"), "function"))
+
+    def add_free_function_template(self, cursor, namespace_prefix):
+        if declared_in_class(cursor):
+            return
+        self.entries.append(function_entry(cursor, namespace_prefix.rstrip(":"),
+                                           "function_template"))
+
+    def add_member_specialization(self, cursor, namespace_prefix):
+        """A member function written outside its class. Out-of-line
+        definitions are skipped: the class visit has them. Explicit
+        specializations of member templates are recorded, unless the
+        template is private."""
+        template = cindex.conf.lib.clang_getSpecializedCursorTemplate(cursor)
+        if template is None or template.kind != CursorKind.FUNCTION_TEMPLATE:
+            return
+        if template.access_specifier == AccessSpecifier.PRIVATE:
+            return
+        cls = cursor.semantic_parent
+        if cls.kind not in (CursorKind.CLASS_DECL, CursorKind.STRUCT_DECL):
+            return
+        if cursor.kind == CursorKind.CONVERSION_FUNCTION:
+            self.entries.append(self.conversion_entry(cursor, cls, template))
+            return
+        entry = function_entry(cursor, qualified_name(cls), "method_specialization")
+        entry["access"] = access_of(template)
+        entry["template"] = template.spelling
+        entry["template_args"] = specialization_args(cursor)
+        self.entries.append(entry)
+
+    @staticmethod
+    def conversion_entry(cursor, cls, template):
+        target = cursor.result_type
+        return {"kind": "conversion", "scope": qualified_name(cls),
+                "name": "operator " + target.spelling,
+                "target": target.spelling,
+                "target_canonical": norm_type(target.get_canonical().spelling),
+                "const": cursor.is_const_method(),
+                "access": access_of(template),
+                "file": file_of(cursor)}
+
+    def add_variable(self, cursor, namespace_prefix):
+        entry = {"kind": "variable", "scope": namespace_prefix.rstrip(":"),
+                 "name": cursor.spelling, "file": file_of(cursor)}
+        entry.update(type_fields(cursor.type))
+        self.entries.append(entry)
+
+    def add_typedef(self, cursor, namespace_prefix):
+        self.entries.append(typedef_entry(cursor, namespace_prefix.rstrip(":"), "public"))
+
+    # Class scope ----------------------------------------------------------
+
+    def visit_class(self, cursor, scope_prefix, template=None):
+        """Collect a class (or class template, then template holds its
+        parameters) and its members that a user can name or override."""
+        name = cursor.spelling
+        bases = []
+        for child in cursor.get_children():
+            if child.kind == CursorKind.CXX_BASE_SPECIFIER:
+                virtual = "virtual " if "virtual" in tokens_of(child) else ""
+                bases.append("%s %s%s" % (access_of(child), virtual, child.type.spelling))
+        self.entries.append({
+            "kind": "class_template" if template is not None else "class",
+            "scope": scope_prefix.rstrip(":"),
+            "name": name,
+            "bases": bases,
+            "template_params": template or [],
+            "final": any(child.kind == CursorKind.CXX_FINAL_ATTR for child in cursor.get_children()),
+            "abstract": bool(cursor.is_abstract_record()) if template is None else None,
+            "file": file_of(cursor),
+        })
+        qual = scope_prefix + name
+        for child in cursor.get_children():
+            handler = self.member_handlers.get(child.kind)
+            if handler is None:
+                continue
+            # Private members are not part of the API, except virtual
+            # methods (add_method) and destructors, whose access decides
+            # whether users can delete objects of the class.
+            if access_of(child) == "private" and child.kind not in (CursorKind.CXX_METHOD,
+                                                                    CursorKind.DESTRUCTOR):
+                continue
+            handler(child, cursor, qual)
+
+    def add_method(self, cursor, cls, qual):
+        if access_of(cursor) == "private":
+            if not cursor.is_virtual_method():
+                return
+            if overrides_base_method(cursor, cls):
+                # A private override cannot be called by users, and a
+                # subclass overrides the base class's virtual instead.
+                return
+        self.entries.append(function_entry(cursor, qual, "method"))
+
+    def add_method_template(self, cursor, cls, qual):
+        self.entries.append(function_entry(cursor, qual, "method_template"))
+
+    def add_constructor(self, cursor, cls, qual):
+        entry = function_entry(cursor, qual, "constructor")
+        entry["name"] = cls.spelling  # libclang spells template constructors differently by version
+        entry["deleted"] = "delete" in tokens_of(cursor)
+        self.entries.append(entry)
+
+    def add_destructor(self, cursor, cls, qual):
+        self.entries.append({"kind": "destructor", "scope": qual, "name": "~" + cls.spelling,
+                             "access": access_of(cursor), "virtual": cursor.is_virtual_method(),
+                             "file": file_of(cursor)})
+
+    def add_data_member(self, cursor, cls, qual):
+        kind = "static_member" if cursor.kind == CursorKind.VAR_DECL else "data_member"
+        entry = {"kind": kind, "scope": qual, "name": cursor.spelling,
+                 "access": access_of(cursor), "file": file_of(cursor)}
+        entry.update(type_fields(cursor.type))
+        self.entries.append(entry)
+
+    def add_nested_class(self, cursor, cls, qual):
+        if cursor.is_definition():
+            self.visit_class(cursor, qual + "::")
+
+    def add_member_enum(self, cursor, cls, qual):
+        self.visit_enum(cursor, qual + "::")
+
+    def add_member_typedef(self, cursor, cls, qual):
+        self.entries.append(typedef_entry(cursor, qual, access_of(cursor)))
+
+    # Both scopes ----------------------------------------------------------
+
+    def visit_enum(self, cursor, scope_prefix):
+        """Collect an enum and its enumerators with their values."""
+        self.entries.append({"kind": "enum", "scope": scope_prefix.rstrip(":"),
+                             "name": cursor.spelling, "scoped": cursor.is_scoped_enum(),
+                             "file": file_of(cursor)})
+        for value in cursor.get_children():
+            if value.kind == CursorKind.ENUM_CONSTANT_DECL:
+                self.entries.append({"kind": "enumerator", "scope": scope_prefix + cursor.spelling,
+                                     "name": value.spelling, "value": value.enum_value,
+                                     "file": file_of(value)})
+
+
+def typedef_entry(cursor, scope, access):
+    entry = {"kind": "typedef", "scope": scope, "name": cursor.spelling, "access": access,
+             "file": file_of(cursor)}
+    entry.update(type_fields(cursor.underlying_typedef_type))
+    return entry
+
+
+def specialization_args(cursor):
+    """Template arguments of an explicit specialization as written, from the
+    tokens name < ... > ( of its declaration."""
+    tokens = tokens_of(cursor)
+    try:
+        name_at = tokens.index(cursor.spelling)
+        paren_at = tokens.index("(", name_at)
+    except ValueError:
+        return ""
+    return " ".join(tokens[name_at + 1:paren_at])[1:-1].strip()
+
+
+def macro_entries(src, headers):
+    """Macros, read from the header text. Macros that a header defines and
+    undefines again are local to it and skipped."""
+    entries = []
+    for header in headers:
+        with open(os.path.join(src, header)) as f:
+            text = f.read()
         defined = re.findall(r"^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?[ \t]*(.*)$", text, re.M)
         undefined = set(re.findall(r"^\s*#\s*undef\s+(\w+)", text, re.M))
         for name, args, value in defined:
-            if name in undefined:
-                continue
-            entries.append({"kind": "macro", "scope": "", "name": name,
-                            "args": args, "value": value.strip(), "file": h})
+            if name not in undefined:
+                entries.append({"kind": "macro", "scope": "", "name": name,
+                                "args": args, "value": value.strip(), "file": header})
+    return entries
 
-    seen_files |= {e["file"] for e in entries}
+
+def report_headers_without_declarations(headers, seen_files):
+    """A public header with no declaration in the dump may mean it was not
+    reached from TOP_HEADERS. This is a note, not an error."""
     missing = sorted(set(headers) - seen_files)
     # Headers that only hold inline definitions declare nothing new.
     missing = [h for h in missing if not h.endswith("_inline_impl.hh")]
@@ -464,27 +631,38 @@ def dump(src_dir):
     if missing:
         print("cpp_api.py: note: no public declaration found in " + ", ".join(missing), file=sys.stderr)
 
-    # Merge duplicates (a class reached through several includes is visited once
-    # by libclang, but explicit specializations may be declared twice).
-    unique = {}
-    for e in entries:
-        unique[json.dumps(e, sort_keys=True)] = e
+
+def unique_sorted(entries):
+    """Entries without duplicates, sorted by identity. libclang visits a
+    class reached through several includes once, but explicit
+    specializations may be declared twice."""
+    unique = {json.dumps(e, sort_keys=True) for e in entries}
     lines = sorted(unique, key=lambda s: (entry_key(json.loads(s)), s))
     return [json.loads(s) for s in lines]
+
+
+def dump(src_dir):
+    """The public API of the cRacklet source tree src_dir, as a sorted list
+    of entries."""
+    load_libclang()
+    src = os.path.realpath(os.path.join(src_dir, "src"))
+    headers = public_headers(src_dir)
+    collector = ApiCollector(src, headers)
+    with tempfile.TemporaryDirectory() as work_dir:
+        tu = parse_headers(src, work_dir)
+        collector.visit_scope(tu.cursor, "")
+    entries = collector.entries + macro_entries(src, headers)
+    report_headers_without_declarations(headers, collector.seen_files | {e["file"] for e in entries})
+    return unique_sorted(entries)
 
 
 # --------------------------------------------------------------------------
 # Comparison
 # --------------------------------------------------------------------------
-def qualified(e):
-    return (e["scope"] + "::" if e.get("scope") else "") + e["name"]
-
-
 def entry_key(e):
     """Identity of an entry: what must exist in the new tree."""
     k = e["kind"]
-    if k in ("method", "constructor", "function", "method_template", "function_template",
-             "method_specialization"):
+    if k in FUNCTION_KINDS:
         return (k, qualified(e), tuple(e.get("params_canonical", [])), e.get("const", False),
                 e.get("template_args", ""))
     if k == "conversion":
@@ -493,13 +671,13 @@ def entry_key(e):
 
 
 def describe(e):
+    """One line of C++-like text for an entry, used in reports and in the
+    comments of the probe."""
     k = e["kind"]
-    if k in ("method", "constructor", "function", "method_template", "function_template",
-             "method_specialization"):
+    if k in FUNCTION_KINDS:
         pre = ""
         if e.get("template_params"):
             pre = "template<%s> " % ", ".join(e["template_params"])
-        flags = []
         if e.get("static"):
             pre += "static "
         if e.get("virtual"):
@@ -540,8 +718,56 @@ def describe(e):
     return "%s %s" % (k, qualified(e))
 
 
+# Fields compared between an old entry and the new entry with the same key
+COMPARED_FIELDS = ("access", "virtual", "pure", "static", "return_canonical", "type_canonical",
+                   "value", "explicit", "deleted", "final", "bases", "scoped", "abstract")
+
+
+def compatible_change(field, old_value, new_value):
+    """True for a change of field that code written against the old entry
+    survives."""
+    # A class that stopped being abstract or final, or a constructor that
+    # stopped being explicit, accepts everything it accepted before.
+    if field in ("abstract", "final", "explicit"):
+        return not new_value
+    # A protected member made public is compatible
+    if field == "access":
+        return old_value == "protected" and new_value == "public"
+    return False
+
+
+def same_default(a, b):
+    """True if default argument texts a and b give the same value."""
+    if b is None:
+        return False
+    if a.replace(" ", "") == b.replace(" ", ""):
+        return True
+    try:
+        return float(a.rstrip("fF")) == float(b.rstrip("fF"))
+    except ValueError:
+        return False
+
+
+def incompatible_changes(old, new):
+    """What changed between two entries with the same key in a way that can
+    break user code, as a list of short texts."""
+    diffs = []
+    for field in COMPARED_FIELDS:
+        if field in old and old.get(field) != new.get(field) \
+           and not compatible_change(field, old.get(field), new.get(field)):
+            diffs.append("%s %r -> %r" % (field, old.get(field), new.get(field)))
+    if "defaults" in old and old["defaults"] != new.get("defaults"):
+        for i, (a, b) in enumerate(zip(old["defaults"], new.get("defaults") or [])):
+            if a is not None and not same_default(a, b):
+                diffs.append("default of parameter %d %r -> %r" % (i + 1, a, b))
+    if old["kind"] == "macro" and (old["value"] != new["value"] or old["args"] != new["args"]):
+        diffs.append("macro value %r -> %r" % (old["value"], new["value"]))
+    return diffs
+
+
 def compare(old, new):
-    """Return (incompatible, changed_details, added) lists of strings."""
+    """Return (removed, changed, added) lists of strings. Removed and changed
+    entries are incompatibilities."""
     new_by_key = {entry_key(e): e for e in new}
     old_keys = {entry_key(e) for e in old}
     new_by_name = {}
@@ -550,38 +776,16 @@ def compare(old, new):
 
     removed, changed, added = [], [], []
     for e in old:
-        k = entry_key(e)
-        n = new_by_key.get(k)
+        n = new_by_key.get(entry_key(e))
         if n is None:
-            alts = new_by_name.get((e["kind"], qualified(e)), [])
-            if alts:
+            alternatives = new_by_name.get((e["kind"], qualified(e)), [])
+            if alternatives:
                 changed.append("signature changed: %s\n    now: %s" % (
-                    describe(e), "\n    now: ".join(describe(a) for a in alts)))
+                    describe(e), "\n    now: ".join(describe(a) for a in alternatives)))
             else:
                 removed.append("removed: " + describe(e))
             continue
-        diffs = []
-        for field in ("access", "virtual", "pure", "static", "return_canonical", "type_canonical",
-                      "value", "explicit", "deleted", "final", "bases", "scoped", "abstract"):
-            if field in e and e.get(field) != n.get(field):
-                # a class that stopped being abstract is compatible, one that
-                # became abstract cannot be instantiated or subclassed as before
-                if field == "abstract" and not n.get(field):
-                    continue
-                # a protected member made public is compatible
-                if field == "access" and e[field] == "protected" and n.get(field) == "public":
-                    continue
-                if field == "final" and not n.get(field):
-                    continue
-                if field == "explicit" and not n.get(field):
-                    continue
-                diffs.append("%s %r -> %r" % (field, e.get(field), n.get(field)))
-        if "defaults" in e and e["defaults"] != n.get("defaults"):
-            for i, (a, b) in enumerate(zip(e["defaults"], n.get("defaults") or [])):
-                if a is not None and not same_default(a, b):
-                    diffs.append("default of parameter %d %r -> %r" % (i + 1, a, b))
-        if e["kind"] == "macro" and (e["value"] != n["value"] or e["args"] != n["args"]):
-            diffs.append("macro value %r -> %r" % (e["value"], n["value"]))
+        diffs = incompatible_changes(e, n)
         if diffs:
             changed.append("changed: %s\n    %s" % (describe(e), "; ".join(diffs)))
     old_classes = {qualified(e) for e in old if e["kind"] in ("class", "class_template")}
@@ -596,17 +800,6 @@ def compare(old, new):
         else:
             added.append("added: " + describe(e))
     return removed, changed, added
-
-
-def same_default(a, b):
-    if b is None:
-        return False
-    if a.replace(" ", "") == b.replace(" ", ""):
-        return True
-    try:
-        return float(a.rstrip("fF")) == float(b.rstrip("fF"))
-    except ValueError:
-        return False
 
 
 # --------------------------------------------------------------------------
@@ -648,256 +841,378 @@ PROBE_HEADER = """\
 
 
 def cpp_ident(s):
+    """s with every character that cannot appear in a C++ identifier
+    replaced by an underscore."""
     return re.sub(r"\W", "_", s)
 
 
-def generate_probe(entries, snapshot_name):
-    out = [PROBE_HEADER]
-    for h in TOP_HEADERS:
-        out.append('#include "%s"' % h)
-    out.append("")
-    out.append("// Macros")
-    for e in entries:
-        if e["kind"] == "macro":
-            out.append("#ifndef %s\n#error \"macro %s of upstream cRacklet is no longer defined\"\n#endif"
-                       % (e["name"], e["name"]))
-    out.append("")
+def probe_name(qual, template_arg):
+    """Name of the struct that checks class qual (instantiated with
+    template_arg if it is a class template)."""
+    return "Probe_%s%s" % (cpp_ident(qual), "" if template_arg is None else "_" + cpp_ident(template_arg))
 
-    classes = [e for e in entries if e["kind"] in ("class", "class_template")]
-    by_scope = {}
-    for e in entries:
-        by_scope.setdefault(e.get("scope", ""), []).append(e)
-    # names of types nested in each class, to qualify them inside probes of
-    # other (nested) classes
-    nested_types = {}
-    for e in entries:
-        if e["kind"] in ("class", "class_template", "enum", "typedef") and e.get("scope") \
-           and not e["scope"].startswith("cRacklet"):
-            nested_types.setdefault(e["scope"], set()).add(e["name"])
 
-    def qualify_nested(spelling, enclosing):
+def enclosing_scopes(qual):
+    """The classes (or namespaces) that enclose qual, outermost first."""
+    parts = qual.split("::")
+    return ["::".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def substitute(spelling, template_params, args):
+    """spelling with each named template parameter replaced by its
+    argument."""
+    s = spelling
+    for p, a in zip(template_params, args):
+        words = p.split()
+        if len(words) < 2:
+            continue  # unnamed template parameter
+        name = words[-1]
+        s = re.sub(r"\b%s\b" % re.escape(name), a, s)
+    return s
+
+
+def function_pointer_type(ret, params, class_type=None, const=False):
+    """Pointer type of a free or static function (class_type None) or of a
+    member function of class_type."""
+    if class_type is None:
+        return "%s (*)(%s)" % (ret, ", ".join(params))
+    return "%s (%s::*)(%s)%s" % (ret, class_type, ", ".join(params), " const" if const else "")
+
+
+def nb_required_params(entry):
+    return sum(1 for d in entry.get("defaults") or [] if d is None)
+
+
+def default_argument_calls(entry, params, callee, indent):
+    """Calls of callee that leave out each defaulted trailing argument, in
+    unevaluated context."""
+    lines = []
+    for n in range(nb_required_params(entry), len(params)):
+        args = ", ".join("std::declval<%s>()" % p for p in params[:n])
+        lines.append("%s(void)sizeof((%s(%s), 0)); // defaults after argument %d"
+                     % (indent, callee, args, n))
+    return lines
+
+
+class ClassInstantiation:
+    """A class of the snapshot as checked by one probe struct: the class
+    itself, or a class template with one argument from CLASS_TEMPLATE_ARGS."""
+
+    def __init__(self, writer, cls, template_arg):
+        self.writer = writer
+        self.qual = qualified(cls)
+        self.template_arg = template_arg
+        self.template_params = cls.get("template_params") or []
+        self.enclosing = enclosing_scopes(self.qual)
+        # The checked type and the name of the struct derived from it
+        self.type = self.qual if template_arg is None else "%s<%s>" % (self.qual, template_arg)
+        self.probe = probe_name(self.qual, template_arg)
+
+    def qualify(self, spelling):
+        """A type spelled in the class, made valid in a derived class:
+        nested types of enclosing classes are qualified, and the names of
+        template parameters (not visible there) become the arguments."""
+        s = self.writer.qualify_nested(spelling, self.enclosing)
+        if self.template_arg is not None:
+            s = substitute(s, self.template_params, [self.template_arg])
+        return s
+
+    def method_pointer_type(self, ret, params, entry):
+        return function_pointer_type(ret, params, None if entry["static"] else self.type,
+                                     entry["const"])
+
+
+class ProbeWriter:
+    """Writes the C++ file that checks every entry of a snapshot (see
+    PROBE_HEADER for what it checks and how)."""
+
+    def __init__(self, entries):
+        self.entries = entries
+        self.classes = [e for e in entries if e["kind"] in ("class", "class_template")]
+        self.class_by_qual = {qualified(c): c for c in self.classes}
+        self.entries_by_scope = {}
+        for e in entries:
+            self.entries_by_scope.setdefault(e.get("scope", ""), []).append(e)
+        # Names of the types nested in each class, to qualify them inside
+        # probes of other (nested) classes
+        self.nested_types = {}
+        for e in entries:
+            if e["kind"] in ("class", "class_template", "enum", "typedef") \
+               and is_class_scope(e.get("scope")):
+                self.nested_types.setdefault(e["scope"], set()).add(e["name"])
+        # Numbers the constructor checks: their struct names must be unique
+        self.nb_constructor_probes = 0
+        self.member_checks = {
+            "method": self.method_check,
+            "method_template": self.method_template_check,
+            "destructor": self.destructor_check,
+            "data_member": self.data_member_check,
+            "static_member": self.static_member_check,
+            "typedef": self.member_typedef_check,
+        }
+        self.free_checks = {
+            "function": self.function_check,
+            "function_template": self.function_template_check,
+            "variable": self.variable_check,
+            "enumerator": self.enumerator_check,
+            "typedef": self.typedef_check,
+        }
+
+    def write(self):
+        out = [PROBE_HEADER]
+        for h in TOP_HEADERS:
+            out.append('#include "%s"' % h)
+        out.append("")
+        out += self.macro_checks()
+        out.append("")
+        for cls in self.classes:
+            out += self.class_probes(cls)
+        out += self.free_probe()
+        out += self.main_function()
+        return "\n".join(attach_descriptions(out)) + "\n"
+
+    def macro_checks(self):
+        lines = ["// Macros"]
+        for e in self.entries:
+            if e["kind"] == "macro":
+                lines.append("#ifndef %s\n#error \"macro %s of upstream cRacklet is no longer defined\"\n#endif"
+                             % (e["name"], e["name"]))
+        return lines
+
+    def instantiations(self, cls):
+        """Template arguments a class is checked with: [None] for a class."""
+        if cls["kind"] == "class":
+            return [None]
+        return CLASS_TEMPLATE_ARGS.get(cls["name"], [])
+
+    def qualify_nested(self, spelling, enclosing):
         """Qualify names of types nested in the enclosing classes of a nested
         class (they are not found from a class derived from the nested one)."""
         s = spelling
         for outer in enclosing:
-            for n in nested_types.get(outer, ()):
+            for n in self.nested_types.get(outer, ()):
                 s = re.sub(r"(?<![\w:])%s\b" % re.escape(n), outer + "::" + n, s)
         return s
 
-    class_by_qual = {qualified(c): c for c in classes}
-
-    def enclosing_of(q):
-        parts = q.split("::")
-        return ["::".join(parts[:i]) for i in range(1, len(parts))]
-
-    def resolve_base(spelling, from_qual):
+    def resolve_base(self, spelling, from_qual):
         """Snapshot class named by a base specifier written in from_qual."""
         name = re.sub(r"<.*>$", "", spelling.split()[-1])
         parts = from_qual.split("::")[:-1]
         for i in range(len(parts), -1, -1):
             candidate = "::".join(parts[:i] + [name])
-            if candidate in class_by_qual:
+            if candidate in self.class_by_qual:
                 return candidate
         return None
 
-    def chain_virtuals(q):
-        """(declaring class, method) for every virtual method of class q and
+    def chain_virtuals(self, qual):
+        """(declaring class, method) for every virtual method of class qual and
         of its bases, the most derived declaration first."""
-        seen, out, todo = set(), [], [q]
+        seen, out, todo = set(), [], [qual]
         while todo:
             scope = todo.pop(0)
-            for m in by_scope.get(scope, []):
+            for m in self.entries_by_scope.get(scope, []):
                 if m["kind"] == "method" and m["virtual"]:
                     key = (m["name"], tuple(m["params_canonical"]), m["const"])
                     if key not in seen:
                         seen.add(key)
                         out.append((scope, m))
-            for b in class_by_qual[scope].get("bases", []):
-                base = resolve_base(b, scope)
+            for b in self.class_by_qual[scope].get("bases", []):
+                base = self.resolve_base(b, scope)
                 if base is not None:
                     todo.append(base)
         return out
 
-    counter = [0]
+    # Classes --------------------------------------------------------------
 
-    def uid():
-        counter[0] += 1
-        return counter[0]
+    def class_probes(self, cls):
+        """The checks of one class, for each of its instantiations."""
+        instantiations = self.instantiations(cls)
+        if not instantiations:
+            return ["// class template %s: no template arguments listed, not checked\n" % qualified(cls)]
+        lines = []
+        for template_arg in instantiations:
+            lines += self.instantiation_probe(cls, ClassInstantiation(self, cls, template_arg))
+        return lines
 
-    for cls in classes:
-        qual = qualified(cls)
-        enclosing = []
-        parts = qual.split("::")
-        for i in range(1, len(parts)):
-            enclosing.append("::".join(parts[:i]))
-        members = by_scope.get(qual, [])
-        instantiations = [None]
-        if cls["kind"] == "class_template":
-            instantiations = CLASS_TEMPLATE_ARGS.get(cls["name"])
-            if not instantiations:
-                out.append("// class template %s: no template arguments listed, not checked\n" % qual)
-                continue
-        for targ in instantiations:
-            T = qual if targ is None else "%s<%s>" % (qual, targ)
-            P = "Probe_%s%s" % (cpp_ident(qual), "" if targ is None else "_" + cpp_ident(targ))
-            body, overrides, ctors = [], [], []
-
-            def qualify(spelling, enclosing, _targ=targ, _tparams=cls.get("template_params") or []):
-                # names of the template parameters are not visible in a
-                # derived class: replace them by the template arguments
-                s = qualify_nested(spelling, enclosing)
-                if _targ is not None:
-                    s = substitute(s, _tparams, [_targ])
-                return s
-
-            for m in members:
-                k = m["kind"]
-                if k == "method":
-                    params = [qualify(p, enclosing) for p in m["params"]]
-                    ret = qualify(m["return"], enclosing)
-                    sig = "%s (%s::*)(%s)%s" % (ret, T, ", ".join(params), " const" if m["const"] else "")
-                    if m["static"]:
-                        sig = "%s (*)(%s)" % (ret, ", ".join(params))
-                    body.append("    // %s" % describe(m))
-                    if m["access"] == "private":
-                        # a private virtual cannot be named, only overridden
-                        pass
-                    else:
-                        body.append("    (void)static_cast<%s>(&%s::%s);" % (sig, P, m["name"]))
-                        body += default_calls(m, P, params, static=m["static"])
-                elif k == "method_template":
-                    key = qualified(m)
-                    for args in TEMPLATE_ARGS.get(key, []):
-                        params = [substitute(qualify(p, enclosing), m["template_params"], args) for p in m["params"]]
-                        ret = substitute(qualify(m["return"], enclosing), m["template_params"], args)
-                        sig = "%s (%s::*)(%s)%s" % (ret, T, ", ".join(params), " const" if m["const"] else "")
-                        if m["static"]:
-                            sig = "%s (*)(%s)" % (ret, ", ".join(params))
-                        body.append("    // %s with %s" % (describe(m), ", ".join(args)))
-                        body.append("    (void)static_cast<%s>(&%s::template %s<%s>);" % (
-                            sig, P, m["name"], ", ".join(args)))
-                    if key not in TEMPLATE_ARGS:
-                        body.append("    // %s: checked through its explicit specializations" % describe(m))
-                elif k == "constructor":
-                    if m.get("deleted"):
-                        continue
-                    params = [qualify(p, enclosing) for p in m["params"]]
-                    n_required = sum(1 for d in m["defaults"] if d is None)
-                    for n in range(n_required, len(params) + 1):
-                        ctors.append((m, params[:n]))
-                elif k == "destructor":
-                    if m["virtual"]:
-                        body.append("    static_assert(std::has_virtual_destructor<%s>::value, \"%s\");"
-                                    % (T, describe(m)))
-                elif k == "data_member":
-                    typ = qualify(m["type"], enclosing)
-                    body.append("    // %s" % describe(m))
-                    body.append("    (void)static_cast<%s %s::*>(&%s::%s);" % (typ, T, P, m["name"]))
-                elif k == "static_member":
-                    typ = qualify(m["type"], enclosing)
-                    body.append("    // %s" % describe(m))
-                    body.append("    static_assert(std::is_same<decltype(%s::%s), %s>::value, \"%s\");"
-                                % (P, m["name"], typ, describe(m)))
-                elif k == "typedef":
-                    typ = qualify(m["type"], enclosing)
-                    body.append("    static_assert(std::is_same<%s::%s, %s>::value, \"%s\");"
-                                % (P, m["name"], typ, describe(m)))
-            for e in by_scope.get(qual, []):
-                if e["kind"] == "method_specialization":
-                    params = [qualify(p, enclosing) for p in e["params"]]
-                    ret = qualify(e["return"], enclosing)
-                    sig = "%s (%s::*)(%s)%s" % (ret, T, ", ".join(params), " const" if e["const"] else "")
-                    if e["static"]:
-                        sig = "%s (*)(%s)" % (ret, ", ".join(params))
-                    body.append("    // %s" % describe(e))
-                    body.append("    (void)static_cast<%s>(&%s::template %s<%s>);" % (
-                        sig, P, e["name"], e["template_args"]))
-
-            for e in by_scope.get(qual, []):
-                if e["kind"] == "conversion":
-                    src = ("const %s &" if e["const"] else "%s &") % T
-                    body.append("    static_assert(std::is_convertible<%s, %s>::value, \"%s\");"
-                                % (src, qualify(e["target"], enclosing), describe(e)))
-
-            if cls.get("final"):
-                out.append("// %s is final: members are checked from outside\n" % T)
-                continue
-            out.append("// %s" % describe(cls))
-            out.append("struct %s : %s {" % (P, T))
-            out.append("  static void check() {")
-            out += body
-            out.append("  }")
-            out.append("};")
-            # A subclass that overrides every virtual function upstream
-            # declared, in the class and its bases, must not be abstract: a
-            # pure virtual function added later makes it abstract.
-            for scope, m in chain_virtuals(qual):
-                if scope == qual:
-                    params = [qualify(p, enclosing) for p in m["params"]]
-                    ret = qualify(m["return"], enclosing)
-                else:
-                    params = [qualify_nested(p, enclosing_of(scope)) for p in m["params"]]
-                    ret = qualify_nested(m["return"], enclosing_of(scope))
-                overrides.append("  %s %s(%s)%s override { throw 0; } // upstream: %s"
-                                 % (ret, m["name"], ", ".join(params), " const" if m["const"] else "",
-                                    describe(m)))
-            out.append("// every virtual function of %s (and its bases) that a subclass can override" % T)
-            out.append("struct %s_overrides : %s {" % (P, T))
-            out += overrides
-            out.append("};")
-            out.append("static_assert(!std::is_abstract<%s_overrides>::value, \"a subclass of %s that "
-                       "overrides every upstream virtual function is abstract: a pure virtual function "
-                       "was added\");" % (P, T))
-            for m, params in ctors:
-                cname = "%s_ctor%d" % (P, uid())
-                args = ", ".join("std::forward<%s>(a%d)" % (p, i) for i, p in enumerate(params))
-                decl = ", ".join("%s a%d" % (p, i) for i, p in enumerate(params))
-                out.append("// %s with %d argument(s)" % (describe(m), len(params)))
-                out.append("struct %s : %s { %s(%s) : %s(%s) {} };" % (cname, T, cname, decl, T, args))
-            out.append("")
-
-    # Free functions, variables, enumerators, typedefs at namespace scope
-    out.append("namespace compat_probe_free {")
-    out.append("inline void check() {")
-    for e in entries:
-        k = e["kind"]
-        if e.get("scope") and k not in ("enumerator",) and not e["scope"].startswith("cRacklet"):
-            continue
-        q = qualified(e)
-        if k == "function":
-            out.append("  // %s" % describe(e))
-            out.append("  (void)static_cast<%s (*)(%s)>(&%s);" % (e["return"], ", ".join(e["params"]), q))
-            out += default_calls(e, None, e["params"], static=True, free=q)
-        elif k == "function_template":
-            for args in TEMPLATE_ARGS.get(q, []):
-                params = [substitute(p, e["template_params"], args) for p in e["params"]]
-                ret = substitute(e["return"], e["template_params"], args)
-                out.append("  // %s with %s" % (describe(e), ", ".join(args)))
-                out.append("  (void)static_cast<%s (*)(%s)>(&%s <%s>);" % (ret, ", ".join(params), q, ", ".join(args)))
-        elif k == "variable":
-            out.append("  static_assert(std::is_same<decltype(%s), %s>::value, \"%s\");" % (q, e["type"], describe(e)))
-        elif k == "enumerator":
-            out.append("  static_assert(static_cast<long long>(%s) == %d, \"%s\");" % (q, e["value"], describe(e)))
-        elif k == "typedef" and not e.get("scope"):
-            out.append("  static_assert(std::is_same<%s, %s>::value, \"%s\");" % (q, e["type"], describe(e)))
-        elif k == "typedef":
-            out.append("  static_assert(std::is_same<%s, %s>::value, \"%s\");" % (q, e["type"], describe(e)))
-    out.append("}")
-    out.append("}")
-    out.append("")
-    out.append("int main() {")
-    out.append("  compat_probe_free::check();")
-    for cls in classes:
-        qual = qualified(cls)
-        insts = [None] if cls["kind"] == "class" else CLASS_TEMPLATE_ARGS.get(cls["name"], [])
+    def instantiation_probe(self, cls, inst):
+        """A struct derived from the class whose check() names every member,
+        a struct that overrides every virtual function, and one struct per
+        way of calling each constructor."""
         if cls.get("final"):
-            continue
-        for targ in insts:
-            P = "Probe_%s%s" % (cpp_ident(qual), "" if targ is None else "_" + cpp_ident(targ))
-            out.append("  %s::check();" % P)
-    out.append("  return 0;")
-    out.append("}")
-    return "\n".join(attach_descriptions(out)) + "\n"
+            return ["// %s is final: members are checked from outside\n" % inst.type]
+        members = self.entries_by_scope.get(inst.qual, [])
+        body = []
+        for m in members:
+            check = self.member_checks.get(m["kind"])
+            if check is not None:
+                body += check(m, inst)
+        for m in members:
+            if m["kind"] == "method_specialization":
+                body += self.specialization_check(m, inst)
+        for m in members:
+            if m["kind"] == "conversion":
+                body += self.conversion_check(m, inst)
+        lines = ["// %s" % describe(cls),
+                 "struct %s : %s {" % (inst.probe, inst.type),
+                 "  static void check() {"]
+        lines += body
+        lines += ["  }", "};"]
+        lines += self.overrides_probe(inst)
+        for m in members:
+            if m["kind"] == "constructor" and not m.get("deleted"):
+                lines += self.constructor_probes(m, inst)
+        lines.append("")
+        return lines
+
+    def method_check(self, m, inst):
+        params = [inst.qualify(p) for p in m["params"]]
+        ret = inst.qualify(m["return"])
+        lines = ["    // %s" % describe(m)]
+        # A private virtual cannot be named, only overridden
+        if m["access"] != "private":
+            lines.append("    (void)static_cast<%s>(&%s::%s);"
+                         % (inst.method_pointer_type(ret, params, m), inst.probe, m["name"]))
+            if m["static"]:
+                callee = "%s::%s" % (inst.probe, m["name"])
+            else:
+                callee = "std::declval<%s &>().%s" % (inst.probe, m["name"])
+            lines += default_argument_calls(m, params, callee, "    ")
+        return lines
+
+    def method_template_check(self, m, inst):
+        key = qualified(m)
+        lines = []
+        for args in TEMPLATE_ARGS.get(key, []):
+            params = [substitute(inst.qualify(p), m["template_params"], args) for p in m["params"]]
+            ret = substitute(inst.qualify(m["return"]), m["template_params"], args)
+            lines.append("    // %s with %s" % (describe(m), ", ".join(args)))
+            lines.append("    (void)static_cast<%s>(&%s::template %s<%s>);" % (
+                inst.method_pointer_type(ret, params, m), inst.probe, m["name"], ", ".join(args)))
+        if key not in TEMPLATE_ARGS:
+            lines.append("    // %s: checked through its explicit specializations" % describe(m))
+        return lines
+
+    def destructor_check(self, m, inst):
+        if not m["virtual"]:
+            return []
+        return ["    static_assert(std::has_virtual_destructor<%s>::value, \"%s\");"
+                % (inst.type, describe(m))]
+
+    def data_member_check(self, m, inst):
+        return ["    // %s" % describe(m),
+                "    (void)static_cast<%s %s::*>(&%s::%s);"
+                % (inst.qualify(m["type"]), inst.type, inst.probe, m["name"])]
+
+    def static_member_check(self, m, inst):
+        return ["    // %s" % describe(m),
+                "    static_assert(std::is_same<decltype(%s::%s), %s>::value, \"%s\");"
+                % (inst.probe, m["name"], inst.qualify(m["type"]), describe(m))]
+
+    def member_typedef_check(self, m, inst):
+        return ["    static_assert(std::is_same<%s::%s, %s>::value, \"%s\");"
+                % (inst.probe, m["name"], inst.qualify(m["type"]), describe(m))]
+
+    def specialization_check(self, m, inst):
+        params = [inst.qualify(p) for p in m["params"]]
+        ret = inst.qualify(m["return"])
+        return ["    // %s" % describe(m),
+                "    (void)static_cast<%s>(&%s::template %s<%s>);" % (
+                    inst.method_pointer_type(ret, params, m), inst.probe, m["name"],
+                    m["template_args"])]
+
+    def conversion_check(self, m, inst):
+        source = ("const %s &" if m["const"] else "%s &") % inst.type
+        return ["    static_assert(std::is_convertible<%s, %s>::value, \"%s\");"
+                % (source, inst.qualify(m["target"]), describe(m))]
+
+    def overrides_probe(self, inst):
+        """A subclass that overrides every virtual function upstream
+        declared, in the class and its bases, must not be abstract: a pure
+        virtual function added later makes it abstract."""
+        lines = ["// every virtual function of %s (and its bases) that a subclass can override" % inst.type,
+                 "struct %s_overrides : %s {" % (inst.probe, inst.type)]
+        for scope, m in self.chain_virtuals(inst.qual):
+            if scope == inst.qual:
+                params = [inst.qualify(p) for p in m["params"]]
+                ret = inst.qualify(m["return"])
+            else:
+                params = [self.qualify_nested(p, enclosing_scopes(scope)) for p in m["params"]]
+                ret = self.qualify_nested(m["return"], enclosing_scopes(scope))
+            lines.append("  %s %s(%s)%s override { throw 0; } // upstream: %s"
+                         % (ret, m["name"], ", ".join(params), " const" if m["const"] else "",
+                            describe(m)))
+        lines.append("};")
+        lines.append("static_assert(!std::is_abstract<%s_overrides>::value, \"a subclass of %s that "
+                     "overrides every upstream virtual function is abstract: a pure virtual function "
+                     "was added\");" % (inst.probe, inst.type))
+        return lines
+
+    def constructor_probes(self, m, inst):
+        """One derived struct per number of arguments a constructor can be
+        called with, its defaulted arguments left out one by one."""
+        params = [inst.qualify(p) for p in m["params"]]
+        lines = []
+        for n in range(nb_required_params(m), len(params) + 1):
+            self.nb_constructor_probes += 1
+            name = "%s_ctor%d" % (inst.probe, self.nb_constructor_probes)
+            args = ", ".join("std::forward<%s>(a%d)" % (p, i) for i, p in enumerate(params[:n]))
+            decl = ", ".join("%s a%d" % (p, i) for i, p in enumerate(params[:n]))
+            lines.append("// %s with %d argument(s)" % (describe(m), n))
+            lines.append("struct %s : %s { %s(%s) : %s(%s) {} };"
+                         % (name, inst.type, name, decl, inst.type, args))
+        return lines
+
+    # Namespace scope ------------------------------------------------------
+
+    def free_probe(self):
+        """Free functions, variables, enumerators (of every scope) and
+        typedefs at namespace scope."""
+        lines = ["namespace compat_probe_free {", "inline void check() {"]
+        for e in self.entries:
+            if is_class_scope(e.get("scope")) and e["kind"] != "enumerator":
+                continue
+            check = self.free_checks.get(e["kind"])
+            if check is not None:
+                lines += check(e, qualified(e))
+        lines += ["}", "}", ""]
+        return lines
+
+    def function_check(self, e, qual):
+        return (["  // %s" % describe(e),
+                 "  (void)static_cast<%s>(&%s);" % (function_pointer_type(e["return"], e["params"]), qual)]
+                + default_argument_calls(e, e["params"], qual, "  "))
+
+    def function_template_check(self, e, qual):
+        lines = []
+        for args in TEMPLATE_ARGS.get(qual, []):
+            params = [substitute(p, e["template_params"], args) for p in e["params"]]
+            ret = substitute(e["return"], e["template_params"], args)
+            lines.append("  // %s with %s" % (describe(e), ", ".join(args)))
+            lines.append("  (void)static_cast<%s>(&%s <%s>);"
+                         % (function_pointer_type(ret, params), qual, ", ".join(args)))
+        return lines
+
+    def variable_check(self, e, qual):
+        return ["  static_assert(std::is_same<decltype(%s), %s>::value, \"%s\");"
+                % (qual, e["type"], describe(e))]
+
+    def enumerator_check(self, e, qual):
+        return ["  static_assert(static_cast<long long>(%s) == %d, \"%s\");"
+                % (qual, e["value"], describe(e))]
+
+    def typedef_check(self, e, qual):
+        return ["  static_assert(std::is_same<%s, %s>::value, \"%s\");"
+                % (qual, e["type"], describe(e))]
+
+    def main_function(self):
+        lines = ["int main() {", "  compat_probe_free::check();"]
+        for cls in self.classes:
+            if cls.get("final"):
+                continue
+            for template_arg in self.instantiations(cls):
+                lines.append("  %s::check();" % probe_name(qualified(cls), template_arg))
+        lines += ["  return 0;", "}"]
+        return lines
 
 
 def attach_descriptions(lines):
@@ -919,33 +1234,9 @@ def attach_descriptions(lines):
     return out
 
 
-def substitute(spelling, template_params, args):
-    s = spelling
-    for p, a in zip(template_params, args):
-        words = p.split()
-        if len(words) < 2:
-            continue  # unnamed template parameter
-        name = words[-1]
-        s = re.sub(r"\b%s\b" % re.escape(name), a, s)
-    return s
-
-
-def default_calls(m, P, params, static=False, free=None):
-    """Calls that leave out each defaulted trailing argument."""
-    out = []
-    defaults = m.get("defaults") or []
-    n_required = sum(1 for d in defaults if d is None)
-    for n in range(n_required, len(params)):
-        args = ", ".join("std::declval<%s>()" % (p if "&" in p else p) for p in params[:n])
-        if free:
-            out.append("  (void)sizeof((%s(%s), 0)); // defaults after argument %d" % (free, args, n))
-        elif static:
-            out.append("    (void)sizeof((%s::%s(%s), 0)); // defaults after argument %d"
-                       % (P, m["name"], args, n))
-        else:
-            out.append("    (void)sizeof((std::declval<%s &>().%s(%s), 0)); // defaults after argument %d"
-                       % (P, m["name"], args, n))
-    return out
+def generate_probe(entries):
+    """The C++ file that compiles only if every entry still exists."""
+    return ProbeWriter(entries).write()
 
 
 def generate_sizes(entries):
@@ -959,10 +1250,10 @@ def generate_sizes(entries):
         if e["kind"] not in ("class", "class_template"):
             continue
         q = qualified(e)
-        insts = [q]
+        types = [q]
         if e["kind"] == "class_template":
-            insts = ["%s<%s>" % (q, a) for a in CLASS_TEMPLATE_ARGS.get(e["name"], [])[:1]]
-        for t in insts:
+            types = ["%s<%s>" % (q, a) for a in CLASS_TEMPLATE_ARGS.get(e["name"], [])[:1]]
+        for t in types:
             out.append('  std::printf("%%-60s size %%4zu align %%2zu polymorphic %%d\\n", "%s", sizeof(%s), alignof(%s), (int)std::is_polymorphic<%s>::value);'
                        % (t, t, t, t))
     out.append("  return 0;")
@@ -971,27 +1262,71 @@ def generate_sizes(entries):
 
 
 # --------------------------------------------------------------------------
+# Snapshot files and command line
+# --------------------------------------------------------------------------
 def read_snapshot(path):
     entries = []
-    for line in open(path):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        entries.append(json.loads(line))
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                entries.append(json.loads(line))
     return entries
 
 
 def write_snapshot(entries, path, source):
+    """Write entries one JSON object per line, after a header naming the
+    source tree. path None or - means stdout."""
     lines = ["# Public C++ API of cRacklet, written by tools/compat/cpp_api.py dump",
              "# Source: %s" % source,
              "# One JSON object per line. Regenerate, do not edit."]
-    for e in entries:
-        lines.append(json.dumps(e, sort_keys=True))
-    text = "\n".join(lines) + "\n"
-    if path in (None, "-"):
-        sys.stdout.write(text)
-    else:
-        open(path, "w").write(text)
+    lines += [json.dumps(e, sort_keys=True) for e in entries]
+    write_output("\n".join(lines) + "\n", None if path == "-" else path)
+
+
+def run_dump(args):
+    if cindex is None:
+        sys.exit("cpp_api.py: libclang Python bindings not found (pip install libclang)")
+    entries = dump(args.src_dir)
+    write_snapshot(entries, args.output, args.source_label or os.path.abspath(args.src_dir))
+
+
+def run_diff(args):
+    removed, changed, added = compare(read_snapshot(args.old), read_snapshot(args.new))
+    for s in removed + changed:
+        print(s)
+    if not args.no_added:
+        for s in added:
+            print(s)
+    print("%d removed, %d changed, %d added" % (len(removed), len(changed), len(added)))
+    sys.exit(1 if removed or changed else 0)
+
+
+def run_check(args):
+    # Exit code 77 tells ctest that the check could not run
+    # (SKIP_RETURN_CODE in tests/compat/CMakeLists.txt)
+    if cindex is None:
+        print("libclang Python bindings not found (pip install libclang): not run")
+        sys.exit(77)
+    try:
+        current = dump(args.src_dir)
+    except cindex.LibclangError as error:
+        print("libclang could not be loaded (%s): not run" % error)
+        sys.exit(77)
+    removed, changed, added = compare(read_snapshot(args.snapshot), current)
+    for line in removed + changed:
+        print(line)
+    print("%d removed, %d changed, %d added (additions are allowed)"
+          % (len(removed), len(changed), len(added)))
+    sys.exit(1 if removed or changed else 0)
+
+
+def run_probe(args):
+    write_output(generate_probe(read_snapshot(args.snapshot)), args.output)
+
+
+def run_sizes(args):
+    write_output(generate_sizes(read_snapshot(args.snapshot)), args.output)
 
 
 def main():
@@ -1015,52 +1350,9 @@ def main():
     z.add_argument("snapshot")
     z.add_argument("-o", "--output")
     args = ap.parse_args()
-
-    if args.cmd == "dump":
-        entries = dump(args.src_dir)
-        write_snapshot(entries, args.output, args.source_label or os.path.abspath(args.src_dir))
-    elif args.cmd == "diff":
-        removed, changed, added = compare(read_snapshot(args.old), read_snapshot(args.new))
-        for s in removed + changed:
-            print(s)
-        if not args.no_added:
-            for s in added:
-                print(s)
-        print("%d removed, %d changed, %d added" % (len(removed), len(changed), len(added)))
-        sys.exit(1 if removed or changed else 0)
-    elif args.cmd == "check":
-        # Exit code 77 tells ctest that the check could not run
-        # (SKIP_RETURN_CODE in tests/compat/CMakeLists.txt)
-        try:
-            import clang.cindex  # noqa: F401
-        except ImportError:
-            print("libclang Python bindings not found (pip install libclang): not run")
-            sys.exit(77)
-        try:
-            current = dump(args.src_dir)
-        except Exception as error:
-            if type(error).__name__ == "LibclangError":
-                print("libclang could not be loaded (%s): not run" % error)
-                sys.exit(77)
-            raise
-        removed, changed, added = compare(read_snapshot(args.snapshot), current)
-        for line in removed + changed:
-            print(line)
-        print("%d removed, %d changed, %d added (additions are allowed)"
-              % (len(removed), len(changed), len(added)))
-        sys.exit(1 if removed or changed else 0)
-    elif args.cmd == "sizes":
-        text = generate_sizes(read_snapshot(args.snapshot))
-        if args.output:
-            open(args.output, "w").write(text)
-        else:
-            sys.stdout.write(text)
-    elif args.cmd == "probe":
-        text = generate_probe(read_snapshot(args.snapshot), args.snapshot)
-        if args.output:
-            open(args.output, "w").write(text)
-        else:
-            sys.stdout.write(text)
+    commands = {"dump": run_dump, "diff": run_diff, "check": run_check,
+                "probe": run_probe, "sizes": run_sizes}
+    commands[args.cmd](args)
 
 
 if __name__ == "__main__":

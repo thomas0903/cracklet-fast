@@ -72,7 +72,7 @@ Observed: the fork's results depend on the x86 instruction set at roundoff level
 
 Needed: whether you restart runs on nodes of another generation, without AVX2 and FMA.
 
-Why it matters: if you do, the fork can be built without the instruction-set versions (`-DCRACKLET_HAVE_TARGET_CLONES=OFF -DCRACKLET_HAVE_SWEEP_AVX2_FMA=OFF`) at about 7% to 22% more time in the time loop; if not, nothing needs to change. Every AVX2 machine, Ice Lake included, gives the same bits.
+Why it matters: if you do, the fork can be built without the instruction-set versions (`-DCRACKLET_SWEEP_VERSIONS=OFF`) at about 7% to 22% more time in the time loop; if not, nothing needs to change. Every AVX2 machine, Ice Lake included, gives the same bits.
 
 ### 8. The small load component from `cos(M_PI/2)`
 
@@ -260,9 +260,9 @@ Where: [`src/spectral_convolution_manager.hh`](https://gitlab.com/cracklet/crack
 
 Observed: the header has no include guard; including it twice is an error.
 
-Fork: unchanged (the file is kept byte-identical as the reference implementation).
+Fork: adds an include guard in the style of the other headers. The class is unchanged.
 
-Needed: nothing; a one-line fix upstream.
+Needed: nothing; a three-line fix upstream.
 
 ### 26. `DataDumper::dump` with an unknown name
 

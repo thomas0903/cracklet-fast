@@ -1,0 +1,5 @@
+threads,binding,variant,fork_wall_s,fork_time_loop_s
+16,none,huge page hint,55.1,37.54
+16,none,huge pages off,39.59,37.21
+64,close,huge page hint,40.15,26.29
+64,close,huge pages off,22.41,19.67

@@ -82,6 +82,8 @@ void PointsDumper::writeStagedText() {
   const UInt nb_points = points.size();
   const UInt nb_fields = fields.size();
 
+  // The stream loop below and the buffered loop after it must print the same
+  // characters; test_data_dumper_output.cc checks that they do.
   if (!cRacklet::text_output::streamMatchesFormatValue(file)) {
     for (UInt p = 0; p < nb_points; ++p) {
       for (UInt f = 0; f < nb_fields; ++f) {
