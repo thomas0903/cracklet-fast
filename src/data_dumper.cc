@@ -31,6 +31,119 @@
 /* -------------------------------------------------------------------------- */
 #include "data_dumper.hh"
 #include <time.h>
+#include <charconv>
+#include <clocale>
+#include <cstdio>
+#include <cstring>
+#include <locale>
+/* -------------------------------------------------------------------------- */
+#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
+#define CRACKLET_HAS_FLOAT_TO_CHARS
+#endif
+
+/* -------------------------------------------------------------------------- */
+// Text and binary dumps collect their bytes in a buffer and write it in a few
+// calls: inserting each value into the stream is slow.
+namespace {
+
+const std::size_t buffer_size = 1 << 16;
+// Upper bound on the number of characters formatValue writes for one value
+const std::size_t max_value_chars = 32;
+
+// Writes value as a stream in std::scientific mode with precision 9 prints it
+// in the classic locale, which is snprintf("%.9e") in the "C" locale; for
+// finite values std::to_chars gives the same characters
+char * formatValue(char * out, Real value) {
+
+#if defined(CRACKLET_HAS_FLOAT_TO_CHARS)
+  if (std::isfinite(value))
+    return std::to_chars(out, out + max_value_chars, value,
+			 std::chars_format::scientific, 9).ptr;
+#endif
+  // Infinities and NaN, whose spelling is up to the C library, or no
+  // floating-point std::to_chars
+  return out + std::snprintf(out, max_value_chars, "%.9e", value);
+}
+
+char * formatValue(char * out, UInt value) {
+  return std::to_chars(out, out + max_value_chars, value).ptr;
+}
+
+// True if stream, set to std::scientific and precision 9, prints numbers as
+// formatValue does: no other flag, no width, the classic locale
+bool streamMatchesFormatValue(const std::ostream & stream) {
+
+  const std::ios::fmtflags default_flags = std::ios::skipws | std::ios::dec;
+  bool same_format = (stream.flags() == (default_flags | std::ios::scientific))
+    && (stream.precision() == 9)
+    && (stream.width() == 0)
+    && (stream.getloc() == std::locale::classic());
+#if !defined(CRACKLET_HAS_FLOAT_TO_CHARS)
+  // snprintf uses the decimal point of the C library locale, the streams
+  // always use the one of the "C" locale
+  same_format = same_format && (std::strcmp(std::localeconv()->decimal_point, ".") == 0);
+#endif
+  return same_format;
+}
+
+// Writes to file the bytes that put(i, position) stores at position, at most
+// max_bytes of them, for i = 0 to size-1
+template<class Put>
+void writeBuffered(std::ofstream & file, UInt size, std::size_t max_bytes, Put put) {
+
+  char buffer[buffer_size];
+  char * end = buffer;
+  for (UInt i = 0; i < size; ++i) {
+    if ((std::size_t)(buffer + buffer_size - end) < max_bytes) {
+      file.write(buffer, end - buffer);
+      end = buffer;
+    }
+    end = put(i, end);
+  }
+  file.write(buffer, end - buffer);
+}
+
+template<class Value>
+void writeValues(std::ofstream & file, const Value * values, UInt size, UInt stride) {
+
+  file << std::scientific << std::setprecision(9);
+  if (!streamMatchesFormatValue(file)) {
+    for (UInt i = 0; i < size; ++i)
+      file << values[i*stride] << " ";
+    return;
+  }
+  writeBuffered(file, size, max_value_chars + 1, [&](UInt i, char * out) {
+    out = formatValue(out, values[i*stride]);
+    *out = ' ';
+    return out + 1;
+  });
+}
+
+}
+
+/* -------------------------------------------------------------------------- */
+void Dumper::writeText(const Real * values, UInt size) {
+  writeValues(file, values, size, stride);
+}
+
+/* -------------------------------------------------------------------------- */
+void Dumper::writeText(const UInt * values, UInt size) {
+  writeValues(file, values, size, stride);
+}
+
+/* -------------------------------------------------------------------------- */
+void Dumper::writeBinary(const char * values, std::size_t value_size, UInt size) {
+
+  if (stride == 1) {
+    file.write(values, size*value_size);
+    return;
+  }
+  writeBuffered(file, size, value_size, [&](UInt i, char * out) {
+    std::memcpy(out, values + (std::size_t)(i*stride)*value_size, value_size);
+    return out + value_size;
+  });
+}
+
 /* -------------------------------------------------------------------------- */
 void PointsDumper::dump() {
 
