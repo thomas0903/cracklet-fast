@@ -898,11 +898,13 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
   Real * lane = laneOf(mode, h);
   Real sums[values_per_lane];
   std::copy_n(lane, values_per_lane, sums);
-  // Samples block_start+1+i, oldest first, with lag h-i at most N-1
-  const HistoryValue * samples = blockOf(mode);
+  // Samples block_start+1+i, oldest first, with lag h-i at most N-1. Counted
+  // from 0: GCC then pairs real and imaginary parts in vector instructions,
+  // which it does not for a loop starting at first.
   const UInt first = (h + 1 > N) ? h + 1 - N : 0;
-  for (UInt i = first; i <= h; ++i)
-    addTerms(rotate(samples + (Idx)entry_size * i, c, s), rows.k, h - i, sums);
+  const HistoryValue * oldest = blockOf(mode) + (Idx)entry_size * first;
+  for (UInt k = 0; k <= h - first; ++k)
+    addTerms(rotate(oldest + (Idx)entry_size * k, c, s), rows.k, h - first - k, sums);
   std::copy_n(sums, values_per_lane, lane);
 }
 
