@@ -563,13 +563,15 @@ void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
     
   checkVectorSize("SpectralModel::setLoadingFromVector", loading, total_n_ele*dim,
 		  "three components per element");
-  forEachPointBlock(total_n_ele, [&](UInt begin, UInt end) {
-    for (UInt side = 0; side < 2; ++side) {
-      for (UInt k = begin*dim; k < end*dim; ++k) {
-        loads[side][k] = loading[k];
+  for (UInt x = 0; x < n_ele[0]; ++x) {
+    for (UInt z = 0; z < n_ele[1]; ++z) {
+      for (UInt side = 0; side < 2; ++side) {
+	for (UInt j = 0; j < dim; ++j) {
+	  loads[side][(x*dim+j)+z*n_ele[0]*dim] = loading[(x*dim+j)+z*n_ele[0]*dim];
+	}
       }
     }
-  });
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -577,13 +579,15 @@ void SpectralModel::perturbLoadingFromVector(std::vector<Real> perturbation) {
 
   checkVectorSize("SpectralModel::perturbLoadingFromVector", perturbation,
 		  total_n_ele*dim, "three components per element");
-  forEachPointBlock(total_n_ele, [&](UInt begin, UInt end) {
-    for (UInt side = 0; side < 2; ++side) {
-      for (UInt k = begin*dim; k < end*dim; ++k) {
-        loads[side][k] += perturbation[k];
+  for (UInt x = 0; x < n_ele[0]; ++x) {
+    for (UInt z = 0; z < n_ele[1]; ++z) {
+      for (UInt side = 0; side < 2; ++side) {
+	for (UInt j = 0; j < dim; ++j) {
+	  loads[side][(x*dim+j)+z*n_ele[0]*dim] += perturbation[(x*dim+j)+z*n_ele[0]*dim];
+	}
       }
     }
-  });
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -654,8 +658,12 @@ void SpectralModel::setDisplacements(std::vector<Real> displ,UInt side) {
   
   checkVectorSize("SpectralModel::setDisplacements", displ, total_n_ele*dim,
 		  "three components per element");
-  for (UInt k = 0; k < total_n_ele*dim; ++k) {
-    displacements[side][k] = displ[k];
+  for (UInt i = 0; i < n_ele[0]; ++i) {
+    for (UInt j = 0; j < n_ele[1]; ++j) {
+      for (UInt d = 0; d < dim; ++d) {
+	displacements[side][(i+j*n_ele[0])*dim+d] = displ[(i+j*n_ele[0])*dim+d];
+      }
+    }
   }  
 }
 
@@ -664,8 +672,12 @@ void SpectralModel::setVelocities(std::vector<Real> vel,UInt side) {
   
   checkVectorSize("SpectralModel::setVelocities", vel, total_n_ele*dim,
 		  "three components per element");
-  for (UInt k = 0; k < total_n_ele*dim; ++k) {
-    velocities[side][k] = vel[k];
+  for (UInt i = 0; i < n_ele[0]; ++i) {
+    for (UInt j = 0; j < n_ele[1]; ++j) {
+      for (UInt d = 0; d < dim; ++d) {
+	velocities[side][(i+j*n_ele[0])*dim+d] = vel[(i+j*n_ele[0])*dim+d];
+      }
+    }
   }
 }
 
