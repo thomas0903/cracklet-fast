@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check run.py: CPU affinity of the cases, and failed runs across a resume.
+"""Check run.py: CPU affinity of the cases, failed runs across a resume, and
+the record of the libcRacklet the cases load.
 
 usage: selftest_run.py BUILD_DIR
 
@@ -19,16 +20,27 @@ failed dump and repetition again and keep the failed runs on record: the
 summary row counts the failure, and run.py exits 1 after the resume too.
 Then a resume of the same directory with another tier must be refused
 before any run. These checks need no build and run everywhere.
+
+Library: asks run.py which libcRacklet the case binaries of BUILD_DIR load,
+with the environment pointing at a byte-identical copy of the build's
+library (which counts as the same) and at a copy with one byte more (which
+must be reported as overridden) through LD_LIBRARY_PATH, LD_PRELOAD and an
+empty LD_LIBRARY_PATH entry, which the loader reads as the working directory.
+Linux only; skipped when the cases link cRacklet statically.
 """
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 RUN_PY = Path(__file__).resolve().parent / "run.py"
+sys.path.insert(0, str(RUN_PY.parent))
+import run  # noqa: E402
 
 # Stands in for bench_asperity_3d. Counts its calls in $FAKE_CASE_CALLS and
 # exits 3 on the calls listed in $FAKE_CASE_FAIL.
@@ -51,7 +63,11 @@ def check_affinity(build):
         print("selftest_run: affinity skipped, fewer than 2 usable CPUs")
         return None
     threads = min(4, cpus)
-    env = dict(os.environ, OMP_PROC_BIND="close", OMP_PLACES="cores")
+    # Idle threads that sleep lower the CPU seconds per wall second this check
+    # measures, the more so on a loaded machine, so the case gets threads that
+    # spin. libgomp ignores OMP_WAIT_POLICY=active while GOMP_SPINCOUNT=0 is set.
+    env = dict(os.environ, OMP_PROC_BIND="close", OMP_PLACES="cores", OMP_WAIT_POLICY="active")
+    env.pop("GOMP_SPINCOUNT", None)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "res"
         cmd = [sys.executable, str(RUN_PY), "--build", build, "--out", str(out),
@@ -112,6 +128,46 @@ def check_resume(tmp):
     return "; ".join(problems) or None
 
 
+def check_library(build):
+    """None when run.py tells a library from the environment from the build's own, else what is wrong."""
+    if not sys.platform.startswith("linux"):
+        print("selftest_run: library skipped, ldd is Linux only")
+        return None
+    case_dir = run.locate_cases(Path(build).resolve())
+    executable = case_dir / "bench_asperity_3d"
+    clean = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")}
+    m = re.search(r"libcRacklet\S*\s+=>\s+(/\S+)", run.command_output(["ldd", str(executable)], env=clean) or "")
+    if m is None:
+        print("selftest_run: library skipped, the cases do not load a shared libcRacklet")
+        return None
+    own = Path(os.path.realpath(m.group(1)))
+    expected_sha256 = run.cracklet_library(executable, case_dir, clean)["sha256"]
+    problems = []
+    with tempfile.TemporaryDirectory() as tmp:
+        same, other = Path(tmp) / "same", Path(tmp) / "other"
+        for d in (same, other):
+            d.mkdir()
+            shutil.copy(own, d / own.name)
+        with open(other / own.name, "ab") as f:
+            f.write(b"\0")
+        checks = [
+            ("own run path", clean, case_dir, False, True),
+            ("identical copy in LD_LIBRARY_PATH", dict(clean, LD_LIBRARY_PATH=str(same)), case_dir, False, True),
+            ("identical copy in LD_PRELOAD", dict(clean, LD_PRELOAD=str(same / own.name)), case_dir, False, True),
+            ("other library in LD_LIBRARY_PATH", dict(clean, LD_LIBRARY_PATH=str(other)), case_dir, True, False),
+            ("other library in LD_PRELOAD", dict(clean, LD_PRELOAD=str(other / own.name)), case_dir, True, False),
+            ("other library in the working directory, empty LD_LIBRARY_PATH entry",
+             dict(clean, LD_LIBRARY_PATH=":"), other, True, False),
+        ]
+        for name, env, cwd, overridden, same_contents in checks:
+            record = run.cracklet_library(executable, cwd, env)
+            if (record is None or record["overridden_by_environment"] != overridden
+                    or (record["sha256"] == expected_sha256) != same_contents):
+                problems.append(f"{name}: {record}")
+    print(f"selftest_run: library, {len(checks)} environments, {len(problems)} wrong")
+    return "; ".join(problems) or None
+
+
 def check_resume_in_scratch():
     with tempfile.TemporaryDirectory() as tmp:
         return check_resume(Path(tmp))
@@ -122,7 +178,8 @@ def main():
         sys.exit(__doc__)
     failures = 0
     for name, check in (("affinity", lambda: check_affinity(sys.argv[1])),
-                        ("resume", check_resume_in_scratch)):
+                        ("resume", check_resume_in_scratch),
+                        ("library", lambda: check_library(sys.argv[1]))):
         problem = check()
         failures += problem is not None
         print(f"selftest_run: {name} {'ok' if problem is None else 'FAIL, ' + problem}")

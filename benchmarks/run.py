@@ -330,27 +330,44 @@ def library_versions(executable):
     return libraries
 
 
-def cracklet_library(executable):
+def cracklet_library(executable, cwd, environ=None):
     """File name and SHA-256 of the libcRacklet the cases load (Linux; None elsewhere or when linked statically).
 
-    overridden_by_environment is true when LD_LIBRARY_PATH or LD_PRELOAD makes
-    the cases load another libcRacklet than the one their own run path finds,
-    so that the results belong to another build than the one recorded here.
+    ldd runs in cwd, the working directory of the cases, because the dynamic
+    loader reads an empty LD_LIBRARY_PATH entry as the current directory.
+    overridden_by_environment is true when LD_LIBRARY_PATH or LD_PRELOAD (in
+    environ, by default this process's environment) makes the cases load
+    another libcRacklet than the one their own run path finds: one with other
+    contents, or none at all. A byte-identical copy, such as an installed
+    library, counts as the same.
     """
     if not sys.platform.startswith("linux"):
         return None
+    environ = os.environ if environ is None else environ
 
     def resolve(env):
-        m = re.search(r"libcRacklet\S*\s+=>\s+(/\S+)", command_output(["ldd", str(executable)], env=env) or "")
-        return os.path.realpath(m.group(1)) if m else None
-
-    loaded = resolve(None)
-    if loaded is None:
+        """The libcRacklet ldd reports with env: a dependency it resolved
+        ("libcRacklet.so => /path (0x...)"), a preloaded library or one found
+        through an empty LD_LIBRARY_PATH entry ("path/libcRacklet.so (0x...)")."""
+        listing = command_output(["ldd", str(executable)], cwd=cwd, env=dict(env)) or ""
+        for line in listing.splitlines():
+            m = (re.match(r"\s*libcRacklet\S*\s+=>\s+(/\S+)", line)
+                 or re.match(r"\s*(\S*libcRacklet[^\s/]*)\s+\(0x", line))
+            if m:
+                return Path(os.path.realpath(Path(cwd) / m.group(1)))
         return None
-    linked = resolve({k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")})
-    return {"file": Path(loaded).name,
-            "sha256": hashlib.sha256(Path(loaded).read_bytes()).hexdigest(),
-            "overridden_by_environment": linked is not None and linked != loaded}
+
+    def sha256(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path and path.is_file() else None
+
+    loaded = resolve(environ)
+    linked = resolve({k: v for k, v in environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")})
+    if loaded is None and linked is None:
+        return None
+    loaded_sha256 = sha256(loaded)
+    return {"file": loaded.name if loaded else None,
+            "sha256": loaded_sha256,
+            "overridden_by_environment": linked is not None and sha256(linked) != loaded_sha256}
 
 
 def build_info(case_dir):
@@ -382,7 +399,7 @@ def build_info(case_dir):
             bench_cache.get(f"CMAKE_CXX_FLAGS_{bench_cache.get('CMAKE_BUILD_TYPE', '').upper()}", "")])).strip(),
         "cracklet_source": git_info(lib_cache.get("cRacklet_SOURCE_DIR")),
         "libraries": library_versions(case_dir / "bench_asperity_3d"),
-        "cracklet_library": cracklet_library(case_dir / "bench_asperity_3d"),
+        "cracklet_library": cracklet_library(case_dir / "bench_asperity_3d", case_dir),
     })
     return info
 
