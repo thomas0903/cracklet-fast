@@ -117,8 +117,8 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
     for (UInt d = 0; d < dim; ++d) {
       jump[p*dim+d] = top[p*dim+d] - bot[p*dim+d];
     }
-    // Separate statements keep upstream's rounding: clang fuses a*b+c into
-    // a multiply-add only within one expression.
+    // Separate statements keep the rounding of the CrackProfile operators:
+    // clang fuses a*b+c into a multiply-add only within one expression.
     const Real jump_x_squared = jump[p*dim]*jump[p*dim];
     const Real jump_z_squared = jump[p*dim+2]*jump[p*dim+2];
     shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
@@ -129,7 +129,7 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
 // Name of the file of the pre-computed kernel H11, H22 or K12 of a half-space
 // of Poisson ratio nu: nu_.35_h11.dat for nu = 0.35. The bottom side of a
 // model with two different materials reads the files with a "b" before the
-// extension (nu_.35_h11b.dat), as upstream.
+// extension (nu_.35_h11b.dat).
 std::string kernelFileName(Real nu, ModalConvolutionEngine::Kernel kernel, UInt side,
                            bool same_materials) {
 
@@ -375,7 +375,8 @@ void SpectralModel::initConvolutionEngines(bool blank) {
       kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
                                                              history_lengths[side], nb_kernels);
 
-    // Only a blank run prints the memory it would need
+    // Only a blank run prints the memory it would need, with an engine for
+    // each side: the bottom side of a homogeneous model may get one later
     if (blank) {
       if (!same_kernels_as_top)
         size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side],
@@ -384,8 +385,8 @@ void SpectralModel::initConvolutionEngines(bool blank) {
     }
 
     // The kernel files of each side are read also when the table of the top
-    // side is reused, and in a blank run (no table): the check of nu and the
-    // lines printed stay those of upstream
+    // side is reused, and in a blank run (no table): each side checks its nu
+    // and prints its lines
     loadKernelFunctors(nu[side], side, same_materials,
                        same_kernels_as_top ? nullptr : kernels[side].get());
 
@@ -404,8 +405,8 @@ void SpectralModel::initConvolutionEngines(bool blank) {
 
 /* -------------------------------------------------------------------------- */
 namespace {
-// Restart file of the convolution history of one side (same name as upstream's
-// SpectralConvolutionManager::restart)
+// Restart file of the convolution history of one side (the name
+// SpectralConvolutionManager::restart uses)
 std::string convolutionRestartFile(UInt side) {
 
   std::stringstream filename;
@@ -507,8 +508,8 @@ void SpectralModel::setLoadingCase(Real load, Real psi, Real phi, bool write) {
 /* -------------------------------------------------------------------------- */
 namespace {
 // Stops with an error if the vector given to setter holds fewer than
-// nb_needed values. A longer vector is accepted, as upstream did: only its
-// first nb_needed values are read.
+// nb_needed values. A longer vector is accepted: only its first nb_needed
+// values are read.
 void checkVectorSize(const std::string & setter, const std::vector<Real> & values,
 		     UInt nb_needed, const std::string & content) {
   if (values.size() >= nb_needed)
@@ -736,8 +737,8 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
        F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
        F1 = c*FL - s*FT,   F3 = s*FL + c*FT
 
-     which expands to upstream's eight convolutions. A 2D interface is c = 1,
-     s = 0. F_it is laid out as [component][mode][re|im], mean first. */
+     which expands to the eight convolutions of the Cartesian form. A 2D
+     interface is c = 1, s = 0. */
 
   using Engine = ModalConvolutionEngine;
   // With mirror_of_top, the bottom side has no engine: its convolutions of uL
@@ -759,6 +760,9 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
   const Real D = 2 - eta[side];
   const UInt nb_modes = total_nele_fft-1;
 
+  // Both spectra are laid out as [component][mode][re|im]. U, written by
+  // stridedFFT, has no mean mode; F_it, the input of the backward FFT, starts
+  // each component with it, so that mode is entry mode+1 there.
   auto displacement = [&](UInt component, UInt mode) {
     const Real * value = U + 2*(component*nb_modes + mode);
     return std::complex<Real>(value[0], value[1]);

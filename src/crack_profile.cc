@@ -153,6 +153,10 @@ void CrackProfile::planRowsThenColumns(bool forward_fft, UInt dim) {
                               forward_fft ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE);
   };
 
+  // Each component gets plans of its own. Its values start at &heights[d]
+  // and its modes d*n_fft_per_dim into the spectrum, at an alignment that
+  // differs from one component to the next, and FFTW runs a plan on other
+  // arrays only at the alignment of those it was made for.
   component_plans.resize(dim);
   for (UInt d = 0; d < dim; ++d) {
     ComponentPlans & component = component_plans[d];

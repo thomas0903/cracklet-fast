@@ -76,6 +76,7 @@ public:
   void initFFT(bool forward_fft, UInt dim);
   // finalize and free fftw library objects. Finalizing the last profile with
   // fftw objects calls fftw_cleanup. Calling it again does nothing.
+  // SetGridSize, initFFT and finalizeFFT must not run on two threads at once.
   void finalizeFFT();
   // get the total number of data stored
   UInt size() const {return heights.size();}
@@ -95,7 +96,7 @@ public:
   void backwardFFT();
   // the spectrum, output of the forward FFT and input of the backward FFT:
   // three components of n[1]*(n[0]/2+1) modes, each starting with its mean,
-  // as {re,im} pairs. NULL without initFFT.
+  // as {re,im} pairs. NULL without initFFT. The backward FFT overwrites it.
   Real * getSpectrum() {return reinterpret_cast<Real *>(data_fft);}
   // true when the FFTs run as blocks of rows and columns on all the threads
   // (planes of 2^16 points or more), false for one fftw plan on one thread
