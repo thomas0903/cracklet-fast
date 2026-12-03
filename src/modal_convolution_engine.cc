@@ -68,28 +68,6 @@ using HistoryValue = ModalConvolutionEngine::HistoryValue;
 // Values of a lane: real and imaginary parts of the five convolutions
 constexpr UInt values_per_lane = 2 * ModalConvolutionEngine::nb_convolutions;
 
-// Displacement components seen by the convolutions of a mode (see the header)
-enum class Component { along, normal, across };
-
-// Value of a component for one history entry {u1 re, u1 im, u2 re, u2 im, u3 re, u3 im}
-template <Component component>
-inline void project(const HistoryValue * entry, Real c, Real s, Real & re, Real & im) {
-  if (component == Component::along) {     // uL = c*u1 + s*u3
-    re = c * entry[0] + s * entry[4];
-    im = c * entry[1] + s * entry[5];
-  } else if (component == Component::normal) {  // u2
-    re = entry[2];
-    im = entry[3];
-  } else {                                 // uT = -s*u1 + c*u3
-    // Written c*u3 - s*u1, while the sweep computes (-s)*u1 + c*u3. With
-    // multiply-add contraction the two forms round differently. Each is kept
-    // as it is, since changing either changes results at roundoff level; a
-    // restart replays the same code paths, so continuing stays bitwise.
-    re = c * entry[4] - s * entry[0];
-    im = c * entry[5] - s * entry[1];
-  }
-}
-
 // Whether to ask for transparent huge pages: yes unless the environment
 // variable CRACKLET_HUGE_PAGES is 0, read once, when the first engine is
 // built (see the header).
@@ -134,15 +112,24 @@ inline UInt kernelEntriesForBlock(UInt block_start) {
   return (UInt)std::min<Idx>(needed, std::numeric_limits<UInt>::max());
 }
 
-// The three components of a history entry seen by the convolutions
+// The inputs of the convolutions (uL, u2, uT) for one history entry
+// {u1 re, u1 im, u2 re, u2 im, u3 re, u3 im}
 struct RotatedEntry {
   Real L_re, L_im, n_re, n_im, T_re, T_im;
 };
 inline RotatedEntry rotate(const HistoryValue * entry, Real c, Real s) {
   RotatedEntry u;
-  project<Component::along>(entry, c, s, u.L_re, u.L_im);
-  project<Component::normal>(entry, c, s, u.n_re, u.n_im);
-  project<Component::across>(entry, c, s, u.T_re, u.T_im);
+  u.L_re = c * entry[0] + s * entry[4]; // uL = c*u1 + s*u3
+  u.L_im = c * entry[1] + s * entry[5];
+  u.n_re = entry[2];                    // u2
+  u.n_im = entry[3];
+  // uT = -s*u1 + c*u3, written c*u3 - s*u1, while the sweep computes
+  // (-s)*u1 + c*u3. With multiply-add contraction the two forms round
+  // differently. Each is kept as it is, since changing either changes results
+  // at roundoff level; a restart replays the same code paths, so continuing
+  // stays bitwise.
+  u.T_re = c * entry[4] - s * entry[0];
+  u.T_im = c * entry[5] - s * entry[1];
   return u;
 }
 
@@ -183,26 +170,25 @@ inline bool uTIsZero(const HistoryValue * entry, Real c, Real s) {
          termIsZero(c, entry[5]);
 }
 
-// Input k found nonzero: clear its flag if clear_found, and set nonzero[k],
-// shared by the threads, if it is still false
-inline void noteNonzeroInput(ModalConvolutionEngine::Input k, bool * flagged, bool clear_found,
-                             std::atomic<bool> * nonzero) {
-  if (clear_found)
-    flagged[k] = false;
-  if (!nonzero[k].load(std::memory_order_relaxed))
-    nonzero[k].store(true, std::memory_order_relaxed);
-}
 // Note each input still flagged in `flagged` (indexed by Input) that is not
-// zero in entry; only the flagged inputs are tested, u2 first as the cheapest
+// zero in entry: set nonzero[k], shared by the threads, if it is still false,
+// and clear flagged[k] if clear_found. Only the flagged inputs are tested, u2
+// first as the cheapest.
 inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool> * nonzero,
                               const HistoryValue * entry, Real c, Real s) {
   using Engine = ModalConvolutionEngine;
+  auto note = [&](Engine::Input k) {
+    if (clear_found)
+      flagged[k] = false;
+    if (!nonzero[k].load(std::memory_order_relaxed))
+      nonzero[k].store(true, std::memory_order_relaxed);
+  };
   if (flagged[Engine::_u2] && !u2IsZero(entry))
-    noteNonzeroInput(Engine::_u2, flagged, clear_found, nonzero);
+    note(Engine::_u2);
   if (flagged[Engine::_uL] && !uLIsZero(entry, c, s))
-    noteNonzeroInput(Engine::_uL, flagged, clear_found, nonzero);
+    note(Engine::_uL);
   if (flagged[Engine::_uT] && !uTIsZero(entry, c, s))
-    noteNonzeroInput(Engine::_uT, flagged, clear_found, nonzero);
+    note(Engine::_uT);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -336,7 +322,7 @@ void modalConvolutionSweep(const HistoryValue * history, UInt N, UInt newest, UI
       for (UInt e = 0; e < nb; ++e) {
         const HistoryValue * entry = first - (Idx)entry_size * e;
         // Written (-s)*u1 + c*u3, while the tail and the lane completion
-        // compute c*u3 - s*u1 (see project). With multiply-add contraction the
+        // compute c*u3 - s*u1 (see rotate). With multiply-add contraction the
         // two forms round differently; changing either changes results.
         const Real uT_re = minus_s * entry[0] + c * entry[4];
         const Real uT_im = minus_s * entry[1] + c * entry[5];
