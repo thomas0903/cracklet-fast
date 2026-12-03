@@ -81,28 +81,39 @@ namespace {
 
 constexpr UInt B = ModalConvolutionEngine::block_length;
 constexpr UInt entry_size = ModalConvolutionEngine::entry_size;
+constexpr UInt shear_entry_size = ModalConvolutionEngine::shear_entry_size;
+constexpr UInt normal_entry_size = ModalConvolutionEngine::normal_entry_size;
+// The Cartesian components of a sample are u1, u2, u3, as in a spectrum and
+// in restart files; u2 is the one normal to the interface
+constexpr UInt normal_component = 1;
+// Position of the real part of u1, u2, u3 in a sample of the block buffer,
+// which holds them in the order u1, u3, u2; u1 and u3 have the same position
+// in an entry of the shear ring
+constexpr UInt position_in_sample[3] = {0, 4, 2};
 // Values of a lane: real and imaginary parts of the five convolutions
 constexpr UInt values_per_lane = 2 * ModalConvolutionEngine::nb_convolutions;
 
 // Displacement components seen by the convolutions of a mode (see the header)
 enum class Component { along, normal, across };
 
-// Value of a component for one history entry {u1 re, u1 im, u2 re, u2 im, u3 re, u3 im}
+// Value of a component for one sample, given by its shear entry
+// {u1 re, u1 im, u3 re, u3 im} and its normal entry {u2 re, u2 im}
 template <Component component>
-inline void project(const Real * entry, Real c, Real s, Real & re, Real & im) {
+inline void project(const Real * shear, const Real * normal, Real c, Real s, Real & re,
+                    Real & im) {
   if (component == Component::along) {     // uL = c*u1 + s*u3
-    re = c * entry[0] + s * entry[4];
-    im = c * entry[1] + s * entry[5];
+    re = c * shear[0] + s * shear[2];
+    im = c * shear[1] + s * shear[3];
   } else if (component == Component::normal) {  // u2
-    re = entry[2];
-    im = entry[3];
+    re = normal[0];
+    im = normal[1];
   } else {                                 // uT = -s*u1 + c*u3
     // Written c*u3 - s*u1, while the sweep computes (-s)*u1 + c*u3. With
     // multiply-add contraction the two forms round differently. Each is kept
     // as it is, since changing either changes results at roundoff level; a
     // restart replays the same code paths, so continuing stays bitwise.
-    re = c * entry[4] - s * entry[0];
-    im = c * entry[5] - s * entry[1];
+    re = c * shear[2] - s * shear[0];
+    im = c * shear[3] - s * shear[1];
   }
 }
 
@@ -149,16 +160,30 @@ inline UInt kernelEntriesForBlock(UInt block_start) {
   return (UInt)std::min<Idx>(needed, std::numeric_limits<UInt>::max());
 }
 
-// The three components of a history entry seen by the convolutions
+// The three components of a sample seen by the convolutions
 struct RotatedEntry {
   Real L_re, L_im, n_re, n_im, T_re, T_im;
 };
-inline RotatedEntry rotate(const Real * entry, Real c, Real s) {
+inline RotatedEntry rotate(const Real * shear, const Real * normal, Real c, Real s) {
   RotatedEntry u;
-  project<Component::along>(entry, c, s, u.L_re, u.L_im);
-  project<Component::normal>(entry, c, s, u.n_re, u.n_im);
-  project<Component::across>(entry, c, s, u.T_re, u.T_im);
+  project<Component::along>(shear, normal, c, s, u.L_re, u.L_im);
+  project<Component::normal>(shear, normal, c, s, u.n_re, u.n_im);
+  project<Component::across>(shear, normal, c, s, u.T_re, u.T_im);
   return u;
+}
+// Same for a sample of the block buffer
+inline RotatedEntry rotate(const Real * sample, Real c, Real s) {
+  return rotate(sample, sample + shear_entry_size, c, s);
+}
+
+// Whether every one of count values is +0, bit for bit (a -0 is not). A mode
+// starts its normal ring at the first u2 value that is not, so that every
+// value it stores is kept as it was, signs of zeros included.
+inline bool allPositiveZero(const Real * values, Idx count) {
+  for (Idx i = 0; i < count; ++i)
+    if ((values[i] != 0.) || std::signbit(values[i]))
+      return false;
+  return true;
 }
 
 // Add the terms of one entry, weighted by the kernel entries at lag, to one
@@ -188,14 +213,14 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
 // an infinity or a NaN is a NaN). A sum of two nonzero terms that cancels is
 // not counted as zero, since with a multiply-add it need not cancel.
 inline bool termIsZero(Real w, Real u) { return (u == 0.) || ((w == 0.) && std::isfinite(u)); }
-inline bool uLIsZero(const Real * entry, Real c, Real s) {
-  return termIsZero(c, entry[0]) && termIsZero(c, entry[1]) && termIsZero(s, entry[4]) &&
-         termIsZero(s, entry[5]);
+inline bool uLIsZero(const Real * shear, Real c, Real s) {
+  return termIsZero(c, shear[0]) && termIsZero(c, shear[1]) && termIsZero(s, shear[2]) &&
+         termIsZero(s, shear[3]);
 }
-inline bool u2IsZero(const Real * entry) { return (entry[2] == 0.) && (entry[3] == 0.); }
-inline bool uTIsZero(const Real * entry, Real c, Real s) {
-  return termIsZero(-s, entry[0]) && termIsZero(-s, entry[1]) && termIsZero(c, entry[4]) &&
-         termIsZero(c, entry[5]);
+inline bool u2IsZero(const Real * normal) { return (normal[0] == 0.) && (normal[1] == 0.); }
+inline bool uTIsZero(const Real * shear, Real c, Real s) {
+  return termIsZero(-s, shear[0]) && termIsZero(-s, shear[1]) && termIsZero(c, shear[2]) &&
+         termIsZero(c, shear[3]);
 }
 
 // Input k found nonzero: clear its flag if clear_found, and set nonzero[k],
@@ -208,26 +233,29 @@ inline void noteNonzeroInput(ModalConvolutionEngine::Input k, bool * flagged, bo
     nonzero[k].store(true, std::memory_order_relaxed);
 }
 // Note each input still flagged in `flagged` (indexed by Input) that is not
-// zero in entry; only the flagged inputs are tested, u2 first as the cheapest
+// zero in the sample (shear and normal entries); only the flagged inputs are
+// tested, u2 first as the cheapest
 inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool> * nonzero,
-                              const Real * entry, Real c, Real s) {
+                              const Real * shear, const Real * normal, Real c, Real s) {
   using Engine = ModalConvolutionEngine;
-  if (flagged[Engine::_u2] && !u2IsZero(entry))
+  if (flagged[Engine::_u2] && !u2IsZero(normal))
     noteNonzeroInput(Engine::_u2, flagged, clear_found, nonzero);
-  if (flagged[Engine::_uL] && !uLIsZero(entry, c, s))
+  if (flagged[Engine::_uL] && !uLIsZero(shear, c, s))
     noteNonzeroInput(Engine::_uL, flagged, clear_found, nonzero);
-  if (flagged[Engine::_uT] && !uTIsZero(entry, c, s))
+  if (flagged[Engine::_uT] && !uTIsZero(shear, c, s))
     noteNonzeroInput(Engine::_uT, flagged, clear_found, nonzero);
 }
 
 /* -------------------------------------------------------------------------- */
 // Main part of the block sweep: the samples 0..nb_past-1 entries before the
-// sample stored in entry newest of the ring (the newest sample of the previous
+// sample stored in entry newest of the rings (the newest sample of the previous
 // block, block_start). Lane l weights the sample `back` entries before it with
 // kernel index l+1+back; for these samples that index is within the history
 // length for every lane.
-// kernel_rows are indexed by ModalConvolutionEngine::Kernel, input_zero by
-// ModalConvolutionEngine::Input. The sums
+// shear_ring and normal_ring are the rings of the mode (normal_ring is only
+// read when u2 is not skipped). kernel_rows are indexed by
+// ModalConvolutionEngine::Kernel, skip (the inputs whose passes are skipped)
+// by ModalConvolutionEngine::Input. The sums
 // ([lane][real or imaginary part of a convolution]) are accumulated into.
 //
 // This function takes most of the run time, hence the per-instruction-set
@@ -237,9 +265,9 @@ inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool
 // passes below are written out one after the other instead of calling a
 // helper, and the sums are indexed directly.
 CRACKLET_SWEEP_ATTRIBUTES
-void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past,
-                         const Real * const * kernel_rows, Real c, Real s,
-                         const bool * input_zero, Real * sums) {
+void CRACKLET_SWEEP_NAME(const Real * shear_ring, const Real * normal_ring, UInt N, UInt newest,
+                         UInt nb_past, const Real * const * kernel_rows, Real c, Real s,
+                         const bool * skip, Real * sums) {
 
   using Engine = ModalConvolutionEngine;
   // Lanes are summed in groups of G, so that the sums of one pass (four
@@ -266,7 +294,7 @@ void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past
     if (nb > Engine::lag_tile)
       nb = Engine::lag_tile;
     // The sample back+e entries before the newest one is e entries below the first
-    const Real * first = history + (Idx)entry_size * first_entry;
+    const Real * first = shear_ring + (Idx)shear_entry_size * first_entry;
 
     for (UInt group = 0; group < B; group += G) {
       // Lane group+l (output p0+1+group+l) weights the sample back+e entries
@@ -277,7 +305,7 @@ void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past
       const Idx k0 = (Idx)group + 1 + back;
 
       // uL = c*u1 + s*u3 with H11 and H12 (skipped while uL is zero, see input_zero)
-      if (!input_zero[Engine::_uL]) {
+      if (!skip[Engine::_uL]) {
         Real a_re[G], a_im[G], b_re[G], b_im[G];
         for (UInt l = 0; l < G; ++l) {
           a_re[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h11_uL + 0];
@@ -286,9 +314,9 @@ void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past
           b_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h12_uL + 1];
         }
         for (UInt e = 0; e < nb; ++e) {
-          const Real * entry = first - (Idx)entry_size * e;
-          const Real uL_re = c * entry[0] + s * entry[4];
-          const Real uL_im = c * entry[1] + s * entry[5];
+          const Real * entry = first - (Idx)shear_entry_size * e;
+          const Real uL_re = c * entry[0] + s * entry[2];
+          const Real uL_im = c * entry[1] + s * entry[3];
           const Real * k11 = K11 + k0 + e;
           const Real * k12 = K12 + k0 + e;
 #pragma omp simd
@@ -308,7 +336,8 @@ void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past
       }
 
       // u2 with H12 and H22
-      if (!input_zero[Engine::_u2]) {
+      if (!skip[Engine::_u2]) {
+        const Real * first_normal = normal_ring + (Idx)normal_entry_size * first_entry;
         Real a_re[G], a_im[G], b_re[G], b_im[G];
         for (UInt l = 0; l < G; ++l) {
           a_re[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h12_u2 + 0];
@@ -317,9 +346,9 @@ void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past
           b_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h22_u2 + 1];
         }
         for (UInt e = 0; e < nb; ++e) {
-          const Real * entry = first - (Idx)entry_size * e;
-          const Real u2_re = entry[2];
-          const Real u2_im = entry[3];
+          const Real * entry = first_normal - (Idx)normal_entry_size * e;
+          const Real u2_re = entry[0];
+          const Real u2_im = entry[1];
           const Real * k12 = K12 + k0 + e;
           const Real * k22 = K22 + k0 + e;
 #pragma omp simd
@@ -342,19 +371,19 @@ void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past
     // uT = -s*u1 + c*u3 with H33, all B lanes at once: with only one kernel,
     // a group of 8 lanes would keep only 4 vector sums in flight, too few to
     // hide the latency of a multiply-add
-    if (!input_zero[Engine::_uT]) {
+    if (!skip[Engine::_uT]) {
       Real a_re[B], a_im[B];
       for (UInt l = 0; l < B; ++l) {
         a_re[l] = sums[l * values_per_lane + 2 * Engine::_h33_uT + 0];
         a_im[l] = sums[l * values_per_lane + 2 * Engine::_h33_uT + 1];
       }
       for (UInt e = 0; e < nb; ++e) {
-        const Real * entry = first - (Idx)entry_size * e;
+        const Real * entry = first - (Idx)shear_entry_size * e;
         // Written (-s)*u1 + c*u3, while the tail and the lane completion
         // compute c*u3 - s*u1 (see project). With multiply-add contraction the
         // two forms round differently; changing either changes results.
-        const Real uT_re = minus_s * entry[0] + c * entry[4];
-        const Real uT_im = minus_s * entry[1] + c * entry[5];
+        const Real uT_re = minus_s * entry[0] + c * entry[2];
+        const Real uT_im = minus_s * entry[1] + c * entry[3];
         const Real * k33 = K33 + back + 1 + e;
 #pragma omp simd
         for (UInt l = 0; l < B; ++l) {
@@ -374,16 +403,18 @@ void CRACKLET_SWEEP_NAME(const Real * history, UInt N, UInt newest, UInt nb_past
 #if defined(CRACKLET_SWEEP_TWO_VERSIONS)
 // The two versions, picked by an ifunc resolver when the library is loaded
 __attribute__((target("default"))) void
-modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
-                      const Real * const * kernel_rows, Real c, Real s, const bool * input_zero,
-                      Real * sums) {
-  modalConvolutionSweepBody(history, N, newest, nb_past, kernel_rows, c, s, input_zero, sums);
+modalConvolutionSweep(const Real * shear_ring, const Real * normal_ring, UInt N, UInt newest,
+                      UInt nb_past, const Real * const * kernel_rows, Real c, Real s,
+                      const bool * skip, Real * sums) {
+  modalConvolutionSweepBody(shear_ring, normal_ring, N, newest, nb_past, kernel_rows, c, s, skip,
+                            sums);
 }
 __attribute__((target("avx2,fma"))) void
-modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
-                      const Real * const * kernel_rows, Real c, Real s, const bool * input_zero,
-                      Real * sums) {
-  modalConvolutionSweepBody(history, N, newest, nb_past, kernel_rows, c, s, input_zero, sums);
+modalConvolutionSweep(const Real * shear_ring, const Real * normal_ring, UInt N, UInt newest,
+                      UInt nb_past, const Real * const * kernel_rows, Real c, Real s,
+                      const bool * skip, Real * sums) {
+  modalConvolutionSweepBody(shear_ring, normal_ring, N, newest, nb_past, kernel_rows, c, s, skip,
+                            sums);
 }
 #endif
 
@@ -526,13 +557,13 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
   if ((cos_angle.size() != nb_modes) || (sin_angle.size() != nb_modes))
     cRacklet::error("ModalConvolutionEngine: one rotation per mode is needed");
 
-  history_offset.resize(nb_modes);
-  Idx size = 0;
+  ring_offset.resize(nb_modes);
+  Idx nb_ring_entries = 0;
   for (UInt mode = 0; mode < nb_modes; ++mode) {
     if (history_length[mode] == 0)
       cRacklet::error("ModalConvolutionEngine: a mode has an empty history (time cut too short)");
-    history_offset[mode] = size;
-    size += (Idx)entry_size * history_length[mode];
+    ring_offset[mode] = nb_ring_entries;
+    nb_ring_entries += history_length[mode];
   }
 
   block_offset.resize(nb_modes);
@@ -549,11 +580,17 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
       kernel_rows[mode].k[k] = this->kernels->row(k, mode);
 
   // Not initialised here: each mode is zeroed below by the thread that will
-  // later process it, so that memory pages land near that thread
-  history.reset(new Real[size]);
+  // later process it, so that memory pages land near that thread. The normal
+  // rings are not touched at all: a mode zeroes its own when it first needs it
+  // (startNormalHistory), and the pages of the others never take memory.
+  shear_history.reset(new Real[shear_entry_size * nb_ring_entries]);
+  normal_history.reset(new Real[normal_entry_size * nb_ring_entries]);
+  has_normal_history.reset(new bool[nb_modes]);
+  std::fill_n(has_normal_history.get(), nb_modes, false);
   pending.reset(new Real[(Idx)nb_modes * pending_values_per_mode]);
   block.reset(new Real[block_size]);
-  adviseHugePages(history.get(), size);
+  adviseHugePages(shear_history.get(), shear_entry_size * nb_ring_entries);
+  adviseHugePages(normal_history.get(), normal_entry_size * nb_ring_entries);
   adviseHugePages(pending.get(), (Idx)nb_modes * pending_values_per_mode);
   adviseHugePages(block.get(), block_size);
 
@@ -562,7 +599,8 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
                 return e->history_length[mode];
               },
               [](ModalConvolutionEngine * e, UInt, UInt mode) {
-                std::fill_n(e->historyOf(mode), (Idx)entry_size * e->history_length[mode], 0.);
+                std::fill_n(e->shearRingOf(mode), (Idx)shear_entry_size * e->history_length[mode],
+                            0.);
                 for (UInt l = 0; l < B; ++l)
                   std::fill_n(e->laneOf(mode, l), values_per_lane, 0.);
                 if (e->hasBlockBuffer(mode))
@@ -633,7 +671,7 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
   return sizeof(Real) * (entry_size * (nb_entries + nb_block_entries)  // history, block
                          + pending_values_per_mode * nb_modes)           // partial sums
          + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + 2 * sizeof(Idx) // per-mode data
-                       + sizeof(KernelRows));
+                       + sizeof(KernelRows) + sizeof(bool));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -705,21 +743,50 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
     sweepPastSamples(mode, block_start, 0);
   }
 
-  // In the ring the new sample overwrites sample nb_pushes+1-N, which no
-  // remaining output of the block needs (its lag would be at least N)
-  Real * entry = hasBlockBuffer(mode) ? blockOf(mode) + (Idx)entry_size * h
-                                      : historyOf(mode) + (Idx)entry_size * (nb_pushes % N);
   const Idx nb_modes = getNbModes();
-  for (UInt component = 0; component < 3; ++component) {
-    entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
-    entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
+  auto value = [&](UInt component, UInt part) {
+    return spectrum[2 * (component * nb_modes + mode) + part];
+  };
+  const Real u2[normal_entry_size] = {value(normal_component, 0), value(normal_component, 1)};
+  if (!has_normal_history[mode] && !allPositiveZero(u2, normal_entry_size))
+    startNormalHistory(mode);
+
+  // In the ring the new sample overwrites sample nb_pushes+1-N, which no
+  // remaining output of the block needs (its lag would be at least N). A mode
+  // without a normal ring does not store u2, which is +0.
+  Real * shear;
+  Real * normal = nullptr;
+  if (hasBlockBuffer(mode)) {
+    shear = blockOf(mode) + (Idx)entry_size * h;
+    normal = shear + shear_entry_size;
+  } else {
+    const UInt slot = nb_pushes % N;
+    shear = shearRingOf(mode) + (Idx)shear_entry_size * slot;
+    if (has_normal_history[mode])
+      normal = normalRingOf(mode) + (Idx)normal_entry_size * slot;
+  }
+  shear[0] = value(0, 0); // u1
+  shear[1] = value(0, 1);
+  shear[2] = value(2, 0); // u3
+  shear[3] = value(2, 1);
+  if (normal) {
+    normal[0] = u2[0];
+    normal[1] = u2[1];
   }
   // (inline and tests only the inputs still flagged: with few modes the
   // pushes between block starts run on one thread, on the critical path)
   if (input_zero[_uL] || input_zero[_u2] || input_zero[_uT])
-    noteNonzeroInputs(input_zero, false, input_nonzero, entry, cos_angle[mode], sin_angle[mode]);
+    noteNonzeroInputs(input_zero, false, input_nonzero, shear, u2, cos_angle[mode],
+                      sin_angle[mode]);
 
   completeLane(mode, block_start, h);
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::startNormalHistory(UInt mode) {
+
+  std::fill_n(normalRingOf(mode), (Idx)normal_entry_size * history_length[mode], 0.);
+  has_normal_history[mode] = true;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -728,13 +795,19 @@ void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
   if ((block_start == 0) || !hasBlockBuffer(mode))
     return;
   // Sample block_start-B+1+i, in entry i of the block, goes to ring entry
-  // (block_start-B+i) mod N; N > B, so the B entries are distinct
+  // (block_start-B+i) mod N; N > B, so the B entries are distinct. Without a
+  // normal ring, u2 is +0 in every sample and is not stored.
   const UInt N = history_length[mode];
-  Real * ring = historyOf(mode);
   const Real * samples = blockOf(mode);
+  Real * shear_ring = shearRingOf(mode);
+  Real * normal_ring = has_normal_history[mode] ? normalRingOf(mode) : nullptr;
   UInt slot = (block_start - B) % N;
   for (UInt i = 0; i < B; ++i) {
-    std::copy_n(samples + (Idx)entry_size * i, entry_size, ring + (Idx)entry_size * slot);
+    const Real * sample = samples + (Idx)entry_size * i;
+    std::copy_n(sample, shear_entry_size, shear_ring + (Idx)shear_entry_size * slot);
+    if (normal_ring)
+      std::copy_n(sample + shear_entry_size, normal_entry_size,
+                  normal_ring + (Idx)normal_entry_size * slot);
     slot = (slot + 1 == N) ? 0 : slot + 1;
   }
 }
@@ -752,11 +825,14 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   }
 
   const UInt N = history_length[mode];
-  const Real * ring = historyOf(mode);
+  const Real * shear_ring = shearRingOf(mode);
   const UInt newest = (block_start - 1) % N; // entry of sample block_start
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
   const KernelRows & rows = kernelRows(mode);
+  // A mode without a normal ring skips u2 as well: its u2 terms are all +0
+  const bool skip[nb_inputs] = {input_zero[_uL], input_zero[_u2] || !has_normal_history[mode],
+                                input_zero[_uT]};
 
   // Lane l weights sample block_start-back with kernel index l+1+back, which
   // must be at most N-1, and the sample must exist (back < block_start).
@@ -766,7 +842,8 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   // push p = block_start+1+first_lane the ring holds the samples from p-N+1 on;
   // back < N-B gives block_start-back >= block_start+B-N+1 >= p-N+1, so every
   // sample read here is still in the ring.
-  modalConvolutionSweep(ring, N, newest, nb_common, rows.k, c, s, input_zero, sums);
+  modalConvolutionSweep(shear_ring, has_normal_history[mode] ? normalRingOf(mode) : nullptr, N,
+                        newest, nb_common, rows.k, c, s, skip, sums);
 
   // The remaining samples (at most B-1) have an in-range kernel index only for
   // the lanes l <= N-2-back, and only lanes from first_lane on are summed, for
@@ -777,7 +854,9 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
     const UInt last_lane = std::min(B - 1, N - 2 - back);
     if (last_lane < first_lane)
       continue;
-    const RotatedEntry u = rotate(ring + (Idx)entry_size * ringEntryBack(newest, back, N), c, s);
+    const UInt entry = ringEntryBack(newest, back, N);
+    const RotatedEntry u =
+        rotate(shear_ring + (Idx)shear_entry_size * entry, normalEntry(mode, entry), c, s);
     for (UInt l = first_lane; l <= last_lane; ++l)
       addTerms(u, rows.k, l + 1 + back, sums + l * values_per_lane);
   }
@@ -792,7 +871,6 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
 void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
 
   const UInt N = history_length[mode];
-  const Real * ring = historyOf(mode);
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
   const KernelRows & rows = kernelRows(mode);
@@ -808,9 +886,11 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
     // Samples block_start+1+i, oldest first, with lag h-i at most N-1, in ring
     // entry (block_start+i) mod N
     const UInt first = (h + 1 > N) ? h + 1 - N : 0;
+    const Real * shear_ring = shearRingOf(mode);
     UInt entry = (block_start + first) % N;
     for (UInt i = first; i <= h; ++i) {
-      addTerms(rotate(ring + (Idx)entry_size * entry, c, s), rows.k, h - i, sums);
+      addTerms(rotate(shear_ring + (Idx)shear_entry_size * entry, normalEntry(mode, entry), c, s),
+               rows.k, h - i, sums);
       entry = (entry + 1 == N) ? 0 : entry + 1;
     }
   }
@@ -847,9 +927,12 @@ void ModalConvolutionEngine::rebuildPendingSums() {
     // them there): copy them into the block buffer, where pushes put them
     if (e->hasBlockBuffer(mode)) {
       const UInt N = e->history_length[mode];
-      for (UInt i = 0; i <= h; ++i)
-        std::copy_n(e->historyOf(mode) + (Idx)entry_size * ((block_start + i) % N), entry_size,
-                    e->blockOf(mode) + (Idx)entry_size * i);
+      for (UInt i = 0; i <= h; ++i) {
+        const UInt entry = (block_start + i) % N;
+        Real * sample = e->blockOf(mode) + (Idx)entry_size * i;
+        std::copy_n(e->shearRingOf(mode) + (Idx)shear_entry_size * entry, shear_entry_size, sample);
+        std::copy_n(e->normalEntry(mode, entry), normal_entry_size, sample + shear_entry_size);
+      }
     }
     e->sweepPastSamples(mode, block_start, h);
     e->completeLane(mode, block_start, h);
@@ -879,7 +962,8 @@ void ModalConvolutionEngine::updateZeroInputs() {
 void ModalConvolutionEngine::updateZeroInputsFromHistory() {
 
   // Every entry of every ring: the samples still within reach of the
-  // convolutions, and zero entries never written. An input whose nonzero
+  // convolutions, and zero entries never written (u2 of a mode without a
+  // normal ring is +0 everywhere and is not scanned). An input whose nonzero
   // samples have all left the rings is flagged again, which is right: the
   // sweep only reads the rings. The modes are scanned on the threads (a
   // production history is tens of GB, and u2 with the rate and state law is
@@ -899,13 +983,17 @@ void ModalConvolutionEngine::updateZeroInputsFromHistory() {
     bool flagged[nb_inputs];
     for (UInt k = 0; k < nb_inputs; ++k)
       flagged[k] = !e->input_nonzero[k].load(std::memory_order_relaxed);
-    const Real * ring = e->historyOf(mode);
+    if (!e->has_normal_history[mode])
+      flagged[_u2] = false;
+    const Real * shear_ring = e->shearRingOf(mode);
     const Real c = e->cos_angle[mode];
     const Real s = e->sin_angle[mode];
     for (UInt slot = 0; slot < e->history_length[mode]; ++slot) {
       if (!flagged[_uL] && !flagged[_u2] && !flagged[_uT])
         break;
-      noteNonzeroInputs(flagged, true, e->input_nonzero, ring + (Idx)entry_size * slot, c, s);
+      noteNonzeroInputs(flagged, true, e->input_nonzero,
+                        shear_ring + (Idx)shear_entry_size * slot, e->normalEntry(mode, slot), c,
+                        s);
     }
   });
   updateZeroInputs();
@@ -951,15 +1039,20 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
       Real * values = batch.data();
       for (UInt mode = first; mode < end; ++mode) {
         const UInt N = history_length[mode];
-        const Real * ring = historyOf(mode);
         for (UInt part = 0; part < 2; ++part, values += N) {
-          for (UInt slot = 0; slot < N; ++slot)
-            values[slot] = ring[(Idx)entry_size * slot + 2 * component + part];
+          if (component == normal_component) {
+            for (UInt slot = 0; slot < N; ++slot)
+              values[slot] = normalEntry(mode, slot)[part];
+          } else {
+            const Real * shear_ring = shearRingOf(mode) + position_in_sample[component] + part;
+            for (UInt slot = 0; slot < N; ++slot)
+              values[slot] = shear_ring[(Idx)shear_entry_size * slot];
+          }
           // The file holds the ring as if every sample had been stored there
           if (hasBlockBuffer(mode) && (nb_pushes > 0)) {
             for (UInt i = 0; i <= h; ++i)
               values[(block_start + i) % N] =
-                  blockOf(mode)[(Idx)entry_size * i + 2 * component + part];
+                  blockOf(mode)[(Idx)entry_size * i + position_in_sample[component] + part];
           }
         }
       }
@@ -986,8 +1079,11 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
     cRacklet::error("A 2D restart file has more modes than this model");
   const UInt nb_modes_in_file = from_2d ? nb_2d_modes : getNbModes();
   // Modes of a 3D model that a 2D file does not hold start from zero
-  for (UInt mode = nb_modes_in_file; mode < getNbModes(); ++mode)
-    std::fill_n(historyOf(mode), (Idx)entry_size * history_length[mode], 0.);
+  for (UInt mode = nb_modes_in_file; mode < getNbModes(); ++mode) {
+    std::fill_n(shearRingOf(mode), (Idx)shear_entry_size * history_length[mode], 0.);
+    if (has_normal_history[mode])
+      startNormalHistory(mode);
+  }
   const char * too_short = "The restart file for convolutions is shorter than this model expects";
   std::vector<Real> batch;
   for (UInt component = 0; component < 3; ++component) {
@@ -996,16 +1092,31 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
       batch.resize(restartBatchSize(first, end));
       if (!file.read(reinterpret_cast<char *>(batch.data()), sizeof(Real) * batch.size()))
         cRacklet::error(too_short);
+      if (from_2d) // the 3D mode (k, 0) is nz times the 2D mode k
+        for (Real & value : batch)
+          value *= scaling_2d;
       const Real * values = batch.data();
       for (UInt mode = first; mode < end; ++mode) {
+        // The real parts of the N slots of the mode, then the imaginary parts
         const UInt N = history_length[mode];
-        Real * ring = historyOf(mode);
-        for (UInt part = 0; part < 2; ++part, values += N) {
-          for (UInt slot = 0; slot < N; ++slot) {
-            Real value = values[slot];
-            if (from_2d) // the 3D mode (k, 0) is nz times the 2D mode k
-              value *= scaling_2d;
-            ring[(Idx)entry_size * slot + 2 * component + part] = value;
+        const Real * ring_values = values;
+        values += 2 * (Idx)N;
+        if (component == normal_component) {
+          // Stored as a push stores u2: in a normal ring that the mode starts
+          // at its first value other than +0
+          if (!has_normal_history[mode] && !allPositiveZero(ring_values, 2 * (Idx)N))
+            startNormalHistory(mode);
+          if (!has_normal_history[mode])
+            continue;
+          Real * normal_ring = normalRingOf(mode);
+          for (UInt part = 0; part < 2; ++part)
+            for (UInt slot = 0; slot < N; ++slot)
+              normal_ring[(Idx)normal_entry_size * slot + part] = ring_values[(Idx)part * N + slot];
+        } else {
+          for (UInt part = 0; part < 2; ++part) {
+            Real * shear_ring = shearRingOf(mode) + position_in_sample[component] + part;
+            for (UInt slot = 0; slot < N; ++slot)
+              shear_ring[(Idx)shear_entry_size * slot] = ring_values[(Idx)part * N + slot];
           }
         }
       }

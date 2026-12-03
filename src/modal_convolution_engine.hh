@@ -129,16 +129,32 @@ class PreintegratedKernels;
  *    at set-up, when the pages are first written; CRACKLET_HUGE_PAGES=0 is
  *    for short runs on such machines. Measurements in
  *    docs/design/convolution-engine.md#known-limits.
- *  - The history ring of each mode: N entries of six values (u1, u2, u3,
- *    real and imaginary parts), sample j in entry (j-1) mod N, as upstream.
+ *  - The history rings of each mode, N entries each, sample j in entry
+ *    (j-1) mod N, as upstream: the shear ring holds u1 and u3 (four values
+ *    per entry, real and imaginary parts), the normal ring u2 (two values).
+ *  - The normal rings are allocated for all modes, but a mode writes its
+ *    own only from its first u2 value other than +0 on (has_normal_history).
+ *    Memory pages that are never written take no memory, so where u2 stays
+ *    zero, as with the rate and state law, a third of the history costs
+ *    nothing. A mode without a normal ring has received only +0, and its
+ *    u2 terms are +0, as they would be if read from a ring. The test is on
+ *    the bits: a -0 starts the ring (the transform of a displacement that is
+ *    +0 everywhere has a -0 in some modes, how many depending on the FFT
+ *    library), so every value pushed is kept as it was, signs of zeros
+ *    included: a restart file read in is written back byte for byte. Where
+ *    u2 is not zero the u2 pass of the sweep reads a separate array instead
+ *    of the cache lines the uL pass has just loaded, which costs a few
+ *    percent at low thread counts. Measurements in
+ *    docs/design/convolution-engine.md#the-history-of-the-normal-displacement.
  *  - The samples of the current block: for a mode longer than a block, in
- *    the block buffer, B entries per mode, laid out mode after mode. Every
- *    push writes the new sample there and lane completion reads the block's
- *    samples from there, so both walk through memory in order instead of
- *    jumping between rings. At the next block start, just before the sweep,
- *    the B samples move into the ring, which the sweep reads anyway. Modes no
- *    longer than a block, and every mode of an engine with few modes (see
- *    min_modes_for_block_buffer), put their samples straight into the ring.
+ *    the block buffer, B samples per mode (u1, u3, u2: an entry of each
+ *    ring), laid out mode after mode. Every push writes the new sample there
+ *    and lane completion reads the block's samples from there, so both walk
+ *    through memory in order instead of jumping between rings. At the next
+ *    block start, just before the sweep, the B samples move into the rings,
+ *    which the sweep reads anyway. Modes no longer than a block, and every
+ *    mode of an engine with few modes (see min_modes_for_block_buffer), put
+ *    their samples straight into the rings.
  *  - The partial sums: [lane][mode][real or imaginary part of each of the
  *    five convolutions]. A push reads and writes lane h of every mode, which
  *    are adjacent.
@@ -182,8 +198,13 @@ public:
   // Number of lags the sweep processes at once, so that the history and
   // kernel entries of a tile stay in the L1/L2 cache across its three passes
   static constexpr UInt lag_tile = 256;
-  // A history entry: one sample (u1, u2, u3), real and imaginary parts
+  // A sample: u1, u2 and u3, real and imaginary parts. The block buffer holds
+  // it in the order u1, u3, u2, as an entry of the shear ring followed by an
+  // entry of the normal ring.
   static constexpr UInt entry_size = 6;
+  // An entry of the shear ring (u1, u3) and of the normal ring (u2)
+  static constexpr UInt shear_entry_size = 4;
+  static constexpr UInt normal_entry_size = 2;
   // The three settings below are static so that tests can change them; the
   // library only reads them.
   // Below this amount of work (roughly in multiply-adds) a phase runs serially
@@ -224,7 +245,10 @@ public:
   // more gives nb_time_steps; a quotient that is negative or not finite stops with a message
   static std::vector<UInt> historyLengths(Real time_cut, UInt nb_time_steps, Real dx,
                                           const std::vector<Real> & modal_numbers);
-  // Bytes allocated by an engine with these history lengths (kernel table not included)
+  // Bytes allocated by an engine with these history lengths (kernel table not
+  // included). This counts every normal ring: they are a third of the
+  // history, and only those of the modes that receive a u2 value other than
+  // +0 take memory (see has_normal_history).
   static Idx memoryInBytes(const std::vector<UInt> & history_lengths);
 
   // Push the next sample of every mode. spectrum is laid out as
@@ -257,10 +281,19 @@ private:
     const Real * k[nb_kernels];
   };
   const KernelRows & kernelRows(UInt mode) const { return kernel_rows[mode]; }
-  // History ring of a mode: N entries of entry_size values, sample j (counted
-  // from 1) in entry (j-1) mod N
-  inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
-  inline const Real * historyOf(UInt mode) const { return history.get() + history_offset[mode]; }
+  // History rings of a mode: N entries of shear_entry_size (u1, u3) and of
+  // normal_entry_size (u2) values, sample j (counted from 1) in entry (j-1) mod N
+  inline Real * shearRingOf(UInt mode) {
+    return shear_history.get() + shear_entry_size * ring_offset[mode];
+  }
+  inline const Real * shearRingOf(UInt mode) const {
+    return shear_history.get() + shear_entry_size * ring_offset[mode];
+  }
+  inline Real * normalRingOf(UInt mode) {
+    return normal_history.get() + normal_entry_size * ring_offset[mode];
+  }
+  // u2 of ring entry `entry` of a mode: +0 in a mode without a normal ring
+  inline const Real * normalEntry(UInt mode, UInt entry) const;
   // Partial sums of lane l of a mode, which hold the output of push
   // block_start+1+l: values_per_lane values, laid out [lane][mode][value]
   inline Real * laneOf(UInt mode, UInt l) {
@@ -284,6 +317,10 @@ private:
   void sweepPastSamples(UInt mode, UInt block_start, UInt first_lane);
   // Add to lane h the terms of the samples pushed since block_start (lags 0..h)
   void completeLane(UInt mode, UInt block_start, UInt h);
+  // Zero the normal ring of a mode and store u2 there from now on (every u2
+  // value of the mode so far was +0). In a push, the thread that processes
+  // the mode calls it.
+  void startNormalHistory(UInt mode);
   // Copy the B samples of the block that ended at block_start from the block
   // buffer into the ring (before the sweep of the next block reads them)
   void moveBlockToHistory(UInt mode, UInt block_start);
@@ -330,6 +367,9 @@ public:
   // sweep then skips its convolutions
   bool inputIsZero(Input which) const { return input_zero[which]; }
   UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
+  // True once the mode has received a u2 value other than +0 (or read one
+  // from a restart file): only then does it store u2 (see has_normal_history)
+  bool hasNormalHistory(UInt mode) const { return has_normal_history[mode]; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
 
   /* ------------------------------------------------------------------------ */
@@ -349,10 +389,19 @@ private:
   // c and s of each mode
   std::vector<Real> cos_angle;
   std::vector<Real> sin_angle;
-  // Position of the history of each mode in history
-  std::vector<Idx> history_offset;
-  // History ring of each mode: N entries of entry_size values, sample j in entry (j-1) mod N
-  std::unique_ptr<Real[]> history;
+  // First ring entry of each mode in shear_history and normal_history
+  std::vector<Idx> ring_offset;
+  // Rings of each mode, N entries, sample j in entry (j-1) mod N: u1 and u3
+  // in shear_history, u2 in normal_history
+  std::unique_ptr<Real[]> shear_history;
+  std::unique_ptr<Real[]> normal_history;
+  // Whether a mode stores u2 in its normal ring: false until the mode receives
+  // a u2 value other than +0, in a push or from a restart file. Until then
+  // every u2 value of the mode is +0 and its normal ring is never written, so
+  // it takes no memory; anything that reads u2 from a ring must go through
+  // normalEntry, which gives +0 for such a mode. (bool, not vector<bool>:
+  // threads write the flags of different modes at the same time.)
+  std::unique_ptr<bool[]> has_normal_history;
   // Partial sums of the current block, laid out [lane][mode][real or imaginary
   // part of a convolution]: a push reads and writes one lane of every mode, so
   // the modes of a lane are adjacent
@@ -403,6 +452,14 @@ ModalConvolutionEngine::convolution(UInt mode, Convolution which) const {
   const UInt lane = nb_pushes == 0 ? 0 : (nb_pushes - 1) % block_length;
   const Real * sums = pending.get() + ((Idx)lane * history_length.size() + mode) * values_per_lane;
   return {sums[2 * which], sums[2 * which + 1]};
+}
+
+/* -------------------------------------------------------------------------- */
+inline const Real * ModalConvolutionEngine::normalEntry(UInt mode, UInt entry) const {
+  static constexpr Real positive_zero[normal_entry_size] = {0., 0.};
+  if (!has_normal_history[mode])
+    return positive_zero;
+  return normal_history.get() + normal_entry_size * (ring_offset[mode] + entry);
 }
 
 #endif /* __MODAL_CONVOLUTION_ENGINE__ */

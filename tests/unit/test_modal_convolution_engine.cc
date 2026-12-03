@@ -1042,6 +1042,264 @@ TEST(ModalConvolutionEngine, ZeroInputsThreadCountInvariance) {
 }
 
 /* -------------------------------------------------------------------------- */
+// A mode stores u2 only from its first u2 value other than +0 on. A rate and
+// state run has u2 = 0 throughout, but the transform of a displacement that
+// is +0 everywhere has a -0 in some modes (how many depends on the FFT
+// library); a slip-weakening run has nonzero u2 from some push on.
+namespace {
+// u2 is +0 in every mode before its turn-on push, except that the imaginary
+// part of mode negative_zero_mode is -0 there; random from the turn-on on
+struct NormalSpectra {
+  UInt negative_zero_mode;
+  std::vector<UInt> turn_on; // per mode
+  bool force_storage = false; // a -0 in every mode at the first push
+  std::vector<Real> operator()(std::mt19937_64 & generator, UInt nb_modes, UInt push) const {
+    std::vector<Real> spectrum = randomSpectrum(generator, nb_modes);
+    for (UInt mode = 0; mode < nb_modes; ++mode) {
+      if (push >= turn_on[mode])
+        continue;
+      Real * u2 = &spectrum[2 * (nb_modes + mode)];
+      u2[0] = (force_storage && push == 0) ? -0. : 0.;
+      u2[1] = (mode == negative_zero_mode) ? -0. : 0.;
+    }
+    return spectrum;
+  }
+  // Whether a mode stores u2 after `nb_pushes` pushes
+  bool stores(UInt mode, UInt nb_pushes) const {
+    return nb_pushes > 0 &&
+           (force_storage || mode == negative_zero_mode || turn_on[mode] < nb_pushes);
+  }
+};
+
+// Modes of standardModes; mode 1 gets the -0, modes 3 and 8 turn on at
+// turn_on and turn_on + 5, the others never
+NormalSpectra normalSpectra(const ModeSet & modes, UInt turn_on) {
+  NormalSpectra data{1, std::vector<UInt>(modes.size(), std::numeric_limits<UInt>::max())};
+  data.turn_on[3] = turn_on;
+  data.turn_on[8] = turn_on + 5;
+  return data;
+}
+
+std::vector<std::vector<Real>> runNormal(const ModeSet & modes, const NormalSpectra & data,
+                                         UInt nb_pushes) {
+  Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(41);
+  std::vector<std::vector<Real>> outputs;
+  for (UInt p = 0; p < nb_pushes; ++p) {
+    engine.push(data(generator, modes.size(), p).data());
+    outputs.push_back(allOutputs(engine));
+    for (UInt mode = 0; mode < modes.size(); ++mode)
+      EXPECT_EQ(engine.hasNormalHistory(mode), data.stores(mode, p + 1))
+          << "mode " << mode << ", push " << p + 1;
+  }
+  return outputs;
+}
+} // namespace
+
+// Outputs are those of an engine in which every mode stores u2 from the start
+// (forced with a -0 at the first push: zero samples of either sign add +0 to
+// the sums), whatever the block phase at which u2 turns on, also when it turns
+// on after the longest ring has wrapped around
+TEST(ModalConvolutionEngine, NormalHistoryStartsAtFirstValueOtherThanPositiveZero) {
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode buffer_mode(block_buffer);
+    const ModeSet modes = standardModes();
+    std::vector<UInt> turn_ons;
+    for (UInt turn_on = 0; turn_on <= 2 * B + 1; ++turn_on)
+      turn_ons.push_back(turn_on);
+    turn_ons.push_back(modes.maxLength() - 1);
+    turn_ons.push_back(modes.maxLength() + 3);
+    for (UInt turn_on : turn_ons) {
+      NormalSpectra data = normalSpectra(modes, turn_on);
+      const UInt nb_pushes = modes.maxLength() + 2 * B + 3;
+      const auto lazy = runNormal(modes, data, nb_pushes);
+      data.force_storage = true;
+      const auto stored = runNormal(modes, data, nb_pushes);
+      for (UInt p = 0; p < nb_pushes; ++p)
+        ASSERT_TRUE(bitwiseEqual(lazy[p], stored[p]))
+            << "buffer " << block_buffer << ", turn on " << turn_on << ", push " << p + 1;
+      if (::testing::Test::HasFailure())
+        return;
+    }
+  }
+}
+
+// Restart files hold every u2 value pushed, signs of zeros included: the same
+// bytes as the legacy manager, and the same bytes again after reading the
+// file back. Continuing from the file is bitwise the uninterrupted run.
+TEST(ModalConvolutionEngine, NormalHistoryRestartKeepsSignsOfZeros) {
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode buffer_mode(block_buffer);
+    RestartDirectory directory("engine_restart_normal_history");
+    ModeSet modes = standardModes();
+    const UInt turn_on = B + 3;
+    const NormalSpectra data = normalSpectra(modes, turn_on);
+    const UInt nb_continued = 2 * B + 1;
+    std::vector<UInt> pauses;
+    for (UInt pause = 0; pause <= turn_on + 2 * B; ++pause)
+      pauses.push_back(pause);
+    pauses.push_back(modes.maxLength() + 7);
+    const UInt last_pause = pauses.back();
+
+    std::mt19937_64 generator(43);
+    std::vector<std::vector<Real>> spectra, outputs;
+    {
+      Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      for (UInt p = 0; p < last_pause + nb_continued; ++p) {
+        spectra.push_back(data(generator, modes.size(), p));
+        reference.push(spectra.back().data());
+        outputs.push_back(allOutputs(reference));
+      }
+    }
+    for (UInt pause : pauses) {
+      Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      auto legacy = makeLegacy(modes);
+      for (UInt p = 0; p < pause; ++p) {
+        paused.push(spectra[p].data());
+        legacy->storeFields(spectra[p].data());
+      }
+      legacy->restart(0, true);
+      paused.writeRestart(directory.legacyFile(1));
+      ASSERT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)))
+          << "buffer " << block_buffer << ", pause " << pause;
+
+      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      EXPECT_EQ(restarted.readRestart(directory.legacyFile(0)), pause);
+      for (UInt mode = 0; mode < modes.size(); ++mode)
+        EXPECT_EQ(restarted.hasNormalHistory(mode), data.stores(mode, pause))
+            << "mode " << mode << ", pause " << pause;
+      restarted.writeRestart(directory.legacyFile(2));
+      EXPECT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(2)))
+          << "pause " << pause;
+      if (pause > 0)
+        EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
+      for (UInt p = pause; p < pause + nb_continued; ++p) {
+        restarted.push(spectra[p].data());
+        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
+            << "buffer " << block_buffer << ", pause " << pause << ", push " << p + 1;
+      }
+    }
+  }
+}
+
+// An engine that has already run reads a file in which other modes store u2:
+// a mode without a normal ring starts one for the nonzero values of the file,
+// and a mode with a ring keeps it and holds the +0 of the file. Outputs, the
+// file written back and the continuation are those of a new engine reading
+// the same file.
+TEST(ModalConvolutionEngine, NormalHistoryRestartIntoEngineThatRan) {
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode buffer_mode(block_buffer);
+    RestartDirectory directory("engine_restart_normal_into_running");
+    ModeSet modes = standardModes();
+    const UInt pause = 2 * B + 5;
+    // The file: modes 3 and 8 store u2. The engine that reads it: modes 5 and
+    // 9 store u2, with a -0 in mode 2 instead of mode 1, after more pushes.
+    const NormalSpectra in_file = normalSpectra(modes, 4);
+    NormalSpectra before_reading{2, std::vector<UInt>(modes.size(), std::numeric_limits<UInt>::max())};
+    before_reading.turn_on[5] = 1;
+    before_reading.turn_on[9] = B + 2;
+    std::mt19937_64 generator(53);
+    std::vector<std::vector<Real>> spectra;
+    for (UInt p = 0; p < pause + 2 * B + 1; ++p)
+      spectra.push_back(in_file(generator, modes.size(), p));
+
+    Engine writer(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < pause; ++p)
+      writer.push(spectra[p].data());
+    writer.writeRestart(directory.legacyFile(0));
+
+    Engine fresh(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    Engine ran(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < pause + 3; ++p)
+      ran.push(before_reading(generator, modes.size(), p).data());
+    EXPECT_EQ(fresh.readRestart(directory.legacyFile(0)), pause);
+    EXPECT_EQ(ran.readRestart(directory.legacyFile(0)), pause);
+    for (UInt mode = 0; mode < modes.size(); ++mode) {
+      const bool in_ran_before = (mode == 2) || (mode == 5) || (mode == 9);
+      EXPECT_EQ(fresh.hasNormalHistory(mode), in_file.stores(mode, pause)) << "mode " << mode;
+      EXPECT_EQ(ran.hasNormalHistory(mode), in_file.stores(mode, pause) || in_ran_before)
+          << "mode " << mode;
+    }
+    fresh.writeRestart(directory.legacyFile(1));
+    ran.writeRestart(directory.legacyFile(2));
+    EXPECT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)));
+    EXPECT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(2)));
+    EXPECT_TRUE(bitwiseEqual(allOutputs(ran), allOutputs(fresh)));
+    for (UInt p = pause; p < spectra.size(); ++p) {
+      fresh.push(spectra[p].data());
+      ran.push(spectra[p].data());
+      ASSERT_TRUE(bitwiseEqual(allOutputs(ran), allOutputs(fresh)))
+          << "buffer " << block_buffer << ", push " << p + 1;
+    }
+  }
+}
+
+// A 2D file whose u2 is zero except for a -0 in one mode: the imported mode
+// stores u2 (scaled, still -0), the others do not, and the history written
+// back is the legacy manager's byte for byte
+TEST(ModalConvolutionEngine, NormalHistoryRestartFrom2dInto3d) {
+  RestartDirectory directory("engine_restart_normal_2d_into_3d");
+  const UInt nz = 4;
+  ModeSet modes_2d;
+  for (UInt N : {B + 5, 3u, 30u, 1u, B})
+    modes_2d.addExact(N, 1., 0.);
+  modes_2d.finish();
+  ModeSet modes_3d = modes_2d;
+  for (UInt N : {7u, 2u, 25u, B + 1})
+    modes_3d.add(N, 0.5 * N);
+  modes_3d.finish();
+  const NormalSpectra data{2, std::vector<UInt>(modes_2d.size(), std::numeric_limits<UInt>::max())};
+  std::mt19937_64 generator(47);
+  const UInt pause = 23;
+  auto legacy_2d = makeLegacy(modes_2d);
+  for (UInt p = 0; p < pause; ++p)
+    legacy_2d->storeFields(data(generator, modes_2d.size(), p).data());
+  legacy_2d->restart(0, true);
+
+  Engine engine(makeKernels(modes_3d), modes_3d.lengths, modes_3d.c, modes_3d.s);
+  EXPECT_EQ(engine.readRestart(directory.legacyFile(0), modes_2d.size(), nz), pause);
+  for (UInt mode = 0; mode < modes_3d.size(); ++mode)
+    EXPECT_EQ(engine.hasNormalHistory(mode), mode == data.negative_zero_mode) << "mode " << mode;
+  auto legacy_3d = makeLegacy(modes_3d);
+  EXPECT_EQ(legacy_3d->restart(0, false, {modes_2d.size() + 1, nz}), pause);
+  legacy_3d->restart(2, true);
+  engine.writeRestart(directory.legacyFile(3));
+  EXPECT_EQ(fileBytes(directory.legacyFile(2)), fileBytes(directory.legacyFile(3)));
+}
+
+// Modes start their normal rings on the threads that process them; outputs do
+// not depend on the thread count
+TEST(ModalConvolutionEngine, NormalHistoryThreadCountInvariance) {
+#if defined(CRACKLET_USE_OPENMP)
+  ModeSet modes;
+  for (UInt i = 0; i < 200; ++i)
+    modes.add(1 + (i * 37) % 700, 0.1 * i);
+  modes.finish();
+  NormalSpectra data{7, std::vector<UInt>(modes.size())};
+  for (UInt mode = 0; mode < modes.size(); ++mode)
+    data.turn_on[mode] = (mode % 5 == 0) ? std::numeric_limits<UInt>::max() : (mode * 7) % (3 * B);
+  const Idx saved_threshold = Engine::parallel_work_threshold;
+  Engine::parallel_work_threshold = 0;
+  const int saved_threads = omp_get_max_threads();
+  std::vector<std::vector<Real>> reference;
+  for (int threads : {1, 3, 4}) {
+    omp_set_num_threads(threads);
+    const auto outputs = runNormal(modes, data, 4 * B + 1);
+    if (threads == 1)
+      reference = outputs;
+    else
+      for (UInt p = 0; p < outputs.size(); ++p)
+        EXPECT_TRUE(bitwiseEqual(outputs[p], reference[p])) << threads << " threads, push " << p + 1;
+  }
+  omp_set_num_threads(saved_threads);
+  Engine::parallel_work_threshold = saved_threshold;
+#else
+  GTEST_SKIP() << "built without OpenMP";
+#endif
+}
+
+/* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, MemoryEstimateMatchesAllocation) {
   for (bool block_buffer : {true, false}) {
     BlockBufferMode mode(block_buffer);
