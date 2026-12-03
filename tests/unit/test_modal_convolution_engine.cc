@@ -243,6 +243,124 @@ TEST(ModalConvolutionEngine, HistoryLengthsAsLegacy) {
 }
 
 /* -------------------------------------------------------------------------- */
+// historyLengths gives upstream's lengths for every input on which upstream's
+// expression is defined, and stops with a message on the others.
+namespace {
+// Upstream's expression (SpectralConvolutionManager::init). Returns false where
+// its conversion to UInt is undefined: quotients outside (-1, 2^32), NaN
+bool upstreamHistoryLength(Real time_cut, UInt nb_time_steps, Real dx, Real modal_number,
+                           UInt & length) {
+  if (nb_time_steps == 0)
+    nb_time_steps = std::numeric_limits<UInt>::max();
+  const Real steps_in_cut = time_cut / (dx * modal_number);
+  if (!((steps_in_cut > -1.) && (steps_in_cut < 4294967296.)))
+    return false;
+  length = std::min(nb_time_steps, (UInt)steps_in_cut - 1);
+  return true;
+}
+
+// Quotients time_cut/(dx*modal_number) to aim at: every integer up to 300 and
+// powers of two up to 2^32 with their floating-point neighbours, values just
+// below 2^32, and log-uniform random values between 1e-3 and 2^32
+std::vector<Real> quotientTargets() {
+  std::vector<Real> targets = {0., -0., 0.25, 0.5, 0.999};
+  auto addWithNeighbours = [&targets](Real q) {
+    targets.push_back(q);
+    targets.push_back(std::nextafter(q, 0.));
+    targets.push_back(std::nextafter(q, 1e300));
+  };
+  for (UInt k = 1; k <= 300; ++k)
+    addWithNeighbours(k);
+  for (int e = 1; e <= 32; ++e) {
+    addWithNeighbours(std::ldexp(1., e));
+    addWithNeighbours(std::ldexp(1., e) + 1);
+    addWithNeighbours(std::ldexp(1., e) - 1);
+  }
+  for (Real q : {4294967295.5, 4294967294.9, 3.3e5})
+    addWithNeighbours(q);
+  std::mt19937_64 generator(2024);
+  std::uniform_real_distribution<Real> exponent(std::log(1e-3), std::log(4294967296.));
+  for (UInt i = 0; i < 20000; ++i)
+    targets.push_back(std::exp(exponent(generator)));
+  return targets;
+}
+} // namespace
+
+TEST(ModalConvolutionEngine, HistoryLengthsEqualToUpstreamWhereDefined) {
+  const std::vector<UInt> nb_time_steps = {0, 1, 2, 3, 10, 1000, 65535, 1u << 31,
+                                           std::numeric_limits<UInt>::max() - 1,
+                                           std::numeric_limits<UInt>::max()};
+  std::mt19937_64 generator(7);
+  std::uniform_real_distribution<Real> scale(-30., 30.);
+  UInt nb_compared = 0, nb_below_one_step = 0, nb_above_2_31 = 0;
+  for (Real target : quotientTargets()) {
+    // The same quotient from inputs of different sizes: exact (dx = modal number = 1),
+    // a power-of-two step, and random cut-off and step
+    const Real dx_random = std::exp2(scale(generator));
+    const Real cut_random = std::exp2(scale(generator));
+    const std::array<std::array<Real, 3>, 3> inputs = {{
+        {target, 1., 1.},
+        {target, 0.0078125, 128.},
+        {cut_random, dx_random, cut_random / (dx_random * target)},
+    }};
+    for (const auto & input : inputs) {
+      const Real time_cut = input[0], dx = input[1], modal_number = input[2];
+      for (UInt nb : nb_time_steps) {
+        UInt expected;
+        if (!upstreamHistoryLength(time_cut, nb, dx, modal_number, expected))
+          continue;
+        // Upstream lengths of 0 and UINT_MAX stop (see HistoryLengthsStopOnInvalidInput)
+        if ((expected == 0) || (expected == std::numeric_limits<UInt>::max()))
+          continue;
+        // Negative quotients above -1 were defined upstream and acted as a cut
+        // shorter than one step; a negative cut-off, step or modal number now stops
+        if (time_cut / (dx * modal_number) < 0)
+          continue;
+        const std::vector<UInt> lengths = Engine::historyLengths(time_cut, nb, dx, {modal_number});
+        ASSERT_EQ(lengths.size(), 1u);
+        ASSERT_EQ(lengths[0], expected) << "time_cut " << time_cut << " dx " << dx
+                                        << " modal number " << modal_number << " nb_time_steps " << nb;
+        ++nb_compared;
+        const Real quotient = time_cut / (dx * modal_number);
+        nb_below_one_step += (quotient < 1);
+        nb_above_2_31 += (quotient >= 2147483648.);
+      }
+    }
+  }
+  EXPECT_GT(nb_compared, 400000u);
+  EXPECT_GT(nb_below_one_step, 50u);
+  EXPECT_GT(nb_above_2_31, 1000u);
+}
+
+TEST(ModalConvolutionEngine, HistoryLengthsCappedForVeryLongCuts) {
+  // Clang's float-cast-overflow sanitizer flagged upstream's expression here
+  EXPECT_EQ(Engine::historyLengths(4294967296., 10, 1., {1.}), std::vector<UInt>{10});
+  EXPECT_EQ(Engine::historyLengths(1e300, 7, 1., {1e-5, 1., 1e5}), (std::vector<UInt>{7, 7, 7}));
+  // The quotient is above 2^32 for the first mode only
+  EXPECT_EQ(Engine::historyLengths(1e10, 1u << 31, 1., {1., 10., 1e7}),
+            (std::vector<UInt>{1u << 31, 999999999, 999}));
+}
+
+TEST(ModalConvolutionEngine, HistoryLengthsStopOnInvalidInput) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const Real nan = std::numeric_limits<Real>::quiet_NaN();
+  const Real inf = std::numeric_limits<Real>::infinity();
+  EXPECT_DEATH(Engine::historyLengths(0., 10, 1., {0.}), "must be a finite non-negative number");
+  EXPECT_DEATH(Engine::historyLengths(1., 10, 0., {1.}), "must be a finite non-negative number");
+  EXPECT_DEATH(Engine::historyLengths(nan, 10, 1., {1.}), "must be a finite non-negative number");
+  EXPECT_DEATH(Engine::historyLengths(inf, 10, 1., {1.}), "must be a finite non-negative number");
+  EXPECT_DEATH(Engine::historyLengths(-1e10, 10, 1., {1.}), "must be a finite non-negative number");
+  EXPECT_DEATH(Engine::historyLengths(-0.5, 10, 1., {1.}), "must be a finite non-negative number");
+  EXPECT_DEATH(Engine::historyLengths(1., 10, -0.1, {1.}), "must be a finite non-negative number");
+  EXPECT_DEATH(Engine::historyLengths(1., 10, 0.1, {1., -1.}), "must be a finite non-negative number");
+  // Unknown number of time steps and a cut too long to count in a UInt
+  EXPECT_DEATH(Engine::historyLengths(8589934592., 0, 1., {1.}), "keeps more time steps of history");
+  // Upstream's own failure cases, unchanged: no history, and an unbounded one
+  EXPECT_DEATH(Engine::historyLengths(1.5, 10, 1., {1.}), "it keeps no history");
+  EXPECT_DEATH(Engine::historyLengths(0.5, 0, 1., {1.}), "it keeps an unbounded history");
+}
+
+/* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, KernelRowsBitwiseEqualToUpstreamExpression) {
   ModeSet modes = standardModes();
   Real max_tau = 0;
