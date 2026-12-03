@@ -328,10 +328,9 @@ private:
   // Set input_zero from the whole history, on the threads (after a restart)
   void updateZeroInputsFromHistory();
   // Restart files are read and written in batches of consecutive modes of at
-  // most restart_batch_values values (or one mode): the mode after the batch
-  // that starts at first, and the number of values of [first, end)
-  UInt restartBatchEnd(UInt first, UInt end) const;
-  Idx restartBatchSize(UInt first, UInt end) const;
+  // most restart_batch_values values (or one mode). Returns the mode after the
+  // batch that starts at first (modes before end only) and its number of values.
+  UInt restartBatchEnd(UInt first, UInt end, Idx & nb_values) const;
   // Read the history values of a restart file, calling visit(mode, index in
   // the ring, value) for each until it returns false, then the number of pushes
   enum class RestartFileOutcome { read, too_short, too_long, different };

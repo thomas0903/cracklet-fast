@@ -992,23 +992,15 @@ void ModalConvolutionEngine::updateZeroInputsFromHistory() {
 }
 
 /* -------------------------------------------------------------------------- */
-UInt ModalConvolutionEngine::restartBatchEnd(UInt first, UInt end) const {
+UInt ModalConvolutionEngine::restartBatchEnd(UInt first, UInt end, Idx & nb_values) const {
 
-  Idx nb_values = 2 * (Idx)history_length[first];
+  nb_values = 2 * (Idx)history_length[first];
   UInt next = first + 1;
   while ((next < end) && (nb_values + 2 * (Idx)history_length[next] <= restart_batch_values)) {
     nb_values += 2 * (Idx)history_length[next];
     ++next;
   }
   return next;
-}
-
-Idx ModalConvolutionEngine::restartBatchSize(UInt first, UInt end) const {
-
-  Idx nb_values = 0;
-  for (UInt mode = first; mode < end; ++mode)
-    nb_values += 2 * (Idx)history_length[mode];
-  return nb_values;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1026,8 +1018,9 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename, bool mir
   std::vector<Real> batch;
   for (UInt component = 0; component < 3; ++component) {
     for (UInt first = 0, end; first < nb_modes; first = end) {
-      end = restartBatchEnd(first, nb_modes);
-      batch.resize(restartBatchSize(first, end));
+      Idx nb_values;
+      end = restartBatchEnd(first, nb_modes, nb_values);
+      batch.resize(nb_values);
       Real * values = batch.data();
       for (UInt mode = first; mode < end; ++mode) {
         const UInt N = history_length[mode];
@@ -1069,8 +1062,9 @@ ModalConvolutionEngine::readRestartValues(std::ifstream & file, UInt nb_2d_modes
   std::vector<Real> batch;
   for (UInt component = 0; component < 3; ++component) {
     for (UInt first = 0, end; first < nb_modes_in_file; first = end) {
-      end = restartBatchEnd(first, nb_modes_in_file);
-      batch.resize(restartBatchSize(first, end));
+      Idx nb_values;
+      end = restartBatchEnd(first, nb_modes_in_file, nb_values);
+      batch.resize(nb_values);
       if (!file.read(reinterpret_cast<char *>(batch.data()), sizeof(Real) * batch.size()))
         return RestartFileOutcome::too_short;
       const Real * values = batch.data();
