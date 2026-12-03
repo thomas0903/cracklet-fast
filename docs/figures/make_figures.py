@@ -15,6 +15,7 @@ a matplotlib figure, and list it in FIGURES.
 """
 
 import csv
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -52,6 +53,15 @@ OTHER_3D = ["asperity_3d", "asperity_restart_3d", "asperity_restart_3d_output",
 CASES_2D = ["mode2_slip_weakening_2d", "mode2_rate_state_2d", "bimaterial_2d",
             "rate_state_2d", "viscoelastic_2d"]
 INTEL_CASES = PRODUCTION_3D + ["asperity_3d", "rate_state_3d"]
+# Cases of the single-precision history figure, each from one run with field
+# dumps at several steps (slip weakening at 512x512, where the crack grows for
+# the whole run)
+SINGLE_PRECISION_CASES = ["viscoelastic_2d", "mode2_slip_weakening_3d", "rough_surface_3d",
+                          "mode2_rate_state_3d", "mode2_rate_state_2d"]
+FIELD_TOLERANCE = 1e-9  # benchmarks/compare.py --field-tol default
+# Largest difference of the default build from upstream on the benchmark cases
+# (mode2_rate_state_2d after 20 000 steps, docs/benchmark-tables.md)
+UPSTREAM_DIFFERENCE = 4.17e-12
 
 # Each series of a figure gets a marker as well as a colour, so that it can be
 # told apart without colour.
@@ -642,6 +652,41 @@ def fig_speedup_progress(data, theme):
     return fig
 
 
+def fig_single_precision_history(data, theme):
+    rows = data["single-precision-history"]
+    def short(value):  # 9.8e-07 -> "1e-6"
+        mantissa, exponent = f"{value:.0e}".split("e")
+        return f"{mantissa}e{int(exponent)}"
+    lowest = min(r["max_rel"] for r in rows)
+    highest = max(r["max_rel"] for r in rows)
+    title = f"Single-precision history: {short(lowest)} to {short(highest)} of the default build over the runs"
+    subtitle = ("Largest difference over each field, relative to the field's largest value, "
+                "at several steps of one run of each case. Dashed: the 1e-9 tolerance; dotted: "
+                "the default build against upstream.")
+    fig, (ax,) = new_figure(theme, title, subtitle, height=5.4, legend_rows=5, right=0.35)
+    for i, case in enumerate(SINGLE_PRECISION_CASES):
+        series = sorted(rows_of(rows, case=case), key=lambda r: r["step"])
+        if not series:
+            continue
+        color, marker = theme.series[i], MARKERS[i]
+        ax.plot([r["step"] for r in series], [r["max_rel"] for r in series], color=color, linewidth=2,
+                marker=marker, markersize=6, markeredgecolor=theme.surface, markeredgewidth=1.2,
+                solid_capstyle="round", zorder=3, label=f"{case}, {series[0]['grid']}")
+    for value, style in ((FIELD_TOLERANCE, (0, (5, 3))), (UPSTREAM_DIFFERENCE, (0, (1, 2)))):
+        ax.axhline(value, color=theme.muted, linewidth=1.2, linestyle=style, zorder=1)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_ylim(1e-12, 1e-5)
+    ax.xaxis.set_major_locator(FixedLocator([100, 1000, 10000]))
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.set_xticklabels(["100", "1000", "10 000"])
+    ax.set_xlabel("Time steps run")
+    ax.set_ylabel("Difference / field maximum")
+    horizontal_grid(ax, theme)
+    add_legend(fig, ax.get_legend_handles_labels()[0], ncol=1)
+    return fig
+
+
 # The two figures of docs/further-improvements.md draw estimates from desk
 # studies, not measurements; their data files say so in their first lines.
 EFFORT_GROUPS = {"hours": "Hours", "days": "Days", "weeks": "Weeks", "months": "One to five months"}
@@ -726,7 +771,7 @@ def fig_memory_options_4096(data, theme):
     else:
         sixteen = "16 cores need an approximation"
     title = f"With one engine both laws fit the 32-core request; {sixteen}"
-    subtitle = (f"Estimated peak memory at 4096x4096 (only today's figure is extrapolated from measured runs), "
+    subtitle = (f"Estimated peak memory at 4096x4096 (today and single precision extrapolated from measured runs), "
                 f"against what 16, 32 or 64 cores give at {MIB_PER_CORE} MiB per core.")
     fig, (ax,) = new_figure(theme, title, subtitle, height=5.9, legend_rows=2.4, left=2.2, right=0.2)
     for y, row in enumerate(rows):
@@ -777,6 +822,7 @@ FIGURES = {
     "speedup-progress": fig_speedup_progress,
     "improvements-effort": fig_improvements_effort,
     "memory-options-4096": fig_memory_options_4096,
+    "single-precision-history": fig_single_precision_history,
 }
 
 

@@ -110,6 +110,16 @@ std::vector<Real> randomSpectrum(std::mt19937_64 & generator, UInt nb_modes) {
   return spectrum;
 }
 
+// A spectrum as the engine stores it: every value rounded to
+// Engine::HistoryValue, which leaves it unchanged in the default build. Given
+// these values, the legacy manager (which stores doubles) holds exactly the
+// engine's history.
+std::vector<Real> asStored(std::vector<Real> spectrum) {
+  for (Real & value : spectrum)
+    value = Engine::HistoryValue(value);
+  return spectrum;
+}
+
 // All outputs of an engine after a push, [mode][convolution][re|im]
 std::vector<Real> allOutputs(const Engine & engine) {
   std::vector<Real> out;
@@ -128,10 +138,12 @@ bool bitwiseEqual(const std::vector<Real> & a, const std::vector<Real> & b) {
          std::memcmp(a.data(), b.data(), a.size() * sizeof(Real)) == 0;
 }
 
-// Compare the engine with the rotated combination of the legacy Cartesian convolutions
+// Compare the engine with the rotated combination of the legacy Cartesian
+// convolutions, within relative_tolerance times the largest possible sum
 void expectMatchesLegacy(const Engine & engine, SpectralConvolutionManager & legacy,
                          const ModeSet & modes, const PreintegratedKernels & kernels,
-                         UInt nb_pushes, const std::string & where) {
+                         UInt nb_pushes, const std::string & where,
+                         Real relative_tolerance = 1e-13) {
   const UInt M = modes.size();
   // legacy[field][kernel] = [mode][re|im]
   std::vector<Real> conv[3][4];
@@ -150,7 +162,7 @@ void expectMatchesLegacy(const Engine & engine, SpectralConvolutionManager & leg
       for (UInt i = 0; i < nb_lags; ++i)
         scale = std::max(scale, std::abs(kernels.row(k, mode)[i]));
     scale *= 2. * nb_lags;
-    const Real tolerance = 1e-13 * scale + 1e-300;
+    const Real tolerance = relative_tolerance * scale + 1e-300;
     for (UInt part = 0; part < 2; ++part) {
       auto L = [&](UInt f, UInt k) { return conv[f][k][2 * mode + part]; };
       auto part_of = [&](Engine::Convolution which) {
@@ -409,7 +421,7 @@ TEST(ModalConvolutionEngine, MatchesLegacyManager) {
     for (UInt p = 1; p <= nb_pushes; ++p) {
       std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
       engine.push(spectrum.data());
-      legacy->storeFields(spectrum.data());
+      legacy->storeFields(asStored(spectrum).data());
       ASSERT_EQ(engine.getNbPushes(), p);
       // Checking every step of the long run would be slow: check densely at the
       // start, around the ring wraps of the short modes and near the end
@@ -417,6 +429,103 @@ TEST(ModalConvolutionEngine, MatchesLegacyManager) {
         expectMatchesLegacy(engine, *legacy, modes, *kernels, p, "push " + std::to_string(p));
       if (::testing::Test::HasFailure())
         return;
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+// Against the legacy manager given the unrounded samples, the engine differs
+// only by the rounding of the stored samples: at most the unit roundoff of
+// HistoryValue (2^-24 for float, 2^-53 for double) times the largest possible
+// sum, plus the roundoff of the sums. Both builds pass with that bound; in the
+// single-precision build, a bound of 1e-13 alone fails.
+TEST(ModalConvolutionEngine, StorageRoundingWithinItsBound) {
+  const Real storage_roundoff = std::numeric_limits<Engine::HistoryValue>::epsilon() / 2;
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode mode(block_buffer);
+    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
+    ModeSet modes = standardModes();
+    auto kernels = makeKernels(modes);
+    Engine engine(kernels, modes.lengths, modes.c, modes.s);
+    auto legacy = makeLegacy(modes);
+    std::mt19937_64 generator(43);
+    const UInt nb_pushes = modes.maxLength() + 3 * B + 5;
+    for (UInt p = 1; p <= nb_pushes; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      engine.push(spectrum.data());
+      legacy->storeFields(spectrum.data());
+      if (p <= 2 * B + 3 || p % 11 == 0 || p == nb_pushes)
+        expectMatchesLegacy(engine, *legacy, modes, *kernels, p, "push " + std::to_string(p),
+                            1e-13 + storage_roundoff);
+      if (::testing::Test::HasFailure())
+        return;
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+// Each sample is rounded to HistoryValue once, when it is pushed: an engine
+// given samples that are already rounded gives the same bits and writes the
+// same restart file, and every value of that file is a HistoryValue. In the
+// default build the rounding is the identity.
+TEST(ModalConvolutionEngine, PushRoundsEachSampleOnce) {
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode mode(block_buffer);
+    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
+    RestartDirectory directory("engine_push_rounding");
+    ModeSet modes = standardModes();
+    Engine from_raw(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    Engine from_rounded(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    std::mt19937_64 generator(21);
+    // Ends inside a block, so that the file also takes samples from the block buffer
+    const UInt nb_pushes = modes.maxLength() + B + 3;
+    for (UInt p = 1; p <= nb_pushes; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      from_raw.push(spectrum.data());
+      from_rounded.push(asStored(spectrum).data());
+      ASSERT_TRUE(bitwiseEqual(allOutputs(from_raw), allOutputs(from_rounded))) << "push " << p;
+    }
+    from_raw.writeRestart(directory.legacyFile(0));
+    from_rounded.writeRestart(directory.legacyFile(1));
+    EXPECT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)));
+    const RestartFile content = readFile(directory.legacyFile(0));
+    for (Real value : content.values)
+      ASSERT_EQ(Real(Engine::HistoryValue(value)), value);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+// A restart file of unrounded doubles (written here by the legacy manager, as
+// upstream or a default build would) is rounded as it is read: the engine
+// continues bit for bit like one that received the rounded samples from the
+// start. In the default build this is the restart compatibility with the
+// legacy manager.
+TEST(ModalConvolutionEngine, RestartFromDoubleFileRoundsOnRead) {
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode mode(block_buffer);
+    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
+    RestartDirectory directory("engine_restart_double_file");
+    ModeSet modes = standardModes();
+    for (UInt pause : {B + 3, 2 * B, modes.maxLength() + 5}) {
+      std::mt19937_64 generator(31);
+      auto legacy = makeLegacy(modes);
+      Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      for (UInt p = 0; p < pause; ++p) {
+        std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+        legacy->storeFields(spectrum.data());
+        reference.push(asStored(spectrum).data());
+      }
+      legacy->restart(0, true);
+      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      EXPECT_EQ(restarted.readRestart(directory.legacyFile(0)), pause);
+      ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference))) << "pause " << pause;
+      for (UInt p = 0; p < 2 * B + 1; ++p) {
+        std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+        restarted.push(spectrum.data());
+        reference.push(spectrum.data());
+        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference)))
+          << "pause " << pause << ", push " << p;
+      }
     }
   }
 }
@@ -618,7 +727,7 @@ TEST(ModalConvolutionEngine, RestartFilesCompatibleWithLegacy) {
       for (UInt p = 0; p < pause; ++p) {
         std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
         engine.push(spectrum.data());
-        legacy->storeFields(spectrum.data());
+        legacy->storeFields(asStored(spectrum).data());
       }
       for (UInt p = 0; p < 2 * B + 1; ++p)
         continuation.push_back(randomSpectrum(generator, modes.size()));
@@ -641,7 +750,7 @@ TEST(ModalConvolutionEngine, RestartFilesCompatibleWithLegacy) {
                             "restart at " + std::to_string(pause));
       for (UInt p = 0; p < continuation.size(); ++p) {
         engine_from_legacy.push(continuation[p].data());
-        legacy_from_engine->storeFields(continuation[p].data());
+        legacy_from_engine->storeFields(asStored(continuation[p]).data());
         expectMatchesLegacy(engine_from_legacy, *legacy_from_engine, modes, *engine_kernels,
                             pause + p + 1, "restart at " + std::to_string(pause) + ", push " + std::to_string(p));
       }
@@ -674,7 +783,7 @@ TEST(ModalConvolutionEngine, RestartFilesInSeveralBatches) {
   auto legacy = makeLegacy(modes);
   for (UInt p = 0; p < pause; ++p) {
     reference.push(spectra[p].data());
-    legacy->storeFields(spectra[p].data());
+    legacy->storeFields(asStored(spectra[p]).data());
   }
   legacy->restart(0, true);
   reference.writeRestart(directory.legacyFile(1));
@@ -725,7 +834,7 @@ TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
     auto legacy_2d = makeLegacy(modes_2d);
     for (UInt p = 0; p < pause; ++p) {
       std::vector<Real> spectrum = randomSpectrum(generator, modes_2d.size());
-      legacy_2d->storeFields(spectrum.data());
+      legacy_2d->storeFields(asStored(spectrum).data());
     }
     legacy_2d->restart(0, true);
 
@@ -744,7 +853,7 @@ TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
     for (UInt p = 0; p < 2 * B + 1; ++p) {
       std::vector<Real> spectrum = randomSpectrum(generator, modes_3d.size());
       engine.push(spectrum.data());
-      legacy_3d->storeFields(spectrum.data());
+      legacy_3d->storeFields(asStored(spectrum).data());
       expectMatchesLegacy(engine, *legacy_3d, modes_3d, *kernels, pause + p + 1,
                           "2D restart, push " + std::to_string(p));
     }
@@ -1051,7 +1160,7 @@ TEST(ModalConvolutionEngine, MemoryEstimateMatchesAllocation) {
     Idx nb_entries = 0;
     for (UInt N : modes.lengths)
       nb_entries += N + ((block_buffer && N > B) ? B : 0);
-    const Idx history_bytes = sizeof(Real) * Engine::entry_size * nb_entries;
+    const Idx history_bytes = sizeof(Engine::HistoryValue) * Engine::entry_size * nb_entries;
     const Idx pending_bytes = sizeof(Real) * 2 * Engine::nb_convolutions * B * modes.size();
     EXPECT_GE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes);
     EXPECT_LE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes + 96 * modes.size());

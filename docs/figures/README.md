@@ -39,6 +39,7 @@ To add a case, add its rows to the data file and its name to the case list of th
 | `speedup-progress` | speedup of nine cases in the three official runs, at 1 and 16 threads | `official-runs.csv` | [../optimisations.md](../optimisations.md), [../process/how-this-was-built.md](../process/how-this-was-built.md) |
 | `improvements-effort` | estimated speedup of each further idea, grouped by effort (estimates, not measurements) | `further-improvements.csv` | [../further-improvements.md](../further-improvements.md) |
 | `memory-options-4096` | estimated peak memory at 4096x4096 with each memory idea, against the core requests (estimates) | `memory-options-4096.csv` | [../further-improvements.md](../further-improvements.md) |
+| `single-precision-history` | difference between the single-precision and the default build against the number of steps, five cases | `single-precision-history.csv` (from field dumps at several steps of one run per case) | [../design/convolution-engine.md](../design/convolution-engine.md#single-precision-history) |
 
 ## Data
 

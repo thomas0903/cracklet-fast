@@ -132,6 +132,17 @@ if(CRACKLET_OPTIMIZE_FOR_HOST_CPU)
 endif()
 
 #===============================================================================
+# Storage of the convolution history
+#===============================================================================
+option(CRACKLET_SINGLE_PRECISION_HISTORY
+  "Store the displacement history of the convolutions in single precision: about 0.58 of the memory of a 3D run, results within about 1e-6 of the default build. Homogeneous slip-weakening runs may flag broken points as in contact (crack state 3), which changes the crack tip and launchCrack, unless the normal load is exactly zero."
+  OFF)
+if(CRACKLET_SINGLE_PRECISION_HISTORY)
+  message(STATUS "cRacklet: the convolution history is stored in single precision")
+  message(STATUS "cRacklet: homogeneous slip-weakening runs may flag broken points as in contact (crack state 3) unless the normal load is exactly zero; see docs/design/convolution-engine.md#single-precision-history")
+endif()
+
+#===============================================================================
 # Python interface
 #===============================================================================
 option(CRACKLET_PYTHON_INTERFACE "Activate python binding" OFF)

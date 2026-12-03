@@ -6,7 +6,7 @@ The numbers are fixed identifiers, not the reading order: code comments and othe
 
 ## Contents
 
-- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 51, 4, 5, 7, 10, 11, 20, 28, 29, 52, 53, 30, 8, 13, 14, 24
+- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 54, 55, 51, 4, 5, 7, 10, 11, 20, 28, 29, 52, 53, 30, 8, 13, 14, 24
 - [Notes on the examples and the set-up](#notes-on-the-examples-and-the-set-up)
 - [Answered](#answered): 1, 2, 3
 
@@ -35,6 +35,28 @@ Observed: a variant of the convolution engine stores the history of the normal d
 Fork: not merged, since the rules of this work forbid a slower step. The variant is kept ready as draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62): rebased on `main`, with byte-identical results, test outputs, field dumps and restart files, and all checks passing.
 
 Needed: whether you want it, to be decided after the cluster run of question 6, which measures the fork at 32 and 64 threads on your nodes.
+
+### 54. Is a single-precision history acceptable for your science?
+
+Observed: the build option `CRACKLET_SINGLE_PRECISION_HISTORY` ([#66](https://github.com/thomas0903/cracklet-fast/pull/66)) stores the displacement history of the convolutions, about 80% of the memory of a production run, with seven significant digits instead of sixteen. Measured against the default build on the benchmark cases:
+
+- Slip, slip rate and stresses agree to about seven digits: the largest difference over a field is 1e-11 to 1e-9 of the field's largest value with rate and state and 1e-8 to 1e-6 with the cohesive laws, against about 1e-12 between the default build and upstream. It falls as rate-and-state and rough-surface runs go on, and stays level on a propagating slip-weakening crack.
+- In homogeneous slip weakening the crack-state flag differs: broken points can read 3 (in contact) instead of 2 (open), because the contact test compares an opening that is zero in exact arithmetic with a threshold in the wrong units ([bug 55](upstream-bugs.md#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon)). Everything that looks for state 2 then changes: `getCrackTipPosition`, `getNbBrokenNodes`, the tip window of the energy integrator and `launchCrack`, so the 2D example `mode_II_slip_weakening.cc` arrests its crack. With a normal load that is exactly zero, the two sides stay exact mirror images, the opening stays exactly zero and the flags are identical to the default build's (question 8 would make that the default).
+- At 4096x4096 a run needs about 164 GB instead of about 283 GB (extrapolated from 1024x1024), which fits the 235 GB of a 32-core request at 7000 MiB per core, for both production laws. Speed is the same at 1 and 4 threads and 10 to 20% higher at 16 threads on our 16-core machine.
+
+Fork: the option is off by default, and with it off nothing is compiled differently. [further-improvements.md](further-improvements.md) lists other ways to the same memory, exact or not, such as one engine for identical materials.
+
+Needed: whether differences of this size in slip, slip rate and stress are acceptable for your runs, and whether you would use the option for homogeneous slip weakening only with an exactly zero normal load, or after bug 55 is settled (question 55).
+
+Why it matters: it is one of the ways to run 4096x4096 on a 32-core request, and the one that is ready.
+
+### 55. Should the contact test use a tolerance in metres?
+
+The cohesive laws call a point closed when its predicted opening is below the machine epsilon of `double`, 2.2e-16, read as metres ([bug 55](upstream-bugs.md#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon)). Where the opening is zero in exact arithmetic (identical materials under shear), roundoff then decides between crack state 2 and 3. The default build stays under the threshold by three orders of magnitude; a perturbation of 1e-15 m, or the single-precision history of question 54, crosses it.
+
+Needed: whether the test should use a tolerance in metres, for example a fraction of the critical opening, which changes `bimaterial_2d` by 1.8e-3 of the field scale, or stay as it is.
+
+Why it matters: the crack tip, the broken-node count and `launchCrack` depend on the flag, so a run whose openings are zero in exact arithmetic depends on roundoff for them.
 
 ### 51. Should the K12 kernel files be repaired?
 

@@ -401,6 +401,9 @@ def build_info(case_dir):
         "build_type": build_type,
         "cxx_flags": cxx_flags(lib_cache, build_type),
         "multi_threaded": lib_cache.get("CRACKLET_MULTI_THREADED") in ("ON", "TRUE", "1"),
+        # The convolution history in float instead of double: results differ
+        # from the default build by about 1e-7 of the field scale
+        "single_precision_history": lib_cache.get("CRACKLET_SINGLE_PRECISION_HISTORY") in ("ON", "TRUE", "1"),
         "benchmark_cxx_flags": cxx_flags(bench_cache, bench_cache.get("CMAKE_BUILD_TYPE", "")),
         "cracklet_source": git_info(lib_cache.get("cRacklet_SOURCE_DIR")),
         "libraries": library_versions(case_dir / "bench_asperity_3d"),
@@ -611,7 +614,8 @@ def markdown_summary(results):
              + f", created {results['created_utc']}.",
              f"Machine: {m['cpu_model']}, {m['usable_cpus']} usable vCPUs, {m['memory_gib']} GiB, {m['os']}.",
              f"Build: cRacklet {(b.get('cracklet_source') or {}).get('commit')}, {b.get('compiler_version')}, "
-             f"{b.get('build_type')} `{b.get('cxx_flags')}`, OpenMP {'on' if b.get('multi_threaded') else 'off'}.",
+             f"{b.get('build_type')} `{b.get('cxx_flags')}`, OpenMP {'on' if b.get('multi_threaded') else 'off'}"
+             + (", convolution history in single precision" if b.get('single_precision_history') else "") + ".",
              "",
              "Median wall time of the whole process in seconds (min to max over the repetitions in brackets "
              "when they differ by more than 5%, and the number of failed runs, which a resumed run repeats), "
