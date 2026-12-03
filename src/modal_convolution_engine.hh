@@ -281,83 +281,68 @@ public:
      bottom velocities as minus the top ones and never writes u2.
 
      An engine that receives the mirror image of every sample of another
-     engine with the same kernel rows holds the mirror image of everything
-     the other holds, bit for bit. Every value it computes is a sum of
+     engine with the same kernel rows computes the mirror image of every
+     convolution the other computes, bit for bit: the convolutions of uL and
+     uT with the opposite sign, those of u2 the same. Every value is a sum of
      products of a kernel entry (or c, s) and a sample, and round-to-nearest
      gives -x for the negated operands of x, with or without a fused
-     multiply-add. The exceptions are exact zeros:
+     multiply-add. Exact zeros need care:
       - A sum that cancels exactly is +0 on both sides. Every partial sum
-        starts at +0, and adding +0 or -0 to it changes nothing, so a sum
-        never depends on the signs of the zeros it adds. The mirror image of
-        a convolution of uL or uT is therefore the value with the opposite
-        sign, or the same zero (mirroredAlongInterface), and the convolutions
-        of u2 are the same on both sides.
+        starts at +0, and adding +0 or -0 to it changes nothing, so no sum
+        depends on the signs of the zeros it adds. The mirror image of a zero
+        convolution is the same zero (mirroredAlongInterface), and a sample
+        may be +0 on one side and -0 on the other without changing anything
+        the engine computes. The test for an input that is exactly zero
+        (input_zero) does not see the sign either. The FFT does give a few
+        such zeros: values that are exactly zero by symmetry, with the other
+        sign on the bottom side (seen with FFTW 3.3.10 on planes of 256x256
+        and 512x512 points, not traced in FFTW's code).
       - A product or a sum whose exact value is not zero but rounds to zero
         (underflow) gives +0 on one side and -0 on the other, and a partial
-        sum left at -0 that way would break the rule above. It cannot happen
-        while every nonzero sample is at least smallest_mirrored_sample in
-        magnitude and every nonzero kernel entry at least 2^-300 (the shipped
-        kernels are many orders of magnitude above it, see the unit tests):
-        every product is then 0 or above 2^-969, so every sum is exactly 0 or
-        at least the smallest subnormal number. compareWithMirrorImage counts
-        a smaller nonzero sample as a difference.
+        sum left at -0 that way would break the rule above; a product that
+        overflows gives infinities and NaNs whose signs need not mirror. Both
+        are excluded while every nonzero sample lies between 2^-500 and 2^500
+        in magnitude (mirrored_sample_bounds) and every nonzero kernel entry
+        between 2^-300 and 2^300. c and s are 0 or at least 2^-30 (grids of
+        up to 2^20 points along a side, elements less than 2^9 times longer
+        than wide), so uL = c*u1 + s*u3, even where it cancels, is 0 or at
+        least 2^-635 in magnitude, every product is 0 or between 2^-935 and
+        2^801, and every sum of fewer than 2^32 terms is exactly 0 or between
+        the smallest subnormal number and the largest double. The kernel
+        bound is checked by a unit test for the shipped kernel files only.
+        A sample outside the bounds, or a NaN, breaks the mirror.
       - Single-precision storage (CRACKLET_SINGLE_PRECISION_HISTORY): rounding
-        to float commutes with negation, except that a sample too small for
-        float becomes a zero with its own sign. The comparison and the list
-        below therefore look at the samples as the engine stores them, where
-        such a sample is one more zero of the other sign.
-      - The samples themselves: the FFT gives a field and its mirror image
-        the same zeros, except a few values that are exactly zero by symmetry
-        and come out with the other sign (observed with FFTW 3.3.10 on planes
-        of 256x256 and 512x512 points, not 64x64, 128x128 or 256x128: four
-        values in one push out of 400 of a 256x256 rate and state run). A
-        zero made by multiplying a value with a twiddle factor that is
-        exactly zero takes the sign of that value, which would explain it;
-        this was not traced in FFTW's code. These zeros change no convolution
-        (see above), but the history holds them, and a restart file must hold
-        them as the bottom engine would have. The engine keeps a list of them
-        (noteZerosOfOtherSignInMirrorImage), used where the mirror image of
-        the history is written or copied. A sample leaves the list when it
-        leaves the history, and a list longer than the number of modes is
-        refused, so that it can never take a noticeable amount of memory.
+        to float commutes with negation, and the comparison looks at the
+        samples as the engine stores them.
 
-     SpectralModel uses this to keep one engine for both sides while the
-     bottom spectrum is the mirror image of the top one. */
+     So the history of the mirror image may differ from that of an engine
+     fed the bottom samples only in the signs of some exact zeros, which
+     change no result; a restart file written from the mirror image
+     (writeRestart(file, true)) may differ from that engine's file in the
+     same way. SpectralModel uses this to keep one engine for both sides
+     while the bottom spectrum is the mirror image of the top one. */
 
   // The value a mirror image has where the original has value, for a
   // displacement along the interface and for a convolution of uL or uT
   static Real mirroredAlongInterface(Real value) { return (value == 0) ? value : -value; }
-  // The smallest magnitude of a nonzero stored sample that may be mirrored
-  // (see above). No nonzero float is smaller than 2^-149, so with
-  // single-precision storage every sample qualifies.
-  static constexpr Real smallest_mirrored_sample = 0x1p-500;
-  // How a spectrum relates to the mirror image of another
-  enum class MirrorImage {
-    exact,               // bit for bit, signs of zeros included
-    zeros_of_other_sign, // the same numbers, but some zeros have the other sign
-    different            // other numbers, a NaN, or a sample below smallest_mirrored_sample
-  };
-  // Compare mirror_spectrum with the mirror image of spectrum, value by value
-  // as the engine stores them (u1 and u3 with the opposite sign or the same
-  // zero, u2 the same). Both are laid out as in push. On the threads for a
-  // large spectrum.
-  static MirrorImage compareWithMirrorImage(const Real * spectrum, const Real * mirror_spectrum,
-                                            UInt nb_modes);
+  // The smallest and largest magnitude of a nonzero sample that may be
+  // mirrored (see above). With single-precision storage every finite nonzero
+  // sample is inside: floats lie between 2^-149 and 2^128.
+  static constexpr Real mirrored_sample_bounds[2] = {0x1p-500, 0x1p500};
+  // Whether mirror_spectrum is the mirror image of spectrum as the engine
+  // stores them, value by value: u1 and u3 with the opposite sign, u2 the
+  // same, +0 and -0 counted equal, every nonzero sample within
+  // mirrored_sample_bounds. Both are laid out as in push. On the threads for
+  // a large spectrum.
+  static bool isMirrorImage(const Real * spectrum, const Real * mirror_spectrum, UInt nb_modes);
   // Make this engine, built with the same kernel table, history lengths and
-  // angles as other, hold what it would hold had it received the mirror
-  // image of every sample other received: history, block buffer, partial
-  // sums, zero-input flags and number of pushes
+  // angles as other, hold the mirror image of everything other holds:
+  // history, block buffer, partial sums, zero-input flags and number of pushes
   void setToMirrorImageOf(const ModalConvolutionEngine & other);
-  // Note the values of mirror_spectrum that are zeros of the other sign than
-  // the mirror image of spectrum (compareWithMirrorImage found
-  // zeros_of_other_sign), spectrum being the next sample to be pushed.
-  // Returns false, and notes nothing, if the list would become longer than
-  // the number of modes.
-  bool noteZerosOfOtherSignInMirrorImage(const Real * spectrum, const Real * mirror_spectrum);
-  // Whether the restart file holds, bit for bit, the mirror image of the
-  // history of this engine and the same number of pushes, as read by
-  // readRestart(filename, nb_2d_modes, scaling_2d). False for a file of the
-  // wrong size as well (readRestart reports it).
+  // Whether the restart file holds the mirror image of the history of this
+  // engine (compared as isMirrorImage does) and the same number of pushes, as
+  // read by readRestart(filename, nb_2d_modes, scaling_2d). False for a file
+  // of the wrong size as well (readRestart reports it).
   bool restartFileIsMirrorImage(const std::string & filename, UInt nb_2d_modes,
                                 Real scaling_2d) const;
 
@@ -391,21 +376,6 @@ private:
   // block_start+1+i in entry i
   inline HistoryValue * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
   inline const HistoryValue * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
-  // Whether sample `sample` of a mode is still in its history
-  bool holdsSample(UInt mode, UInt sample) const {
-    return (sample <= nb_pushes) && ((Idx)sample + history_length[mode] > nb_pushes);
-  }
-  // Where value `index` of sample `sample` of a mode is stored (holdsSample
-  // must be true): the block buffer for a sample of the current block, the
-  // ring otherwise
-  HistoryValue * storageOf(UInt mode, UInt sample, UInt index);
-  // One value of one sample of a mode: sample counted from 1, index in
-  // {u1 re, u1 im, u2 re, u2 im, u3 re, u3 im}
-  struct SampleValue {
-    UInt mode;
-    UInt sample;
-    UInt index;
-  };
 
   // Phase of a push for one mode: block sweep if a block starts, store, in-block update
   void pushMode(UInt mode, const Real * spectrum);
@@ -530,11 +500,6 @@ private:
   // Scratch of forEachMode (one value per thread), kept to avoid allocations
   std::vector<Idx> split_work;
   std::vector<Idx> split_bounds;
-  // The values of the history whose mirror image is a zero of the other sign
-  // than mirroredAlongInterface gives (see noteZerosOfOtherSignInMirrorImage),
-  // the samples still in the history only. Last, so that the members the
-  // time step reads keep their place.
-  std::vector<SampleValue> zeros_of_other_sign_in_mirror;
 };
 
 /* -------------------------------------------------------------------------- */

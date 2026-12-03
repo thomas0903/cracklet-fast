@@ -1221,11 +1221,26 @@ std::vector<Real> mirrorImageWithZerosOfOtherSign(const std::vector<Real> & spec
       }
   return mirrored;
 }
+
+// The same restart file up to the signs of exact zeros: every other value
+// bit for bit, and the same number of pushes
+bool sameUpToSignsOfZeros(const std::string & a, const std::string & b) {
+  const RestartFile x = readFile(a), y = readFile(b);
+  if (x.step != y.step || x.values.size() != y.values.size())
+    return false;
+  for (Idx i = 0; i < (Idx)x.values.size(); ++i) {
+    const bool both_zero = (x.values[i] == 0) && (y.values[i] == 0);
+    if (!both_zero && std::memcmp(&x.values[i], &y.values[i], sizeof(Real)) != 0)
+      return false;
+  }
+  return true;
+}
 } // namespace
 
-// An engine fed with the mirror image of every sample of another holds the
-// mirror image of its outputs, bit for bit, and setToMirrorImageOf at any
-// push gives an engine that continues as the one fed from the start
+// An engine fed with the mirror image of every sample of another, some zeros
+// with the other sign, computes the mirror image of its outputs, bit for bit;
+// setToMirrorImageOf at any push gives an engine that continues as the one
+// fed from the start, whose restart file differs only in signs of zeros
 TEST(ModalConvolutionEngine, MirrorImageBitwise) {
   for (bool block_buffer : {true, false}) {
     BlockBufferMode mode(block_buffer);
@@ -1249,11 +1264,9 @@ TEST(ModalConvolutionEngine, MirrorImageBitwise) {
       for (UInt k = 0; k < Engine::nb_inputs; ++k)
         EXPECT_EQ(copy.inputIsZero(Engine::Input(k)), bottom.inputIsZero(Engine::Input(k)));
       if (p % 5 == 0 || p < 2 * B) {
-        // The copy holds the samples the bottom engine holds, zeros of the
-        // other sign included: same restart file
         copy.writeRestart("engine_mirror_copy.cra");
         bottom.writeRestart("engine_mirror_bottom.cra");
-        ASSERT_EQ(fileBytes("engine_mirror_copy.cra"), fileBytes("engine_mirror_bottom.cra"))
+        ASSERT_TRUE(sameUpToSignsOfZeros("engine_mirror_copy.cra", "engine_mirror_bottom.cra"))
           << "copy made after push " << p;
         // continue the copy and a scratch replay of the bottom engine side by side
         Engine replay(kernels, modes.lengths, modes.c, modes.s);
@@ -1268,10 +1281,8 @@ TEST(ModalConvolutionEngine, MirrorImageBitwise) {
         }
       }
 
-      const std::vector<Real> mirrored = mirrorImageWithZerosOfOtherSign(spectra[p], p);
-      top.noteZerosOfOtherSignInMirrorImage(spectra[p].data(), mirrored.data());
       top.push(spectra[p].data());
-      bottom.push(mirrored.data());
+      bottom.push(mirrorImageWithZerosOfOtherSign(spectra[p], p).data());
       ASSERT_TRUE(bitwiseEqual(allOutputs(bottom), mirrorImageOfOutputs(allOutputs(top))))
         << "push " << p + 1;
     }
@@ -1281,7 +1292,8 @@ TEST(ModalConvolutionEngine, MirrorImageBitwise) {
 }
 
 // The mirror image of a restart file is the file of the engine fed with the
-// mirrored samples, byte for byte, and restartFileIsMirrorImage recognises it
+// mirrored samples, byte for byte where no zero has the other sign, and
+// restartFileIsMirrorImage recognises it
 TEST(ModalConvolutionEngine, MirrorImageRestartFiles) {
   for (bool block_buffer : {true, false}) {
     BlockBufferMode mode(block_buffer);
@@ -1298,52 +1310,51 @@ TEST(ModalConvolutionEngine, MirrorImageRestartFiles) {
     const UInt last_flip = 2 * B;
     for (UInt p = 0; p < modes.maxLength() + 4 * B; ++p) {
       const std::vector<Real> spectrum = spectrumWithZeros(generator, modes.size(), p);
-      const std::vector<Real> mirrored =
-        (p < last_flip) ? mirrorImageWithZerosOfOtherSign(spectrum, p) : mirrorImage(spectrum);
-      top.noteZerosOfOtherSignInMirrorImage(spectrum.data(), mirrored.data());
       top.push(spectrum.data());
-      bottom.push(mirrored.data());
+      bottom.push(((p < last_flip) ? mirrorImageWithZerosOfOtherSign(spectrum, p)
+                                   : mirrorImage(spectrum)).data());
       if (p % 7 != 3)
         continue;
       top.writeRestart(mirror_file, true);
       bottom.writeRestart(bottom_file);
-      ASSERT_EQ(fileBytes(mirror_file), fileBytes(bottom_file)) << "push " << p + 1;
-      // A file whose zeros all follow mirroredAlongInterface is recognised
-      // once the zeros of the other sign have left the history; before, a
-      // restart creates the bottom engine
-      if (p >= modes.maxLength() + last_flip)
-        EXPECT_TRUE(top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
-      else if (p > 0 && p < last_flip)
-        EXPECT_FALSE(top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
+      if (p >= modes.maxLength() + last_flip) // the zeros of the other sign have left
+        ASSERT_EQ(fileBytes(mirror_file), fileBytes(bottom_file)) << "push " << p + 1;
+      else
+        ASSERT_TRUE(sameUpToSignsOfZeros(mirror_file, bottom_file)) << "push " << p + 1;
+      EXPECT_TRUE(top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
       // The top file itself is not a mirror image once u1 or u3 has a value other than zero
       top.writeRestart(top_file);
       EXPECT_FALSE(top.restartFileIsMirrorImage(top_file, 0, 1.)) << "push " << p + 1;
-      // Neither is a file with one zero of the other sign
+      // Nor is a file with another number of pushes
       RestartFile content = readFile(bottom_file);
-      for (Real & value : content.values)
-        if (value == 0) {
-          value = std::signbit(value) ? 0. : -0.;
-          break;
-        }
-      writeFile(mirror_file, content);
-      EXPECT_FALSE(top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
-      // Nor one with another number of pushes
-      content = readFile(bottom_file);
       ++content.step;
       writeFile(mirror_file, content);
       EXPECT_FALSE(top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
+      // A pair of files holding a value beyond the bounds (an infinity, a
+      // value whose products could overflow) and its mirror image is not
+      // taken as a mirror image
+      for (Real beyond : {std::numeric_limits<Real>::infinity(), 0x1p501}) {
+        RestartFile top_content = readFile(top_file), bottom_content = readFile(bottom_file);
+        top_content.values.front() = beyond; // u1 of the first slot of the first mode
+        bottom_content.values.front() = -beyond;
+        writeFile(top_file, top_content);
+        writeFile(mirror_file, bottom_content);
+        Engine restarted(kernels, modes.lengths, modes.c, modes.s);
+        restarted.readRestart(top_file);
+        EXPECT_FALSE(restarted.restartFileIsMirrorImage(mirror_file, 0, 1.))
+          << "push " << p + 1 << ", " << beyond;
+      }
     }
   }
 }
 
 /* -------------------------------------------------------------------------- */
-// compareWithMirrorImage finds a single difference wherever it is, on any
-// number of threads: one value with another number, a zero of the other
-// sign, a NaN, a sample below smallest_mirrored_sample. (A version that
-// wrote the reduction variables through a lambda lost the differences found
-// on the threads.)
+// isMirrorImage finds a single difference wherever it is, on any number of
+// threads: one value with another number, a NaN, an infinity, a sample beyond
+// mirrored_sample_bounds; and it takes a zero of the other sign as a mirror
+// image. (A version that wrote the reduction variable through a lambda lost
+// the differences found on the threads.)
 TEST(ModalConvolutionEngine, MirrorImageComparisonFindsEveryDifference) {
-  using Mirror = Engine::MirrorImage;
   const UInt nb_modes = 1000;
   std::mt19937_64 generator(3);
   std::vector<Real> spectrum = randomSpectrum(generator, nb_modes);
@@ -1357,6 +1368,9 @@ TEST(ModalConvolutionEngine, MirrorImageComparisonFindsEveryDifference) {
     for (Idx i : {Idx(0), n / 2 + 1, n - 1})
       positions.push_back(component * n + i);
   positions.push_back(17 * 5);
+  auto mirror = [&](const std::vector<Real> & a, const std::vector<Real> & b) {
+    return Engine::isMirrorImage(a.data(), b.data(), nb_modes);
+  };
 
   const Idx saved_threshold = Engine::parallel_work_threshold;
   Engine::parallel_work_threshold = 0; // on the threads whatever the size
@@ -1368,45 +1382,42 @@ TEST(ModalConvolutionEngine, MirrorImageComparisonFindsEveryDifference) {
   for (int threads : {1}) {
 #endif
     SCOPED_TRACE(std::to_string(threads) + " threads");
-    EXPECT_EQ(Engine::compareWithMirrorImage(spectrum.data(), mirrored.data(), nb_modes),
-              Mirror::exact);
+    EXPECT_TRUE(mirror(spectrum, mirrored));
     for (Idx position : positions) {
       SCOPED_TRACE("value " + std::to_string(position));
       std::vector<Real> changed = mirrored;
       if (changed[position] == 0) {
         changed[position] = -changed[position];
-        EXPECT_EQ(Engine::compareWithMirrorImage(spectrum.data(), changed.data(), nb_modes),
-                  Mirror::zeros_of_other_sign);
+        EXPECT_TRUE(mirror(spectrum, changed)); // a zero of the other sign
         changed[position] = 1e-3;
       } else { // the next value of the stored type
         using Stored = Engine::HistoryValue;
         changed[position] = std::nextafter(Stored(changed[position]), Stored(2));
       }
-      EXPECT_EQ(Engine::compareWithMirrorImage(spectrum.data(), changed.data(), nb_modes),
-                Mirror::different);
+      EXPECT_FALSE(mirror(spectrum, changed));
       changed = mirrored;
       changed[position] = std::numeric_limits<Real>::quiet_NaN();
-      EXPECT_EQ(Engine::compareWithMirrorImage(spectrum.data(), changed.data(), nb_modes),
-                Mirror::different);
-      // A sample too small to be mirrored, on both sides, and one just large
-      // enough. Stored in single precision the small one is a zero, whose
-      // mirror image has the other sign (and in u2 the same sign).
-      std::vector<Real> tiny = spectrum;
-      tiny[position] = Engine::smallest_mirrored_sample / 2;
-      std::vector<Real> tiny_mirrored = mirrorImage(tiny);
+      EXPECT_FALSE(mirror(spectrum, changed));
+      // Samples beyond the bounds on both sides, mirrored: an infinity, a
+      // value whose products could overflow, one too small. Stored in single
+      // precision the small one is a zero, which is mirrored.
+      for (Real beyond : {std::numeric_limits<Real>::infinity(), 0x1p501, 0x1p-501}) {
+        std::vector<Real> edge = spectrum;
+        edge[position] = beyond;
+        const bool rounds_to_zero = (Engine::HistoryValue(beyond) == 0);
+        EXPECT_EQ(mirror(edge, mirrorImage(edge)), rounds_to_zero) << beyond;
+      }
+      // The bounds themselves (in single precision: the smallest float)
 #if defined(CRACKLET_SINGLE_PRECISION_HISTORY)
-      const bool normal = (position / n) == 1;
-      EXPECT_EQ(Engine::compareWithMirrorImage(tiny.data(), tiny_mirrored.data(), nb_modes),
-                normal ? Mirror::exact : Mirror::zeros_of_other_sign);
-      tiny[position] = std::numeric_limits<float>::denorm_min(); // the smallest float
+      const Real inside[2] = {std::numeric_limits<float>::denorm_min(), 0x1p100};
 #else
-      EXPECT_EQ(Engine::compareWithMirrorImage(tiny.data(), tiny_mirrored.data(), nb_modes),
-                Mirror::different);
-      tiny[position] = Engine::smallest_mirrored_sample;
+      const Real inside[2] = {Engine::mirrored_sample_bounds[0], Engine::mirrored_sample_bounds[1]};
 #endif
-      tiny_mirrored = mirrorImage(tiny);
-      EXPECT_EQ(Engine::compareWithMirrorImage(tiny.data(), tiny_mirrored.data(), nb_modes),
-                Mirror::exact);
+      for (Real bound : inside) {
+        std::vector<Real> edge = spectrum;
+        edge[position] = bound;
+        EXPECT_TRUE(mirror(edge, mirrorImage(edge))) << bound;
+      }
     }
   }
 #if defined(CRACKLET_USE_OPENMP)
@@ -1415,32 +1426,8 @@ TEST(ModalConvolutionEngine, MirrorImageComparisonFindsEveryDifference) {
   Engine::parallel_work_threshold = saved_threshold;
 }
 
-// The list of zeros of the other sign keeps the samples still in the
-// history and refuses to grow beyond the number of modes
-TEST(ModalConvolutionEngine, ZerosOfOtherSignListIsBounded) {
-  const ModeSet modes = standardModes();
-  Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
-  const UInt nb_modes = modes.size();
-  std::vector<Real> zeros(6 * nb_modes, 0.);
-  // One zero of the other sign: noted
-  std::vector<Real> one_flipped = zeros;
-  one_flipped[0] = -0.;
-  EXPECT_TRUE(engine.noteZerosOfOtherSignInMirrorImage(zeros.data(), one_flipped.data()));
-  // Every value a zero of the other sign: more values than modes, refused
-  std::vector<Real> all_flipped(6 * nb_modes, -0.);
-  EXPECT_FALSE(engine.noteZerosOfOtherSignInMirrorImage(zeros.data(), all_flipped.data()));
-  // After as many pushes as the longest history the first sample has left
-  // every ring, and the list takes as many new values as there are modes
-  for (UInt p = 0; p < modes.maxLength() + 1; ++p)
-    engine.push(zeros.data());
-  std::vector<Real> modes_flipped = zeros;
-  for (UInt i = 0; i < nb_modes; ++i)
-    modes_flipped[2 * i] = -0.;
-  EXPECT_TRUE(engine.noteZerosOfOtherSignInMirrorImage(zeros.data(), modes_flipped.data()));
-}
-
 // The argument for exact mirror images (see the class comment) needs every
-// nonzero kernel entry to be at least 2^-300 in magnitude. The entries of the
+// nonzero kernel entry between 2^-300 and 2^300 in magnitude. The entries of the
 // shipped kernels for a production-like line (tcut 100, beta 0.2, 1024
 // points, every history up to the cut-off) are many orders above it.
 TEST(ModalConvolutionEngine, ShippedKernelEntriesAreFarAboveTheMirrorBound) {
@@ -1463,15 +1450,18 @@ TEST(ModalConvolutionEngine, ShippedKernelEntriesAreFarAboveTheMirrorBound) {
     }
     table.setFunctor(Engine::_h33, std::make_unique<ConvolutionManager::H_33>());
     table.extendTo(longest);
-    Real smallest = std::numeric_limits<Real>::infinity();
+    Real smallest = std::numeric_limits<Real>::infinity(), largest = 0;
     for (UInt kernel = 0; kernel < Engine::nb_kernels; ++kernel)
       for (UInt mode = 0; mode < modal_numbers.size(); ++mode)
         for (UInt i = 0; i < lengths[mode]; ++i) {
           const Real entry = std::abs(table.row(kernel, mode)[i]);
           if (entry != 0)
             smallest = std::min(smallest, entry);
+          largest = std::max(largest, entry);
         }
-    std::cout << "smallest nonzero kernel entry (nu_." << nu << "): " << smallest << std::endl;
+    std::cout << "nonzero kernel entries (nu_." << nu << "): " << smallest << " to " << largest
+              << std::endl;
     EXPECT_GT(smallest, 0x1p-300 * 1e50);
+    EXPECT_LT(largest, 0x1p300 / 1e50);
   }
 }

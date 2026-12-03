@@ -968,22 +968,10 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename, bool mir
           }
         }
       }
-      if (mirror_image) {
-        // u1 and u3 lie along the interface, u2 is normal to it
-        if (component != 1)
-          for (Real & value : batch)
-            value = mirroredAlongInterface(value);
-        // The noted zeros of this component and batch, at their position
-        for (const SampleValue & zero : zeros_of_other_sign_in_mirror) {
-          if ((zero.index / 2 != component) || (zero.mode < first) || (zero.mode >= end) ||
-              !holdsSample(zero.mode, zero.sample))
-            continue;
-          const UInt N = history_length[zero.mode];
-          const Idx position = restartBatchSize(first, zero.mode) + (Idx)(zero.index % 2) * N +
-                               (zero.sample - 1) % N;
-          batch[position] = -batch[position];
-        }
-      }
+      // u1 and u3 lie along the interface, u2 is normal to it
+      if (mirror_image && (component != 1))
+        for (Real & value : batch)
+          value = mirroredAlongInterface(value);
       file.write(reinterpret_cast<const char *>(batch.data()), sizeof(Real) * batch.size());
     }
   }
@@ -1071,13 +1059,26 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
   }
 
   nb_pushes = step;
-  zeros_of_other_sign_in_mirror.clear();
   updateZeroInputsFromHistory();
   rebuildPendingSums();
 
   std::cout << "Restarting convolution from step no " << step << std::endl;
   return step;
 }
+
+/* -------------------------------------------------------------------------- */
+namespace {
+// Whether stored samples may be mirrored: mirror is the mirror image of
+// value (u1 and u3 with the opposite sign, u2 the same), +0 and -0 counted
+// equal, and value is 0 or within bounds (see the class comment). False for
+// a NaN.
+template <class Value>
+inline bool mirrorsSample(Value value, Value mirror, bool normal, const Real * bounds) {
+  const Value expected = normal ? value : Value(ModalConvolutionEngine::mirroredAlongInterface(value));
+  const Real magnitude = std::fabs(value);
+  return (mirror == expected) && ((value == 0) || ((magnitude >= bounds[0]) && (magnitude <= bounds[1])));
+}
+} // namespace
 
 /* -------------------------------------------------------------------------- */
 bool ModalConvolutionEngine::restartFileIsMirrorImage(const std::string & filename,
@@ -1106,81 +1107,29 @@ bool ModalConvolutionEngine::restartFileIsMirrorImage(const std::string & filena
         // index % entry_size is 2*component + part: u2 is component 1. The
         // value is compared as an engine reading the file would store it.
         const bool normal = (index % entry_size) / 2 == 1;
-        const HistoryValue mirrored = normal ? here : HistoryValue(mirroredAlongInterface(here));
-        const HistoryValue stored = HistoryValue(value);
-        return (stored == mirrored) && (std::signbit(stored) == std::signbit(mirrored));
+        return mirrorsSample(here, HistoryValue(value), normal, mirrored_sample_bounds);
       },
       step);
   return (outcome == RestartFileOutcome::read) && (step == nb_pushes);
 }
 
 /* -------------------------------------------------------------------------- */
-ModalConvolutionEngine::MirrorImage
-ModalConvolutionEngine::compareWithMirrorImage(const Real * spectrum, const Real * mirror_spectrum,
-                                               UInt nb_modes) {
+bool ModalConvolutionEngine::isMirrorImage(const Real * spectrum, const Real * mirror_spectrum,
+                                           UInt nb_modes) {
 
   const Idx n = 2 * (Idx)nb_modes; // values per component
-  bool equal = true;      // as numbers, no sample below smallest_mirrored_sample
-  bool same_signs = true; // of the zeros
+  bool mirrored = true;
   // An "and" over the values, so the result does not depend on the threads.
-  // The reduction variables are written by name: what happens to a write
-  // through a reference (a lambda capturing them) is unspecified in OpenMP.
-#pragma omp parallel for schedule(static) reduction(&& : equal, same_signs) \
+  // The reduction variable is written by name: what happens to a write
+  // through a reference (a lambda capturing it) is unspecified in OpenMP.
+#pragma omp parallel for schedule(static) reduction(&& : mirrored) \
   if (n * 3 >= parallel_work_threshold)
-  for (Idx i = 0; i < n; ++i) {
-    // u1, u2 and u3 of value i, as the engine stores them
-    for (UInt component = 0; component < 3; ++component) {
-      const HistoryValue value = HistoryValue(spectrum[component * n + i]);
-      const HistoryValue mirrored = HistoryValue(mirror_spectrum[component * n + i]);
-      const HistoryValue expected =
-        (component == 1) ? value : HistoryValue(mirroredAlongInterface(value));
-      equal = equal && (mirrored == expected) &&
-              ((value == 0) || (std::fabs(value) >= smallest_mirrored_sample));
-      same_signs = same_signs && (std::signbit(mirrored) == std::signbit(expected));
-    }
-  }
-  if (!equal)
-    return MirrorImage::different;
-  return same_signs ? MirrorImage::exact : MirrorImage::zeros_of_other_sign;
-}
-
-/* -------------------------------------------------------------------------- */
-bool ModalConvolutionEngine::noteZerosOfOtherSignInMirrorImage(const Real * spectrum,
-                                                               const Real * mirror_spectrum) {
-
-  // Rare (four values in one push out of 400 of a 256x256 run), so one pass
-  // on one thread. The samples the next push overwrites are dropped first.
-  const UInt sample = nb_pushes + 1;
-  std::vector<SampleValue> zeros;
-  for (const SampleValue & zero : zeros_of_other_sign_in_mirror)
-    if ((Idx)zero.sample + history_length[zero.mode] > sample)
-      zeros.push_back(zero);
-  const UInt nb_modes = getNbModes();
-  for (UInt component = 0; component < 3; ++component)
-    for (UInt mode = 0; mode < nb_modes; ++mode)
-      for (UInt part = 0; part < 2; ++part) {
-        const Idx i = 2 * ((Idx)component * nb_modes + mode) + part;
-        // As stored; u2 (component 1) is normal to the interface
-        const HistoryValue value = HistoryValue(spectrum[i]);
-        const HistoryValue mirrored =
-          (component == 1) ? value : HistoryValue(mirroredAlongInterface(value));
-        if (std::signbit(HistoryValue(mirror_spectrum[i])) != std::signbit(mirrored))
-          zeros.push_back({mode, sample, 2 * component + part});
-      }
-  if (zeros.size() > nb_modes)
-    return false;
-  zeros_of_other_sign_in_mirror = std::move(zeros);
-  return true;
-}
-
-/* -------------------------------------------------------------------------- */
-ModalConvolutionEngine::HistoryValue *
-ModalConvolutionEngine::storageOf(UInt mode, UInt sample, UInt index) {
-
-  const BlockPosition last = lastPushPosition();
-  if (hasBlockBuffer(mode) && (sample > last.block_start))
-    return blockOf(mode) + (Idx)entry_size * (sample - 1 - last.block_start) + index;
-  return historyOf(mode) + (Idx)entry_size * ((sample - 1) % history_length[mode]) + index;
+  for (Idx i = 0; i < n; ++i)
+    for (UInt component = 0; component < 3; ++component) // u2 is component 1
+      mirrored = mirrored && mirrorsSample(HistoryValue(spectrum[component * n + i]),
+                                           HistoryValue(mirror_spectrum[component * n + i]),
+                                           component == 1, mirrored_sample_bounds);
+  return mirrored;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1218,15 +1167,11 @@ void ModalConvolutionEngine::setToMirrorImageOf(const ModalConvolutionEngine & o
           }
         }
       });
-  // Zero samples are the same on both sides, so are the inputs found zero
+  // The inputs found zero are the same on both sides (the test does not see
+  // the sign of a zero)
   for (UInt k = 0; k < nb_inputs; ++k) {
     input_zero[k] = other.input_zero[k];
     input_nonzero[k].store(false, std::memory_order_relaxed);
   }
   nb_pushes = other.nb_pushes;
-  for (const SampleValue & zero : other.zeros_of_other_sign_in_mirror)
-    if (holdsSample(zero.mode, zero.sample)) {
-      HistoryValue * value = storageOf(zero.mode, zero.sample, zero.index);
-      *value = -*value;
-    }
 }
