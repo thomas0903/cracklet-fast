@@ -155,8 +155,12 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
   if(heights.size()==0)
     cRacklet::error("CrackProfile with size 0 cannot be initialized");
 
-  // the plans of a previous set-up point to buffers that may be gone
-  finalizeFFT();
+  std::lock_guard<std::mutex> lock(fftw_planner_mutex);
+
+  // The plans of a previous set-up point to buffers that may be gone. New
+  // plans follow at once, so FFTW is not cleaned up in between.
+  if (data_fft != NULL)
+    releaseFFTSetUp();
 
   const UInt nex = n[0];
   const UInt nez = n[1];
@@ -167,8 +171,6 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
   const bool rows_then_columns = useRowsThenColumns(nex, nez);
   fft_method = rows_then_columns ? FFTMethod::rows_then_columns : FFTMethod::whole_grid;
   fft_threads = fftThreads(nex, nez, rows_then_columns);
-
-  std::lock_guard<std::mutex> lock(fftw_planner_mutex);
 
   data_fft = new fftw_complex[n_fft_per_dim*3];
 
@@ -232,6 +234,14 @@ void CrackProfile::finalizeFFT() {
 
   std::lock_guard<std::mutex> lock(fftw_planner_mutex);
 
+  releaseFFTSetUp();
+  if (fftw_profiles_alive==0)
+    fftw_cleanup();
+}
+
+/* -------------------------------------------------------------------------- */
+void CrackProfile::releaseFFTSetUp() {
+
   auto destroy = [](fftw_plan & plan) {
     if (plan)
       fftw_destroy_plan(plan);
@@ -251,8 +261,6 @@ void CrackProfile::finalizeFFT() {
   fft_threads=1;
 
   --fftw_profiles_alive;
-  if (fftw_profiles_alive==0)
-    fftw_cleanup();
 }
 
 /* -------------------------------------------------------------------------- */
