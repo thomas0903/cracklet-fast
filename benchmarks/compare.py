@@ -93,9 +93,16 @@ def timing_env(results):
 
 
 def cracklet_env(results):
-    """The set of CRACKLET_* environments of all runs (empty for result sets that did not record them)."""
+    """The CRACKLET_* settings of all runs: a set with one tuple of (name, value)
+    pairs per distinct setting, () for runs without any (and for result sets
+    that did not record them)."""
     return {tuple(sorted((k, v) for k, v in r.get("env", {}).items() if k.startswith("CRACKLET_")))
             for r in results["runs"] + results["dumps"]}
+
+
+def describe_envs(envs):
+    """"none" or "CRACKLET_HUGE_PAGES=0", one entry per distinct setting."""
+    return "; ".join(" ".join(f"{k}={v}" for k, v in env) or "none" for env in sorted(envs))
 
 
 def same_library(base, cand):
@@ -130,7 +137,8 @@ def comparability(base, cand):
     # meant to be compared with upstream, so a difference is noted.
     crack_a, crack_b = cracklet_env(base), cracklet_env(cand)
     if crack_a and crack_b and crack_a != crack_b:
-        note.append(f"CRACKLET_ environment of the runs: baseline {sorted(crack_a)}, candidate {sorted(crack_b)}")
+        note.append(f"CRACKLET_ variables of the runs: baseline {describe_envs(crack_a)}, "
+                    f"candidate {describe_envs(crack_b)}")
     # Results from another library than the build recorded belong to no
     # build the report can name.
     for name, results in (("baseline", base), ("candidate", cand)):
