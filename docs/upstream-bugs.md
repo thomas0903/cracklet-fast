@@ -6,7 +6,7 @@ The numbers are fixed identifiers, shared with [questions-for-maintainers.md](qu
 
 ## Overview
 
-Fifty bugs: seven need your decision, thirteen are left as they are, and thirty are fixed in the fork. Kinds: wrong results or output, results that vary with the thread count, a crash or undefined behaviour (UB), a run that stops with an error, a weak or flaky test, build or tooling, and minor.
+Fifty-two bugs: nine need your decision, thirteen are left as they are, and thirty are fixed in the fork. Kinds: wrong results or output, results that vary with the thread count, a crash or undefined behaviour (UB), a run that stops with an error, a weak or flaky test, build or tooling, and minor.
 
 ### Not fixed: the fix changes behaviour and needs your decision
 
@@ -19,6 +19,8 @@ Fifty bugs: seven need your decision, thirteen are left as they are, and thirty 
 | [29](#29-the-power-law-viscoelastic-formulation-on-the-viscoelastic-tests-input) | Power-law viscoelastic formulation | The Newton solver fails on the viscoelastic test's own input | run stops | [29](questions-for-maintainers.md#29-the-power-law-viscoelastic-formulation-on-the-viscoelastic-tests-input) |
 | [13](#13-onset_of_slidingcc-runs-half-its-steps-and-divides-by-zero-below-100-steps) | `onset_of_sliding.cc` | Runs half its steps; divides by zero below 100 steps | wrong results | [13](questions-for-maintainers.md#13-onset_of_slidingcc-runs-half-its-steps-and-divides-by-zero-below-100-steps) |
 | [14](#14-test_asperity_restart-restarts-from-3d-not-from-2d) | `test_asperity_restart` | Described as a restart from 2D, restarts from 3D | weak test | [14](questions-for-maintainers.md#14-test_asperity_restart-restarts-from-3d-not-from-2d) |
+| [51](#51-wrong-samples-in-the-k12-kernel-files) | K12 kernel files | Seven samples are off by 0.4 to 1.1% of the kernel's maximum; the inversion program never reports a failure | wrong results | [51](questions-for-maintainers.md#51-should-the-k12-kernel-files-be-repaired) |
+| [52](#52-broken-points-in-contact-slide-without-friction-in-the-viscoelastic-law) | `CohesiveLawViscoelastic` in contact | A broken point in contact slides with zero shear traction, whatever the friction law | wrong results | [52](questions-for-maintainers.md#52-should-broken-points-in-contact-feel-friction-in-the-viscoelastic-law) |
 
 ### Not fixed: left as they are
 
@@ -146,6 +148,42 @@ Observed: the test is registered as "3D fracture with a circular asperity with r
 Fork: unchanged. The benchmark case `asperity_restart_3d` covers both kinds of restart.
 
 Fix: correct the description, or make the test restart from 2D, which needs a new reference file. Question 14 asks which.
+
+### 51. Wrong samples in the K12 kernel files
+
+Where: [`pre-computed-kernels/nu_.33_k12.dat`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/pre-computed-kernels/nu_.33_k12.dat) and [`nu_.35_k12.dat`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/pre-computed-kernels/nu_.35_k12.dat), the shipped tables of the kernel K12; the program that made them, [`pre-computed-kernels/invert_serial.f`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/pre-computed-kernels/invert_serial.f), subroutine `outputres` ([lines 167-193](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/pre-computed-kernels/invert_serial.f#L167-193)) and the tolerance of K12 ([line 56](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/pre-computed-kernels/invert_serial.f#L56)). The fork ships the same files.
+
+Observed: each file holds the kernel at τ = 0, 0.05, ..., 100. Seven samples of the two K12 files lie off the smooth curve through their neighbours. Measured against a polynomial of degree 7 fitted to the other samples of a window about 2.5 wide in τ around each of them (the fit follows those samples to about 1e-6 of the kernel's maximum), as a fraction of the largest value of the kernel in the file:
+
+| file | τ | error |
+|---|---|---|
+| `nu_.33_k12.dat` | 61.75 | −1.09e-2 |
+| | 85.75 | +8.1e-3 |
+| | 98.80 | +5.3e-3 |
+| | 98.85 | +4.8e-3 |
+| | 99.60 | −4.0e-3 |
+| `nu_.35_k12.dat` | 86.50 | −7.3e-3 |
+| | 92.25 | −6.6e-3 |
+
+The four H11 and H22 files have no such sample: against a cubic through two neighbours on each side, every sample lies within 7e-6 of its kernel's maximum.
+
+Cause, from the Fortran source: `outputres` reports a failed inversion by testing `ier(i)`, but `i` is never set in that subroutine and the test is not inside a loop over the samples, so a failed sample is never reported; `inverse` also sets `ier` only when a sample fails and never clears it. K12 is inverted with a relative tolerance of 1e-5, H11 and H22 with 1e-6. The bad samples look like inversions that failed silently. (The same program inverts H22 up to the K12 cut-off `k12cut` instead of `h22cut`; the shipped input gives both the same value, so the files are not affected.)
+
+Which runs it affects: only the convolutions with K12, which couple the sliding along a mode with the opening (H12 times the sliding displacement in the normal traction, H12 times the opening displacement in the shear traction), in every 3D run and every in-plane 2D run that reads these files. The interpolation spreads each bad sample over 0.1 in τ, and with the cut-off of 100 every mode's history reaches these τ. With the rate and state law the opening displacement stays exactly zero and the law reads only the shear components of the top traction, so the bad samples reach only the normal traction written to the output, not the solution (read in the code, not run). For slip weakening and the other cohesive laws they reach the solution. A desk study reasoned that with identical materials the K12 contributions of the two sides largely cancel in the interface conditions, so the effect on such runs may be small, while in bimaterial runs they do not cancel; this was not measured. The size of the effect on the fields is not known.
+
+Fork: unchanged. Repairing the files changes the results of every run that uses them.
+
+Fix: regenerate the K12 files with the error report repaired (test `ier` for every sample, and clear it before each one) and a tighter tolerance or more iterations for K12, then check every sample against its neighbours; or, as a stopgap, replace the seven samples by an interpolation of their neighbours. A test that every shipped sample lies within, say, 1e-4 of the kernel's maximum from a smooth local fit would guard the files. Rerunning a bimaterial case and a slip-weakening production case with the repaired files would show how much the results move. Question 51 asks whether to do it.
+
+### 52. Broken points in contact slide without friction in the viscoelastic law
+
+Where: [`src/cohesive_law_viscoelastic_inline_impl.hh`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_viscoelastic_inline_impl.hh), `CohesiveLawViscoelastic::computeContactVelocities` ([lines 199-201](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_viscoelastic_inline_impl.hh#L199-201)) and `computeIndepShearVelocities` ([lines 229-387](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_viscoelastic_inline_impl.hh#L229-387)).
+
+Observed: in contact, `computeContactVelocities` gets the friction strength from the contact law (`computeFricStrength`) and passes it through `computeShearVelocities` to `computeIndepShearVelocities`. That function ignores its `strength` argument: it takes the strength from the viscoelastic formulation at `max_shr_strength*(1-op_eq)` (lines 247 and 287), which every formulation scales to zero once the point is broken. So in contact the friction law decides only whether a point slips, by the comparison in `computeShearVelocities`; a broken point that slips has zero shear traction whatever the friction coefficient, while the field `_frictional_strength` reports the friction coefficient times the pressure. `CohesiveLaw` uses the friction strength. Measured by an independent review on 3 December 2026 (2D, interface broken everywhere from the start, normal stress −1.73 MPa, shear stress 1 MPa, `CoulombLaw`, 400 steps): with `CohesiveLaw` the shear traction is the friction coefficient times the pressure (1.73e5 Pa for a coefficient of 0.1, 8.66e5 Pa for 0.5) and the slip rate depends on it (1.06 against 0.17 m/s); with `CohesiveLawViscoelastic` the shear traction is 0 and the slip rate 1.2868 m/s for both coefficients. Upstream's own build gives the same numbers as the fork.
+
+Fork: unchanged. A fix changes the results of every viscoelastic run with broken points in contact.
+
+Fix: in contact, use the friction strength in the shear solve of a broken point (for example the larger of the friction strength and the viscoelastic strength, or the friction strength alone once the point is broken), as `CohesiveLaw` does. Question 52 asks whether frictionless sliding is intended.
 
 ## Not fixed: left as they are
 

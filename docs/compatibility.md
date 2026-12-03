@@ -1153,6 +1153,11 @@ sets the same values as before, and `setLoadingShape` takes any size before
 outside the profile, negative ones included. The Python interface configures
 with CMake 4 when pybind11 has to be downloaded.
 
+#55 Viscoelastic law readability. Results unchanged. The diagnostics that
+`CohesiveLawViscoelastic` prints to standard output before a failed Newton
+solve stops the program no longer include the line `Error s : 1`, a value
+that was never updated.
+
 #66 Option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`). With it off,
 results, restart files, output files and the engine's machine code are those
 of `main`. With it on, the convolution history is stored as `float`: results

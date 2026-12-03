@@ -77,7 +77,7 @@ protected:
   /** True when the object is exactly a CohesiveLawViscoelastic and its contact
       law, if any, is a built-in one (see CohesiveLaw) */
   bool canUpdatePointsConcurrently() const override;
-  /** A point of this law costs about 25 times a point of CohesiveLaw
+  /** A point of this law costs about 20 times a point of CohesiveLaw
       (Newton iterations of the viscoelastic strength), so its loops pay off
       on threads from 512 points (docs/design/threading.md) */
   cRacklet::ThreadThreshold pointLoopThreshold() const override;

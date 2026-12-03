@@ -1,0 +1,14 @@
+# Estimates, not measurements: docs/further-improvements.md, from desk studies of 3 December 2026.
+# Peak memory at 4096x4096 (GB = 1e9 bytes), accounted from the history lengths as in
+# docs/design/convolution-engine.md#memory; only the first row comes from measured runs (extrapolated).
+# exact: same results up to roundoff; law: the production law it applies to, if only one.
+label,gb_lo,gb_hi,exact,law
+today,283,283,yes,
+normal history where needed,208,208,yes,rate and state
+single precision,170,170,no,
+one engine,150,155,yes,
+one engine + normal history,115,115,yes,rate and state
+one engine + single precision,95,100,no,
+cut-off 50 instead of 100,160,160,no,
+time step 0.33 instead of 0.2,190,195,no,
+sums of exponentials,65,80,no,

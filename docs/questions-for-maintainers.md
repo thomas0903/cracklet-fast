@@ -6,7 +6,7 @@ The numbers are fixed identifiers, not the reading order: code comments and othe
 
 ## Contents
 
-- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 36, 4, 5, 7, 10, 11, 20, 28, 29, 30, 8, 13, 14, 24
+- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 54, 51, 4, 5, 7, 10, 11, 20, 28, 29, 52, 53, 30, 8, 13, 14, 24
 - [Notes on the examples and the set-up](#notes-on-the-examples-and-the-set-up)
 - [Answered](#answered): 1, 2, 3
 
@@ -35,6 +35,14 @@ Observed: a variant of the convolution engine stores the history of the normal d
 Fork: not merged, since the rules of this work forbid a slower step. The variant is kept ready as draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62): rebased on `main`, with byte-identical results, test outputs, field dumps and restart files, and all checks passing.
 
 Needed: whether you want it, to be decided after the cluster run of question 6, which measures the fork at 32 and 64 threads on your nodes.
+
+### 51. Should the K12 kernel files be repaired?
+
+Observed: seven samples of the shipped files `nu_.33_k12.dat` and `nu_.35_k12.dat` are off by 0.4 to 1.1% of the kernel's maximum, apparently inversions that failed without a message, because `invert_serial.f` never reports a failed sample ([bug 51](upstream-bugs.md#51-wrong-samples-in-the-k12-kernel-files)). The H11 and H22 files are clean.
+
+Needed: whether to regenerate the K12 files (or patch the seven samples), and whether your published results were made with these files.
+
+Why it matters: the K12 convolutions enter every slip-weakening and bimaterial run; repaired files change their results by an amount nobody has measured yet. With the rate and state law they reach only the normal traction written to the output.
 
 ### 36. Is a single-precision history acceptable for your science?
 
@@ -111,6 +119,20 @@ Why it matters: an interactive Python session loses its state on any input error
 `ViscoelasticPowerLawFormulation` stops in its Newton solver on the input of the viscoelastic test, whose strengths are in pascals, and runs on the test's other input ([bug 29](upstream-bugs.md#29-the-power-law-viscoelastic-formulation-on-the-viscoelastic-tests-input)). No test or example uses the formulation.
 
 Needed: for which units and parameters is the formulation meant? A test with such an input would guard it.
+
+### 52. Should broken points in contact feel friction in the viscoelastic law?
+
+In `CohesiveLawViscoelastic`, a broken point in contact slides with zero shear traction whatever the friction coefficient: the friction strength from the contact law decides only whether the point slips, and the shear solve takes its strength from the viscoelastic formulation, which is zero once the point is broken ([bug 52](upstream-bugs.md#52-broken-points-in-contact-slide-without-friction-in-the-viscoelastic-law)). `CohesiveLaw` applies the friction strength, and the field `_frictional_strength` reports it in both laws.
+
+Needed: is frictionless sliding of broken points intended in the viscoelastic law? If not, the fix changes the results of viscoelastic runs with broken points in contact.
+
+### 53. Two strengths in the viscoelastic law's Newton solvers
+
+Where: upstream [`src/cohesive_law_viscoelastic_inline_impl.hh`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_viscoelastic_inline_impl.hh), lines 154 and 169 (normal) and 287 and 383-384 (shear).
+
+Observed: after the normal solve, the traction is the strength evaluated at the converged rate; after the shear solve, it is the strength from the start of the last iteration, before the last update of the rate. The two differ within the solver's tolerance, about 2e-13 relative. Upstream and the fork behave the same.
+
+Needed: only whether the difference is intended. Making them the same would change results at that level.
 
 ### 30. A user contact law that writes the fields of other points
 
