@@ -115,23 +115,6 @@ include(cRackletSimulationMacros)
 include(cRackletTools)
 
 #===============================================================================
-# Code generation for the build machine
-#===============================================================================
-option(CRACKLET_OPTIMIZE_FOR_HOST_CPU
-  "Compile for the CPU of the build machine (-march=native or -mcpu=native). The binaries may not run on other CPUs, and results differ from the default build at roundoff level."
-  OFF)
-
-if(CRACKLET_OPTIMIZE_FOR_HOST_CPU)
-  cRacklet_host_cpu_flags(_host_cpu_flags)
-  if(NOT _host_cpu_flags)
-    message(FATAL_ERROR "CRACKLET_OPTIMIZE_FOR_HOST_CPU: ${CMAKE_CXX_COMPILER_ID} accepts neither -march=native nor -mcpu=native")
-  endif()
-  message(STATUS "cRacklet: compiling C++ for the host CPU with ${_host_cpu_flags}")
-  # Applies to the library, the Python module, the tests and the examples.
-  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:${_host_cpu_flags}>)
-endif()
-
-#===============================================================================
 # Storage of the convolution history
 #===============================================================================
 option(CRACKLET_SINGLE_PRECISION_HISTORY
