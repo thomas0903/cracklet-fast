@@ -6,7 +6,8 @@
 #                 OpenMP threads.
 #   linux-clang   clang Release without OpenMP, built with -Wall -Wextra. The
 #                 warnings are listed in the job summary.
-#   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan.
+#   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan. Three
+#                 jobs, each running one third of the test suite.
 #   macos         Apple clang without OpenMP and with Homebrew libomp, and
 #                 Homebrew GCC with OpenMP, on ARM.
 #   avx512-sde    GCC Release with OpenMP, run under Intel SDE as an AVX2
@@ -15,11 +16,25 @@
 #
 # Upstream's own CI is .gitlab-ci.yml with the Dockerfile; this workflow uses
 # the same CMake options.
+#
+# A pull request that changes only Markdown files (*.md anywhere) and files
+# under docs/ runs no job and shows no checks: nothing that CI builds, runs or
+# tests reads those files. docs/figures/ is the exception, because it holds
+# make_figures.py and its data, so a change there runs everything. Pushes to
+# main, the weekly run and manual runs always run every job. No check is
+# required for merging in this repository; if checks are ever made required,
+# this filter would leave documentation pull requests waiting for them.
 
 name: CI
 
 on:
   pull_request:
+    # Later patterns override earlier ones.
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'docs/figures/**'
   push:
     branches: [main]
   workflow_dispatch:
@@ -250,10 +265,23 @@ jobs:
         run: ccache --show-stats || true
 
   sanitizers:
-    name: Linux ASan and UBSan
+    # Under the sanitizers the whole suite takes 5 to 6 minutes on one runner,
+    # so it runs in three shards side by side, and every pull request
+    # sanitizes every test. Each shard is a range of ctest's test numbers
+    # (ctest -N). The long tests are the upstream test programs, numbers 1 to
+    # 18, and the cuts fall between them so that the shards take about as
+    # long. The last range is open, so a test added later runs in a shard
+    # without an edit here. The Test step checks that the ranges cover every
+    # test exactly once.
+    name: Linux ASan and UBSan, shard ${{ matrix.shard }} of 3
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
+      SHARDS: 1,12 13,17 18,
       SAN_FLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
       # Reports go to files under san/ instead of stderr. The test driver
       # cmake/diff.sh compares stdout with a reference and ignores both the
@@ -273,7 +301,9 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             g++ gfortran ccache libfftw3-dev libgsl-dev
 
-      - uses: actions/cache@v6
+      # The three shards build the same objects, so only the first one saves
+      # the cache (about 340 MB).
+      - uses: actions/cache/restore@v6
         with:
           path: .ccache
           key: ccache-sanitizers-${{ github.run_id }}
@@ -302,30 +332,32 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/san"
           cmake --build build --parallel
 
+      - uses: actions/cache/save@v6
+        if: matrix.shard == 1
+        with:
+          path: .ccache
+          key: ccache-sanitizers-${{ github.run_id }}
+
       - name: Test
-        # Tests run one at a time with 2 OpenMP threads each. The runner has 4
-        # vCPUs on 2 physical cores, and two tests side by side took as long
-        # in total as one at a time.
-        #
-        # On pull requests six tests are skipped. Each needs 30 s to 1 minute
-        # under ASan on a GitHub runner, and together they take two thirds of
-        # the suite's time. What still runs on pull requests:
-        #   test_rate_and_state_PMMA: the R&S law runs in the _hybrid and
-        #     _exponential variants and in the unit tests;
-        #   test_bima_fract and _restart: the 3D bimaterial tests
-        #     test_alu_homa3d and _restart use the same laws;
-        #   test_rate_and_state_PMMA_regularized and
-        #   test_constant_speed_writing_time_ctrl / _space_ctrl: the regularized
-        #     R&S formulation and the constant-speed driver have no shorter
-        #     test, so pull requests do not sanitize them.
-        # Pushes to main run every test, and linux-gcc runs every test without
-        # sanitizers on pull requests too.
+        # First checks that the ranges in SHARDS together list every test
+        # ctest knows, each once, so no test can drop out of all shards. Then
+        # runs this shard's range. Tests run one at a time with 2 OpenMP
+        # threads each: the runner has 4 vCPUs on 2 physical cores, and two
+        # tests side by side took as long in total as one at a time.
         working-directory: build
-        env:
-          SKIP: ${{ github.event_name == 'pull_request' && '^(test_rate_and_state_PMMA|test_rate_and_state_PMMA_regularized|test_bima_fract|test_bima_fract_restart|test_constant_speed_writing_time_ctrl|test_constant_speed_writing_space_ctrl)$' || '' }}
         run: |
+          numbers() { ctest -N "$@" | grep -oE 'Test +#[0-9]+' | grep -oE '[0-9]+'; }
+          in_shards=$(for range in $SHARDS; do numbers -I "$range"; done | sort -n)
+          if [ "$in_shards" != "$(numbers | sort -n)" ]; then
+            echo "::error::The ranges in SHARDS ($SHARDS) do not list every test exactly once."
+            exit 1
+          fi
+          read -r -a ranges <<< "$SHARDS"
+          range=${ranges[${{ matrix.shard }} - 1]}
+          echo "Shard ${{ matrix.shard }} of 3: test numbers $range, $(numbers -I "$range" | wc -l) of $(numbers | wc -l) tests." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$GITHUB_WORKSPACE/san"
-          ctest --output-on-failure --timeout 1800 ${SKIP:+-E "$SKIP"}
+          ctest --output-on-failure --timeout 1800 -I "$range"
 
       - name: Fail on sanitizer reports
         if: always()
