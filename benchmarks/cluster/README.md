@@ -240,7 +240,7 @@ Memory: at fixed tcut and beta, peak memory grows with the number of grid points
 | 2048x2048 | 88 GiB (95 GB) | 66 GiB (71 GB) | 16 cores (109.4 GiB) |
 | 4096x4096 | 354 GiB (380 GB) | 264 GiB (283 GB) | 64 cores (437.5 GiB) |
 
-These are the fork before PR_LINK. Since then a homogeneous rate-and-state run keeps one convolution engine and needs about half the memory of the cracklet-fast column, about 142 GiB (152 GB) at 4096x4096, which a 32-core request (218.75 GiB) holds; the slip-weakening case is unchanged. The job's allocation follows its largest thread count, so this changes nothing for the job.
+These are the fork before [#67](https://github.com/thomas0903/cracklet-fast/pull/67). Since then a homogeneous rate-and-state run keeps one convolution engine and needs about half the memory of the cracklet-fast column, about 142 GiB (152 GB) at 4096x4096, which a 32-core request (218.75 GiB) holds; the slip-weakening case is unchanged. The job's allocation follows its largest thread count, so this changes nothing for the job.
 
 The job asks for the cores of its largest thread count and all runs share that allocation, so with the default `THREADS="16 32 64"` it has 437.5 GiB.
 

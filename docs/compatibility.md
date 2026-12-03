@@ -30,7 +30,7 @@ checks of the first audit.
 | Restart files | Same format, readable in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. Byte-identical up to #12; since #16 the values differ from upstream at roundoff level. Short or unwritable files are now errors. |
 | Output files | Same formats for every dumper kind, text and binary. Byte-identical up to #12; since #16 the values differ at roundoff level, while the printed output of the upstream tests is unchanged. On some grid sizes (49 points, 98, 103, ...) a points dumper writes values upstream dropped (#61). |
 | Results | Equal to upstream's up to roundoff (about 1e-12 of the field scale after 20 000 steps), independent of the number of threads, dependent at roundoff level on whether the x86 CPU has AVX2. |
-| Memory and speed | Less memory and time than upstream in every case. Since [#67](https://github.com/thomas0903/cracklet-fast/pull/67) a model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, as homogeneous rate-and-state models always do: about half the memory of `main` and 15 to 27% less time per step in 3D, with the same results and files. Cohesive models build their bottom engine at the first time step instead of in `initModel`. |
+| Memory and speed | Less memory and time than upstream in every case. Since [#67](https://github.com/thomas0903/cracklet-fast/pull/67) a model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, as homogeneous rate-and-state models always do: about half the memory of `main` and 0.72 to 0.89 of its time per step in 3D, with the same results; restart files may differ in the signs of some exact zeros. Cohesive models build their bottom engine at the first time step instead of in `initModel`. |
 | Upstream tests | All 28 upstream tests pass against the fork, with upstream's test sources unchanged. |
 | Upstream examples | All compile against the fork except `examples/003_3d_asperity/single_asp_3d.cc` in an OpenMP build, the one source incompatibility we found. Every example that finishes writes identical files with both. |
 
@@ -1188,24 +1188,38 @@ Pull requests #11, #13, #14, #21, #22, #25, #31, #33, #34, #36, #38, #51 and
 #54 changed tests, tools, CI or documentation only, and #20 was closed without
 merging.
 
-[#67](https://github.com/thomas0903/cracklet-fast/pull/67) One engine for identical materials. Results, test outputs, field
-dumps and restart files are bitwise those of `main`, in both directions with
-upstream's files as before. A model whose two sides share the kernel table
+[#67](https://github.com/thomas0903/cracklet-fast/pull/67) One engine for identical materials. Results, test outputs and field
+dumps are bitwise those of `main`, and restart files load in both directions
+with upstream's and `main`'s files as before. A model whose two sides share the kernel table
 (same Poisson ratio, shear modulus, wave speed and history lengths) has no
 convolution engine for its bottom side while the bottom displacement spectrum
-is, bit for bit, the mirror image of the top one (displacements along the
+is the mirror image of the top one, value by value with +0 and -0 counted equal (displacements along the
 interface with the opposite sign, the normal displacement the same). The rate
 and state law keeps it so for the whole run, so a homogeneous rate-and-state
 model uses about half the memory of `main` (0.54 at 256x256, 512x512 and
-1024x1024 in 3D) and takes 15 to 27% less time per step in 3D. What a user can observe
-besides memory and speed:
+1024x1024 in 3D) and a 3D step takes 0.72 to 0.89 of the time of `main`.
+What a user can observe besides memory and speed:
+- The bottom history file `restart_U_1.cra` written by a model with one
+  engine, and the bottom history after a switch, can differ from those of
+  `main` in the signs of some exact zeros: 4 values in the runs measured
+  (FFTW 3.3.10 on x86-64, the centred patch of `mode2_rate_state_3d` at
+  256x256 and at 512x512: imaginary parts of u1 in four modes, all in the
+  sample of the eighth step), none in the test programs and in the restart
+  checks of `tools/compat`. Every other value and file is the same, either
+  build continues from the other's files, and every result is the same.
 - Models with a cohesive law, and any program whose two sides stop being
   mirror images, get their bottom engine at the first push where they stop,
   usually the first time step. Its allocation and first touch then fall in
   that step instead of in `initModel`: the same work at another time, which
   shows as a longer first step (seconds at large sizes when huge pages meet
   fragmented memory) and a peak memory reached during the run instead of at
-  set-up. The peak never exceeds that of `main`.
+  set-up. The peak never exceeds that of `main`. A switch after the first
+  step adds about half the run's memory at that step, and after the first 16
+  steps it prints one line on the standard error (the step and the bytes
+  added), which is the only new output of the library: a job sized for one
+  engine ends there, where `main` would have failed at set-up. Size a job for
+  two engines unless the program is known to keep the mirror for the whole
+  run.
 - `initModel(beta, true)` still prints the memory of two engines, upstream's
   line.
 - `SpectralModel` declares a friend class, `SpectralModelTestAccess`, which
