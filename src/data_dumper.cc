@@ -58,14 +58,15 @@ void IntegratorsDumper::dump() {
 
 /* -------------------------------------------------------------------------- */
 void DataDumper::dump(std::string filename) {
-
-  std::map<std::string,Dumper*>::iterator it = dumper.find(filename);
-  if (it == dumper.end()) {
+  if (dumper.find(filename) == dumper.end()) {
     std::stringstream err;
     err << "No dumper writing to " << filename << " !";
     cRacklet::error(err);
   }
-  dumpAndPrintTime(filename, *(it->second));
+  dumper[filename]->dump();
+  dumper[filename]->endl();
+  printTime(filename);
+  
 }
 
 /* -------------------------------------------------------------------------- */
@@ -73,19 +74,10 @@ void DataDumper::dumpAll() {
 
   std::map<std::string,Dumper*>::iterator it;
   for (it = dumper.begin(); it != dumper.end(); ++it){      
-    dumpAndPrintTime(it->first, *(it->second));
+    (it->second)->dump();
+    (it->second)->endl();
+    printTime(it->first);
   }
-}
-
-/* -------------------------------------------------------------------------- */
-void DataDumper::dumpAndPrintTime(const std::string & filename, Dumper & output) {
-
-  output.dump();
-  // endl() ends the line and flushes text files. Binary files are flushed
-  // as well, so that every output file holds complete dumps between calls.
-  output.endl();
-  output.getFile().flush();
-  printTime(filename);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -261,9 +253,9 @@ void DataDumper::initTimer(std::string filename) {
 }
 
 /* -------------------------------------------------------------------------- */
-void DataDumper::printTime(const std::string & filename) {
+void DataDumper::printTime(std::string filename) {
  
-  *(timer.find(filename)->second) << std::scientific << std::setprecision(9)
+  *(timer[filename]) << std::scientific << std::setprecision(9)
 		     << model->getTime() << std::endl;
 }
 

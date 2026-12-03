@@ -128,8 +128,9 @@ public:
       break;
     }
   }
-  // Print a backspace in the output file
-  void endl(){if(output_format==_text){file << std::endl;}}
+  // Print a backspace in the output file (and flush a binary file, so that
+  // every output file holds complete dumps between calls)
+  void endl(){if(output_format==_text){file << std::endl;} else {file.flush();}}
   // Accessor to Dumper's ofstream
   std::ofstream & getFile(){return file;}
   // Output current state of registered data
@@ -356,9 +357,7 @@ private:
   //Initialize output timer related to a precise Dumper identified by its related filename
   void initTimer(std::string filenname);
   //Print current simulation time 
-  void printTime(const std::string & filename);
-  //Dump one Dumper, end its line and print the time to its timer file
-  void dumpAndPrintTime(const std::string & filename, Dumper & output);
+  void printTime(std::string filename);
 
 public:
   
