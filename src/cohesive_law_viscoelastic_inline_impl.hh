@@ -264,9 +264,6 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
   const Real strength_v0 = max_shr_strength[i] * (1 - this->op_eq[i]);
   const Real vel_lim = lim_velocity[i];
 
-  Real accepted_strength =
-      visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
-
   if (dyn_stress[0] == 0) {
     for (UInt j = 0; j < 2; ++j) {
       (*intfc_trac)[i * dim + 2 * j] = 0;
@@ -285,7 +282,7 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     Real delta_v_1 = 0.0;
     Real residual_0, residual_1;
     Real m = 0;
-    Real tangent;
+    Real accepted_strength, tangent;
     Real trial_strength = 0.;
     Real trial_rate = 0.;
     Real max_rate = std::numeric_limits<Real>::max();
