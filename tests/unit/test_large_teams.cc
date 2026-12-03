@@ -69,7 +69,7 @@ struct SavedThreads {
 #endif
 
 /* -------------------------------------------------------------------------- */
-// A smooth kernel for each kernel id (a user functor: the table fills serially)
+// A smooth kernel for each kernel id
 struct TestKernel : public ConvolutionManager::KernelFunctor {
   TestKernel(Real a, Real b) : a(a), b(b) {}
   Real operator()(Real tau) override { return std::cos(a * tau) * std::exp(-b * tau) + 0.1 * a; }
@@ -93,7 +93,7 @@ struct Side {
   }
   std::shared_ptr<PreintegratedKernels> kernels() const {
     auto table = std::make_shared<PreintegratedKernels>(dx, modal_numbers, lengths,
-                                                        Engine::nb_kernels, 0);
+                                                        Engine::nb_kernels);
     const Real a[4] = {1.3, 0.7, 2.1, 0.4}, b[4] = {0.05, 0.2, 0.1, 0.01};
     for (UInt k = 0; k < Engine::nb_kernels; ++k)
       table->setFunctor(k, std::make_unique<TestKernel>(a[k], b[k]));
@@ -225,18 +225,16 @@ TEST(LargeTeams, BlockedFFT) {
 }
 
 /* -------------------------------------------------------------------------- */
-// The table filled in steps, as the engines extend it, by the built-in kernel
-// H_33 (built-in kernels are evaluated on threads)
+// The table filled in steps, as the engines extend it, by the built-in kernel H_33
 TEST(LargeTeams, KernelTable) {
 #if defined(_OPENMP)
   SavedThreads saved;
   const Side side(3000, 3);
   const UInt longest = *std::max_element(side.lengths.begin(), side.lengths.end());
   auto fill = [&]() {
-    PreintegratedKernels table(side.dx, side.modal_numbers, side.lengths, Engine::nb_kernels, 0);
+    PreintegratedKernels table(side.dx, side.modal_numbers, side.lengths, Engine::nb_kernels);
     for (UInt k = 0; k < Engine::nb_kernels; ++k)
       table.setFunctor(k, std::make_unique<ConvolutionManager::H_33>());
-    EXPECT_TRUE(table.canFillInParallel());
     for (UInt n = 0; n <= longest; n += B)
       table.extendTo(n + B);
     std::vector<Real> rows;

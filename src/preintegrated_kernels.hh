@@ -70,31 +70,28 @@
  * double. The values are bit for bit those of
  * ConvolutionManager::preintegrateKernel.
  *
- * The rows are filled in parallel with OpenMP when every kernel functor is one
- * of the built-in types (ConvolutionManager::KernelFunctor, which interpolates
- * a kernel file, or ConvolutionManager::H_33). A user subclass of KernelFunctor
- * is not known to be thread-safe, so the rows are then filled by one thread.
- * Every entry is computed by the same expression whatever the thread count,
- * so the table does not depend on it.
+ * The rows are filled in parallel with OpenMP, so the functors must be safe to
+ * call from several threads at once, as the built-in ones are
+ * (ConvolutionManager::KernelFunctor, which interpolates a kernel file, and
+ * ConvolutionManager::H_33). Every entry is computed by the same expression
+ * whatever the thread count, so the table does not depend on it.
  *
  * Memory layout
  *
  * One 64-byte aligned allocation. The rows of all kernels of one distinct
  * (modal number, cut) pair are adjacent: kernel 0, kernel 1, ... Each row has
- * cut + padding entries, rounded up to a multiple of 8 doubles (64 bytes), so
- * every row starts on a 64-byte boundary. Entries from the cut onwards are
- * zero, so a reader may run up to padding entries past the cut without a
- * branch. The constructor writes only these zero tails; the kernel entries are
- * written when extendTo reaches them. Memory pages are committed when first
- * written, so the part of long rows that a run never reaches costs no memory.
+ * cut entries, rounded up to a multiple of 8 doubles (64 bytes), so every row
+ * starts on a 64-byte boundary. The constructor writes nothing; the kernel
+ * entries are written when extendTo reaches them. Memory pages are committed
+ * when first written, so the part of long rows that a run never reaches costs
+ * no memory.
  *
  * Threading
  *
- * row() and the other const methods may be called from many threads at once.
- * extendTo writes the entries from the previous nbFilledEntries() up to its
- * argument, so it must run alone: no other call on the table at the same time,
- * and no thread reading entries at or above the previous nbFilledEntries()
- * until it returns. Entries below that stay untouched and may be read during
+ * row() may be called from many threads at once. extendTo writes the entries
+ * from its previous argument up to its argument, so it must run alone: no
+ * other call on the table at the same time, and no thread reading entries at
+ * or above its previous argument until it returns. Entries below that stay untouched and may be read during
  * the call. Call extendTo from one thread only. Inside an OpenMP parallel
  * region (from a single or master construct, followed by a barrier before
  * the new entries are read) it fills on the calling thread alone, unless
@@ -112,11 +109,9 @@ public:
 
   // dx: step of the numerical integration (what SpectralConvolutionManager receives as dx)
   // modal_numbers[mode]: alpha of each mode
-  // cuts[mode]: number of retained history steps of each mode (SpectralConvolutionManager::mod_cut).
-  //   A cut of UINT_MAX (mod_cut wrapped around) is rejected: clamp it first.
-  // padding: number of zero entries kept after the last valid entry of every row
+  // cuts[mode]: number of retained history steps of each mode (SpectralConvolutionManager::mod_cut)
   PreintegratedKernels(Real dx, const std::vector<Real> & modal_numbers,
-                       const std::vector<UInt> & cuts, UInt nb_kernels, UInt padding);
+                       const std::vector<UInt> & cuts, UInt nb_kernels);
   ~PreintegratedKernels();
 
   PreintegratedKernels(const PreintegratedKernels &) = delete;
@@ -127,41 +122,24 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
 
-  // Set the functor computing kernel kernel_id. The table owns it.
-  // Must be called before any entry is filled. A built-in KernelFunctor must
-  // cover every tau at which the rows evaluate it (see checkFileCoversRows).
+  // Set the functor computing kernel kernel_id, before the first extendTo. The
+  // table owns it. A built-in KernelFunctor must cover every tau at which the
+  // rows evaluate it (see checkFileCoversRows).
   void setFunctor(UInt kernel_id, std::unique_ptr<KernelFunctor> functor);
-  // The functor of kernel kernel_id. It is const so that it cannot be changed
-  // (for instance by loading another kernel file) once rows have been filled.
-  const KernelFunctor & getFunctor(UInt kernel_id) const;
 
   // Make entries [0, min(cuts[mode], nb_entries)) valid in every row.
   // Calls must come with non-decreasing arguments; a smaller or equal argument does nothing.
   void extendTo(UInt nb_entries);
-  // Largest argument given to extendTo so far
-  UInt nbFilledEntries() const { return nb_filled; }
 
-  // Row of kernel kernel_id for mode, 64-byte aligned, with rowStride(mode) >= getCut(mode)
-  // + padding readable entries. Entries [0, min(getCut(mode), nbFilledEntries())) hold the
-  // kernel and entries [getCut(mode), rowStride(mode)) are zero. The others are not filled
-  // yet and their values are unspecified. Modes with the same modal number and cut return
-  // the same pointer.
+  // Row of kernel kernel_id for mode, 64-byte aligned. Entries [0, min(cut, largest
+  // argument of extendTo)) hold the kernel. Modes with the same modal number and cut
+  // return the same pointer.
   inline const Real * row(UInt kernel_id, UInt mode) const;
-  // Distance in entries between the rows of two consecutive kernels of a mode:
-  // row(k+1, mode) == row(k, mode) + rowStride(mode)
-  inline Idx rowStride(UInt mode) const;
 
-  // Number of distinct rows per kernel
-  UInt nbDistinctRows() const { return distinct_rows.size(); }
-  // True if extendTo fills rows with several threads (all functors are built-in types)
-  bool canFillInParallel() const;
-
-  // Bytes allocated by the table: the rows plus the bookkeeping per mode and per distinct row
-  Idx memoryInBytes() const;
-  // Same number without allocating, for SpectralModel's "blank" memory estimate
+  // Bytes a table would allocate (the rows plus the bookkeeping), computed
+  // without allocating, for SpectralModel's "blank" memory estimate
   static Idx memoryInBytes(const std::vector<Real> & modal_numbers,
-                           const std::vector<UInt> & cuts,
-                           UInt nb_kernels, UInt padding);
+                           const std::vector<UInt> & cuts, UInt nb_kernels);
 
 private:
 
@@ -171,32 +149,21 @@ private:
     UInt cut;
     // Position of the row of kernel 0 in the table
     Idx offset;
-    // Entries per kernel row: cut + padding rounded up to a multiple of 8
+    // Entries per kernel row: cut rounded up to a multiple of 8
     Idx stride;
   };
 
   // Group the modes by (modal number, cut), lay out the rows,
   // and return the size of the table in entries
   static Idx layOutRows(const std::vector<Real> & modal_numbers,
-                        const std::vector<UInt> & cuts, UInt nb_kernels, UInt padding,
+                        const std::vector<UInt> & cuts, UInt nb_kernels,
                         std::vector<DistinctRow> & distinct_rows,
                         std::vector<UInt> & row_of_mode);
-  static Idx bookkeepingInBytes(Idx nb_modes, Idx nb_distinct_rows, UInt nb_kernels);
   // Stop with an error if the kernel file of a built-in KernelFunctor ends
   // before the largest tau at which the rows evaluate it
   void checkFileCoversRows(const KernelFunctor & kernel) const;
   // Compute entries [from, to) of distinct row r for every kernel
   void fillRow(UInt r, UInt from, UInt to);
-
-  /* ------------------------------------------------------------------------ */
-  /* Accessors                                                                */
-  /* ------------------------------------------------------------------------ */
-public:
-
-  UInt getNbModes() const { return row_of_mode.size(); }
-  UInt getNbKernels() const { return nb_kernels; }
-  UInt getPadding() const { return padding; }
-  UInt getCut(UInt mode) const { return distinct_rows[row_of_mode[mode]].cut; }
 
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */
@@ -209,7 +176,6 @@ private:
   // Discretization used for numerical integration
   Real dx;
   UInt nb_kernels;
-  UInt padding;
   // Number of entries made valid so far (largest argument of extendTo)
   UInt nb_filled;
   std::vector<DistinctRow> distinct_rows;
@@ -221,7 +187,6 @@ private:
   std::vector<Real> last_sample;
   // The rows
   Real * table;
-  Idx table_size;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -231,12 +196,6 @@ inline const Real * PreintegratedKernels::row(UInt kernel_id, UInt mode) const {
 
   const DistinctRow & distinct_row = distinct_rows[row_of_mode[mode]];
   return table + distinct_row.offset + kernel_id * distinct_row.stride;
-}
-
-/* -------------------------------------------------------------------------- */
-inline Idx PreintegratedKernels::rowStride(UInt mode) const {
-
-  return distinct_rows[row_of_mode[mode]].stride;
 }
 
 #endif /* __PREINTEGRATED_KERNELS__ */

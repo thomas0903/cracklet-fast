@@ -26,12 +26,14 @@ using Engine = ModalConvolutionEngine;
 constexpr UInt B = Engine::block_length;
 
 // A smooth kernel, different for each kernel id, that remembers the largest
-// argument it was evaluated at
+// argument it was evaluated at (the table calls it from several threads)
 struct TestKernel : public ConvolutionManager::KernelFunctor {
   TestKernel(Real a, Real b, Real * max_tau = nullptr) : a(a), b(b), max_tau(max_tau) {}
   Real operator()(Real tau) override {
-    if (max_tau)
+    if (max_tau) {
+#pragma omp critical(test_kernel_max_tau)
       *max_tau = std::max(*max_tau, tau);
+    }
     return std::cos(a * tau) * std::exp(-b * tau) + 0.1 * a;
   }
   Real a, b;
@@ -86,7 +88,7 @@ ModeSet standardModes() {
 
 std::shared_ptr<PreintegratedKernels> makeKernels(const ModeSet & modes, Real * max_tau = nullptr) {
   auto kernels = std::make_shared<PreintegratedKernels>(modes.dx, modes.modal_numbers,
-                                                        modes.lengths, Engine::nb_kernels, 0);
+                                                        modes.lengths, Engine::nb_kernels);
   for (UInt k = 0; k < Engine::nb_kernels; ++k)
     kernels->setFunctor(k, std::make_unique<TestKernel>(kernel_a[k], kernel_b[k], max_tau));
   return kernels;
@@ -1369,7 +1371,7 @@ TEST(ModalConvolutionEngine, ShippedKernelEntriesAreFarAboveTheMirrorBound) {
   const UInt longest = *std::max_element(lengths.begin(), lengths.end());
   for (const char * nu : {"33", "35"}) {
     SCOPED_TRACE(std::string("nu_.") + nu);
-    PreintegratedKernels table(dx, modal_numbers, lengths, Engine::nb_kernels, 0);
+    PreintegratedKernels table(dx, modal_numbers, lengths, Engine::nb_kernels);
     const char * names[3] = {"h11", "h22", "k12"};
     const Engine::Kernel ids[3] = {Engine::_h11, Engine::_h22, Engine::_h12};
     for (UInt k = 0; k < 3; ++k) {
