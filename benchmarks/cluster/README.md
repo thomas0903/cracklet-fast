@@ -37,23 +37,27 @@ Every setting below is given the same way as `ACCOUNT`, for example `NX=2048 NZ=
 
 Elsewhere, without SLURM: `bash bench_node.sh prepare`, then `bash bench_node.sh job` on the machine to measure.
 
-### The 4096x4096 job
+### The 4096x4096 jobs
 
-Submit it only after the default job has finished, in the same `WORK_DIR`. Upstream needs about 6 to 7 hours per run at 4096x4096, and the only way to know how long it takes on Jed's cores is the default job's upstream rows at 16 threads. `estimate` reads them from the earlier results directory and says so on its first line ("calibrated on ... upstream row(s) at 16 threads timed here"), so
+Submit them only after the default job has finished, in the same `WORK_DIR`, one job per case. Upstream needs about 6 to 7 hours per run at 4096x4096 by the estimate, and the only way to know how fast Jed's cores run it is the default job's upstream rows at 16 threads. `estimate` reads them from the earlier results directory and says so on its first line ("calibrated on ... upstream row(s) at 16 threads timed here"), so
 
 ```sh
-NX=4096 NZ=4096 THREADS=64 UPSTREAM_VARIANTS=bound FORK_VARIANTS=bound bash bench_node.sh estimate
+NX=4096 NZ=4096 THREADS=64 UPSTREAM_VARIANTS=bound FORK_VARIANTS=bound CASES=mode2_slip_weakening_3d bash bench_node.sh estimate
 ```
 
-prints the time limit to set, and `submit` with the same settings refuses a shorter one. By hand: upstream's time per grid point does not change with the grid, so one 4096x4096 run of 1000 steps takes 16 times the `upstream bound` row of the same case at 16 threads in the default job's report. The job makes two upstream runs per case (one timed, one that writes the fields for the comparison) and two short ones of cracklet-fast; set `TIME_LIMIT` to at least 1.5 times the sum, plus half an hour. `CASES=mode2_slip_weakening_3d` (or `mode2_rate_state_3d`) runs one case and halves the job.
+prints the time limit to set, and `submit` with the same settings refuses a shorter one; then the same with `CASES=mode2_rate_state_3d`. Each job is about 14 to 15 hours by the uncalibrated estimate, and `TIME_LIMIT=1-00:00:00` is the limit to expect.
+
+By hand: one 4096x4096 run of 1000 steps takes about 16 times the `upstream bound` row of the same case at 16 threads in the default job's report. The job makes two upstream runs (one timed, one that writes the fields for the comparison) and two short ones of cracklet-fast; set `TIME_LIMIT` to at least 1.5 times their sum, plus half an hour.
+
+The factor 16 is an extrapolation. Upstream's time per grid point stayed the same from 256x256 to 1024x1024, but no 4096x4096 run has been made: its working set of about 354 GiB spans the memory of both sockets, and the 64-thread run is assumed to take as long as a 16-thread one. Once the default job has measured the speed of a core, the factor 1.5 on the time limit covers this extrapolation and nothing else. One case per job means that if it is wrong, the time limit costs the runs of one case only.
 
 ## What it does
 
 - `prepare` clones cracklet-fast at `FORK_COMMIT` into `WORK_DIR/fork` and upstream at 64520a3 into `WORK_DIR/baseline/cracklet`, and prints the commit `FORK_COMMIT` resolved to. It needs internet access, which the Jed documentation shows only from login nodes, and builds nothing, because login nodes are shared. It refuses to run while a job of this script is queued or running, because the job builds and measures whatever the clone holds when it starts.
 - `estimate` prints the memory one run needs, the expected wall time of the check job and of the full job, the time limit the full job needs, and the core-hours it is billed for (see [Run time, memory and cost](#run-time-memory-and-cost)). It needs nothing but Python.
-- `submit-check` and `submit` hand `check` and `job` to `sbatch` with the SLURM settings below; the script itself has no `#SBATCH` lines. Before submitting anything they compare the job's memory and time limit with the estimate and ask the scheduler with `sbatch --test-only` whether it would accept the job. If either fails, nothing is submitted and the script says what to change (see [Memory and time limit](#memory-and-time-limit)). They refuse while another job of this script is queued or running, since two jobs in one `WORK_DIR` would overwrite each other's builds: submit the full job after the check job has ended. Their output goes to `logs/bench_node.log` too.
+- `submit-check` and `submit` hand `check` and `job` to `sbatch` with the SLURM settings below; the script itself has no `#SBATCH` lines. The job runs a copy of the script that `submit` writes to `WORK_DIR/bench_node.sh`, so the downloaded file may be moved, replaced or deleted once the job is submitted. Before submitting anything they compare the job's memory and time limit with the estimate and ask the scheduler with `sbatch --test-only` whether it would accept the job. If either fails, nothing is submitted and the script says what to change (see [Memory and time limit](#memory-and-time-limit)). They refuse while another job of this script is queued or running, since two jobs in one `WORK_DIR` would overwrite each other's builds: submit the full job after the check job has ended. Their output goes to `logs/bench_node.log` too.
 - `build` loads the modules and builds, from scratch, upstream (Release, OpenMP, with `benchmarks/build_baseline.sh` from the fork) with the case programs against it, and cracklet-fast with the cases (`-DCRACKLET_BENCHMARKS=ON`, no examples, tests or Python module), with one build job per core it may use. Both builds use Ninja when it is installed and Unix Makefiles otherwise. It needs no network. After a successful build it writes `build-stamp.txt`: both commits, any local change in the fork's clone, the generator, `CMAKE_ARGS`, the paths and versions of CMake and the compilers, and the loaded modules. On the project's 16-core benchmark machine with 4 build jobs it took 14 s for upstream and 15 s for cracklet-fast.
-- `check` loads the modules (a module that fails to load stops it with the module system's message), checks the compilers (C++ and Fortran), CMake, ninja or make, Python and numpy, `setsid` and `taskset`, builds both codes again unless `build-stamp.txt` matches the current sources and settings, checks that upstream found FFTW's OpenMP library, runs both cases with both codes on a 64x64 grid for 300 steps at 16 threads, compares the fields, and prints the estimate.
+- `check` loads the modules (a module that fails to load stops it with the module system's message), checks the compilers (C++ and Fortran), CMake, ninja or make, Python and numpy, `setsid` and `taskset`, builds both codes again unless `build-stamp.txt` matches the current sources and settings, checks that upstream found FFTW's OpenMP library, runs both cases with both codes on a 64x64 grid for 300 steps at 16 threads, with the timed runs started the same way as in the measurements, compares the fields, and prints the estimate.
 - `job` runs `check`, then reads how much memory it may use (the node's memory, its cgroup limit, SLURM's allocation) and stops if that is less than the estimate (`FORCE=1` measures anyway). Then it times both codes with `run.py` in each variant (below) at each thread count of `THREADS`, compares every cracklet-fast variant with the upstream variant of the same binding using `compare.py`, and rewrites the report after each variant. In its first variant each code makes one extra untimed run per case at the largest thread count that writes the final fields for the comparison. A failed run is recorded and the job goes on with the next one.
 - `pack` writes `cracklet-bench-<date>.tar.gz` in `WORK_DIR` (see [What to send back](#what-to-send-back)).
 
@@ -86,6 +90,7 @@ Everything is written under `WORK_DIR`:
 | `failures.txt` | every failure of every invocation, one line each, tagged with the job (`slurm-job-<id>`, or `local-<start time>` without SLURM) and the mode; never emptied |
 | `notes.txt` | the notes of the last invocation |
 | `build-stamp.txt` | what the current builds were made from (see `build` above) |
+| `bench_node.sh` | the copy of the script that submitted jobs run |
 | `results/<grid>_s<steps>_<cores>cores_<fork commit>/` | one directory per grid, step count, core count and fork commit (the commit the binaries were built from): `<code>-<variant>/` with the `run.py` output (`results.json`, logs, field dumps), `compare-<variant>.md` and `.json`, the full `compare.py` reports, and `failures.txt`, the failures of every job that worked on this directory |
 | `check/` | the smoke runs of the check and their comparison |
 | `logs/` | build logs, module logs, run logs (appended to by every job), the script's own log including the output of `submit-check` and `submit`, `slurm-<job>.out`, and `cluster-info.txt` (written by `pack`) |
@@ -168,7 +173,7 @@ Memory: at fixed tcut and beta, peak memory grows with the number of grid points
 
 The job asks for the cores of its largest thread count and all runs share that allocation, so with the default `THREADS="16 32 64"` it has 437.5 GiB.
 
-Time: the estimate starts from the whole-run times at 16 threads on the benchmark machine in `../../docs/benchmark-tables.md`. For upstream it uses, per grid point, a cost per step plus a cost per step weighted by how full the convolution histories are, which grows over the first few hundred steps. This fits all six measured 16-thread rows (both cases at 256x256 for 1000 steps, 512x512 for 500 and 1024x1024 for 400) within 0.4%. For cracklet-fast it uses the largest measured cost per point and step, which overestimates its rows by up to 40%; cracklet-fast is a small part of every job. The estimate then:
+Time: the estimate starts from the whole-run times at 16 threads on the benchmark machine in `../../docs/benchmark-tables.md`. For upstream it uses, per grid point, a cost per step plus a cost per step weighted by how full the convolution histories are, which grows over the first few hundred steps. This fits all six measured 16-thread rows (both cases at 256x256 for 1000 steps, 512x512 for 500 and 1024x1024 for 400) within 0.4%. For cracklet-fast it uses the largest measured cost per point and step, from 1024x1024 at 400 steps. Its cost per point grows with the grid (slip weakening: 0.051, 0.068 and 0.077 microseconds per point and step in the last fifth of the steps at 256x256, 512x512 and 1024x1024) and with the fill of the histories, so the estimate is too high for small, short runs (1.28 times at 256x256, 1000 steps) and too low for longer runs on larger grids, possibly by a factor 1.5 to 2 at 4096x4096, which has never been measured. That is under an hour of a 14-hour job, inside the margin: cracklet-fast is a few percent of every job. The estimate then:
 
 - multiplies by `CPU_FACTOR`, 1.3 by default. This is an assumption: on a 4-core Intel Ice Lake cloud machine, upstream and the fork ran 1.12 to 1.30 times as long as on the benchmark machine. Once a job in the same `WORK_DIR` has timed upstream at 16 threads (256x256 or larger), `estimate` uses the largest measured ratio instead and says so;
 - assumes runs at 32 and 64 threads take as long as at 16, which is close for upstream since it barely got faster beyond 16 threads on the EPYC 9654;
@@ -181,10 +186,10 @@ Time: the estimate starts from the whole-run times at 16 threads on the benchmar
 | `submit-check` | defaults | 2 smoke runs each | a few minutes | free (debug QOS) | default `00:45:00` |
 | `submit` | defaults (1024x1024, 1000 steps, 16/32/64 threads, all variants) | 7, 13 | 6.9 h | 500 | default `12:00:00` |
 | `submit` | `NX=2048 NZ=2048` | 7, 13 | 26 h | 1900 | `TIME_LIMIT=1-16:00:00` |
-| `submit` | `NX=4096 NZ=4096 THREADS=64 UPSTREAM_VARIANTS=bound FORK_VARIANTS=bound` | 2, 2 | 28.5 h | 2050 | `TIME_LIMIT=2-00:00:00` |
-| `submit` | the same with `CASES=mode2_slip_weakening_3d` | 2, 2 | 14.1 h | 1000 | `TIME_LIMIT=1-00:00:00` |
+| `submit` | `NX=4096 NZ=4096 THREADS=64 UPSTREAM_VARIANTS=bound FORK_VARIANTS=bound CASES=mode2_slip_weakening_3d` | 2, 2 | 14.1 h | 1000 | `TIME_LIMIT=1-00:00:00` |
+| `submit` | the same with `CASES=mode2_rate_state_3d` | 2, 2 | 14.9 h | 1070 | `TIME_LIMIT=1-00:00:00` |
 
-For 4096x4096, recompute after the default job (see [The 4096x4096 job](#the-4096x4096-job)).
+For 4096x4096, recompute after the default job (see [The 4096x4096 jobs](#the-4096x4096-jobs)); both cases in one job would take about 28.5 h.
 
 Cost: SCITAS bills jobs by the cores they are allocated, with memory beyond 7000 MB per core counted as more cores, against a lab account; the debug QOS is free, so `submit-check` costs nothing. The full job asks for the whole node (`EXCLUSIVE=1`), which as far as the documentation shows is billed as 72 cores: about 6.9 h x 72 = 500 core-hours for the default job. A job that runs until its time limit is billed for all of it: at most 12 h x 72 = 864 core-hours for the default job. The scheduler accepts a job without `--account` and charges your default account; set `ACCOUNT` to choose. The whole node costs 12% more than 64 cores and keeps other jobs off the node's memory controllers, caches and remaining cores during the timings, which matters most for the 64-thread rows, where both codes are limited by memory bandwidth (`../results/many-threads-epyc9654.md`). Set `EXCLUSIVE=0` to share the node; the report's cores section then shows which cores the job got.
 
@@ -209,6 +214,7 @@ What we will read in it:
 - The upstream build failed: `logs/build-upstream.log`; `FFTW_OPENMP_LIBRARY-NOTFOUND` there means the plain FFTW module was loaded.
 - CPU seconds per wall second far below the thread count (marked `!`): the threads did not get a core each, or the code spent long in serial parts. `run.py` flags a run below 0.3 times the thread count; upstream could fall below that at 64 threads if it spends long enough in serial code. We have not seen it happen; the row's times are still in the report, in the section of rows without a valid timing.
 - The report looks old: compare its `written` line and session with `logs/slurm-*.out`.
+- A fix to the script or the code after your first `prepare` comes under a new tag name, never by moving `cluster-run-1` (`prepare` would not pick up a moved tag): download the script from the URL with the new tag and set `FORK_COMMIT` to the same tag.
 
 ## Assumptions about Jed
 
@@ -231,6 +237,7 @@ Not documented, or documented two ways, with what the script does if the assumpt
 - The module names: `gsl` and `py-numpy` come from the public stack definition, and the documented `fftw/3.3.10-openmp` example is from the older software stack. `check` stops at the first module that does not load, with the module system's message.
 - Whether compute nodes can reach GitLab and GitHub: the script clones on the login node in any case.
 - How fast a Jed core runs these codes: `CPU_FACTOR` is an assumption until the default job has timed upstream; the 1.5 margin on the time limit covers cores up to about twice as slow as the benchmark machine.
+- How long a 4096x4096 run takes: extrapolated from 1024x1024 and from 16 threads (see [The 4096x4096 jobs](#the-4096x4096-jobs)). After the default job, the 1.5 margin covers only this; with one case per job, a wrong guess loses one case's runs.
 
 ## How it was tested
 

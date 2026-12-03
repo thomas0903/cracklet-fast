@@ -121,8 +121,12 @@
 set -uo pipefail
 
 MODE=${1:-}
-# This file. sbatch runs a copy of it, so submit passes the original path on.
+# This file. A job runs the copy that submit keeps in WORK_DIR (the scheduler
+# runs a copy of its own, so submit passes the path on), so that the timed
+# runs, which start this file again (confine below), do not depend on the
+# downloaded file staying where it was.
 SCRIPT=${BENCH_NODE_SCRIPT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")}
+SCRIPT_Q=$(printf %q "$SCRIPT")  # for commands printed to be pasted
 
 # Internal: run.py puts "bash bench_node.sh confine" in front of every timed
 # run. It runs the rest of the command line on the first OMP_NUM_THREADS
@@ -161,6 +165,8 @@ SITE_BIND_SET=${OMP_PROC_BIND+1}; SITE_BIND=${OMP_PROC_BIND-}
 SITE_PLACES_SET=${OMP_PLACES+1}; SITE_PLACES=${OMP_PLACES-}
 
 say() { echo "[$(date '+%F %T')] $*" | tee -a "$LOGS/bench_node.log"; }
+# The command put in front of every timed run: confine it to its cores.
+confine_prefix() { echo "bash $SCRIPT_Q confine"; }
 # One line per failure (a crash, a missing run, an error, a stop), kept for the
 # report; the job goes on. Failures during the measurements are also kept in
 # the results directory, so that a job that continues it reports the failures
@@ -339,7 +345,7 @@ prepare() {
   git -C "$BASELINE/cracklet" cat-file -e "$UPSTREAM_COMMIT^{commit}" 2> /dev/null \
     || git -C "$BASELINE/cracklet" fetch --quiet origin || die "git fetch of upstream"
   git -C "$BASELINE/cracklet" checkout --quiet --detach "$UPSTREAM_COMMIT" || die "no commit $UPSTREAM_COMMIT upstream"
-  say "sources ready; the builds run in the job. Next: bash $SCRIPT estimate, bash $SCRIPT submit-check, then bash $SCRIPT submit"
+  say "sources ready; the builds run in the job. Next: bash $SCRIPT_Q estimate, bash $SCRIPT_Q submit-check, then bash $SCRIPT_Q submit"
 }
 
 # --------------------------------------------------------------------------
@@ -435,8 +441,10 @@ ensure_builds() {
 #                                  the estimated wall time (CORES: cores
 #                                  billed, for the cost line)
 estimate() {
+  local hours
+  hours=$(limit_hours "$TIME_LIMIT") || return 2
   python3 - "$NX" "$NZ" "$STEPS" "$CASES" "$THREADS" "$UPSTREAM_VARIANTS" "$FORK_VARIANTS" "$REPS" \
-    "$CHECK_CPUS" "$CHECK_QOS" "$CHECK_TIME" "$TIME_LIMIT" "$(limit_hours "$TIME_LIMIT")" "$CPU_FACTOR" \
+    "$CHECK_CPUS" "$CHECK_QOS" "$CHECK_TIME" "$TIME_LIMIT" "$hours" "$CPU_FACTOR" \
     "$WORK_DIR/results" "$@" << 'EOF'
 import json, sys
 from pathlib import Path
@@ -462,8 +470,11 @@ def fill_sum(n):
 # grid point, C0 per step plus C1 per step weighted by how full the histories
 # are; this fits the six 16-thread rows (256x256 1000 steps, 512x512 500,
 # 1024x1024 400) within 0.4%. cracklet-fast: per point and step, the largest
-# value of its 16-thread rows; its cost per point grows with the grid, which
-# the two-term form cannot follow, so this overestimates its rows by up to 40%.
+# value of its 16-thread rows (1024x1024, 400 steps). Its cost per point grows
+# with the grid and with the fill of the histories, so this overestimates the
+# small rows (1.28 times at 256x256) and underestimates longer runs on larger
+# grids, possibly by a factor 1.5 to 2 at 4096x4096 (never measured), which
+# is under an hour of a 14-hour job: cracklet-fast is a few percent of a job.
 UPSTREAM = {"mode2_slip_weakening_3d": (0.7299e-6, 0.4456e-6), "mode2_rate_state_3d": (0.9000e-6, 0.2980e-6)}
 FORK = {"mode2_slip_weakening_3d": 0.0615e-6, "mode2_rate_state_3d": 0.0730e-6}
 # Peak RSS in KiB per grid point (upstream, cracklet-fast), measured at 256x256 to 1024x1024.
@@ -533,10 +544,13 @@ if hours_limit is not None and hours_limit < TIME_MARGIN * hours:
 EOF
 }
 
-# SLURM time limit (D-HH:MM:SS, D-HH, HH:MM:SS, MM:SS or MM) in hours.
+# SLURM time limit (D-HH:MM:SS, D-HH, HH:MM:SS, MM:SS or MM) in hours; a
+# message and exit status 1 for anything else.
 limit_hours() {
   python3 - "$1" << 'EOF'
-import sys
+import re, sys
+if not re.fullmatch(r"\d+(:\d+){0,2}|\d+-\d+(:\d+){0,2}", sys.argv[1]):
+    sys.exit(f"time limit {sys.argv[1]!r}: use HH:MM:SS or D-HH:MM:SS (also MM, MM:SS, D-HH, D-HH:MM)")
 days, _, rest = sys.argv[1].rpartition("-")
 p = [int(x) for x in rest.split(":")]
 if days:  # D-HH, D-HH:MM, D-HH:MM:SS
@@ -583,9 +597,11 @@ check() {
     : > "$LOGS/check-$side.log"
     run_long "$LOGS/check-$side.log" "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/run.py" --build "$b" \
       --out "$CHECK_DIR/$side" --cases "$(comma "$CASES")" --grid 64,64,300 --threads "$t" --reps 1 --reps-top 1 \
-      --dump-threads all --label "$side" --session "$SESSION" --timeout 1800 \
+      --dump-threads all --label "$side" --session "$SESSION" --timeout 1800 --exclusive-prefix "$(confine_prefix)" \
       || die "smoke run of $side failed, see $LOGS/check-$side.log"
   done
+  # The timed smoke runs go through the same prefix as the measurements, so
+  # that a broken prefix shows in the free check job.
   # A difference in the fields is reported but does not stop the job: the
   # timings are still worth having, and the long runs are compared too.
   run "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/compare.py" "$CHECK_DIR/upstream" "$CHECK_DIR/fork" \
@@ -620,7 +636,7 @@ check_job_memory() {
     if [ "$FORCE" = 1 ]; then
       note "this job may use $mib MiB, less than the runs need by the estimate; measuring anyway because FORCE=1"
     else
-      die "this job may use $mib MiB, less than the runs need by the estimate (bash $SCRIPT estimate): ask for more cores (THREADS), use a smaller grid, or set FORCE=1"
+      die "this job may use $mib MiB, less than the runs need by the estimate (bash $SCRIPT_Q estimate): ask for more cores (THREADS), use a smaller grid, or set FORCE=1"
     fi
   fi
 }
@@ -632,7 +648,7 @@ set_variant() {
   unset OMP_PROC_BIND OMP_PLACES CRACKLET_HUGE_PAGES
   [ -n "$SITE_BIND_SET" ] && export OMP_PROC_BIND=$SITE_BIND
   [ -n "$SITE_PLACES_SET" ] && export OMP_PLACES=$SITE_PLACES
-  VARIANT_PREFIX="${TIMING_WRAPPER:+$TIMING_WRAPPER }bash $(printf %q "$SCRIPT") confine"
+  VARIANT_PREFIX="${TIMING_WRAPPER:+$TIMING_WRAPPER }$(confine_prefix)"
   case $1 in
     site) ;;
     bound) export OMP_PROC_BIND=close OMP_PLACES=cores ;;
@@ -982,8 +998,8 @@ EOF
 
 submit() { # submit MODE CPUS QOS TIME
   local mode=$1 cpus=$2 qos=$3 time=$4 jobs per_core mem_gib="" status what out id
-  command -v sbatch > /dev/null || die "sbatch not found: run 'bash $SCRIPT $mode' on the node instead"
-  [ -d "$FORK/.git" ] && [ -d "$BASELINE/cracklet/.git" ] || die "no sources in $WORK_DIR: run 'bash $SCRIPT prepare' first"
+  command -v sbatch > /dev/null || die "sbatch not found: run 'bash $SCRIPT_Q $mode' on the node instead"
+  [ -d "$FORK/.git" ] && [ -d "$BASELINE/cracklet/.git" ] || die "no sources in $WORK_DIR: run 'bash $SCRIPT_Q prepare' first"
   case $MEM_PER_CPU in *[!0-9]*) die "MEM_PER_CPU=$MEM_PER_CPU: give a number of MiB, for example 6000, or leave it empty" ;; esac
   jobs=$(active_jobs)
   if [ -n "$jobs" ]; then
@@ -994,6 +1010,10 @@ submit() { # submit MODE CPUS QOS TIME
     fi
   fi
 
+  if ! limit_hours "$time" > /dev/null; then
+    [ "$mode" = job ] && die "TIME_LIMIT=$time is not a SLURM time, see above"
+    die "CHECK_TIME=$time is not a SLURM time, see above"
+  fi
   if [ "$mode" = job ]; then
     per_core=${MEM_PER_CPU:-$(default_mem_per_core)}
     if [ -n "$per_core" ]; then
@@ -1026,6 +1046,14 @@ submit() { # submit MODE CPUS QOS TIME
   [ -n "$ACCOUNT" ] && args+=(--account="$ACCOUNT")
   [ "$mode" = job ] && [ "$EXCLUSIVE" = 1 ] && args+=(--exclusive)
 
+  # The job runs a copy in WORK_DIR (see SCRIPT above); replaced as a whole
+  # so that a job still reading the old copy keeps it.
+  local copy=$WORK_DIR/bench_node.sh
+  if [ ! "$SCRIPT" -ef "$copy" ]; then
+    { cp "$SCRIPT" "$copy.tmp" && mv "$copy.tmp" "$copy"; } || die "could not copy the script to $copy"
+  fi
+  SCRIPT=$copy SCRIPT_Q=$(printf %q "$copy")
+
   say "asking the scheduler whether it would accept: sbatch --test-only ${args[*]} $SCRIPT $mode"
   if ! out=$(sbatch --test-only "${args[@]}" "$SCRIPT" "$mode" 2>&1); then
     explain_refusal "$out" "$qos" | tee -a "$LOGS/bench_node.log"
@@ -1047,7 +1075,7 @@ submit() { # submit MODE CPUS QOS TIME
   tee -a "$LOGS/bench_node.log" << EOF
 Submitted. While it waits or runs: squeue -u ${USER:-\$USER} (to stop it: scancel ${id:-<job id>})
 Its output: $LOGS/slurm-${id:-<job id>}.out
-When it has ended: $REPORT (first line STATUS), then bash $SCRIPT pack
+When it has ended: $REPORT (first line STATUS), then bash $SCRIPT_Q pack
 EOF
 }
 
