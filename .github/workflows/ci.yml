@@ -6,8 +6,9 @@
 #                 OpenMP threads.
 #   linux-clang   clang Release without OpenMP, built with -Wall -Wextra. The
 #                 warnings are listed in the job summary.
-#   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan. Four
-#                 jobs, each running a part of the test suite.
+#   sanitizers    GCC RelWithDebInfo with AddressSanitizer, UBSan and the
+#                 assertions of the standard library. Four jobs, each running
+#                 a part of the test suite.
 #   macos         Apple clang without OpenMP and with Homebrew libomp, and
 #                 Homebrew GCC with OpenMP, on ARM.
 #   avx512-sde    GCC Release with OpenMP, run under Intel SDE as an AVX2
@@ -284,6 +285,12 @@ jobs:
     env:
       SHARDS: 1,12 13,17 18,40 41,
       SAN_FLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+      # The checks of GCC's standard library (an index within its container, a
+      # valid iterator). They abort where the sanitizers see nothing wrong,
+      # for example on v[v.size()] used only to take an address. A unit test
+      # that aborts fails; an upstream test program that aborts fails because
+      # its output stops short of the reference.
+      LIBSTDCXX_CHECKS: -D_GLIBCXX_ASSERTIONS
       # Reports go to files under san/ instead of stderr. The test driver
       # cmake/diff.sh compares stdout with a reference and ignores both the
       # exit status and stderr of the test program, so a report that does not
@@ -318,7 +325,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_FLAGS="$SAN_FLAGS" \
+            -DCMAKE_CXX_FLAGS="$SAN_FLAGS $LIBSTDCXX_CHECKS" \
             -DCMAKE_EXE_LINKER_FLAGS="$SAN_FLAGS" \
             -DCMAKE_SHARED_LINKER_FLAGS="$SAN_FLAGS" \
             -DCRACKLET_TESTS=ON \
@@ -327,11 +334,7 @@ jobs:
             -DCRACKLET_EXAMPLES=OFF
 
       - name: Build
-        # The build already runs the unit test binary (GoogleTest discovery),
-        # so the directory for sanitizer reports has to exist before it.
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/san"
-          cmake --build build --parallel
+        run: cmake --build build --parallel
 
       - uses: actions/cache/save@v6
         if: matrix.shard == 1

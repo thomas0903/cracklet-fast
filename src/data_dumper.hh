@@ -241,6 +241,10 @@ private:
   // file: point after point, and for each point field after field
   void writeStagedText();
   void writeStagedBinary();
+  // The staged values of field f at the p-th point. For a field without
+  // values at the end of the list, this is the end of staged_values, an
+  // address that staged_values[] must not be used to form.
+  inline const Real * stagedValues(UInt p, UInt f) const;
   
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */
