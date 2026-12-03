@@ -411,14 +411,16 @@ void SpectralModel::initConvolutionEngines(bool blank) {
 }
 
 /* -------------------------------------------------------------------------- */
+namespace {
 // Restart file of the convolution history of one side (same name as upstream's
 // SpectralConvolutionManager::restart)
-static std::string convolutionRestartFile(UInt side) {
+std::string convolutionRestartFile(UInt side) {
 
   std::stringstream filename;
   filename << DataRegister::output_dir << DataRegister::restart_dir << "restart_U_" << side << ".cra";
   return filename.str();
 }
+} // namespace
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::restartModel(bool from_2dto3d) {
@@ -653,11 +655,11 @@ void SpectralModel::fftOnDisplacements() {
 }
 
 /* -------------------------------------------------------------------------- */
-namespace cRacklet {
-  // Product of a complex number by i and by -i
-  inline std::complex<Real> timesI(std::complex<Real> z) { return {-z.imag(), z.real()}; }
-  inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), -z.real()}; }
-}
+namespace {
+// Product of a complex number by i and by -i
+inline std::complex<Real> timesI(std::complex<Real> z) { return {-z.imag(), z.real()}; }
+inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), -z.real()}; }
+} // namespace
 
 /* -------------------------------------------------------------------------- */
 template <UInt interface_dim>
@@ -718,10 +720,10 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
       UL = cos_angle[mode]*UL + sin_angle[mode]*displacement(2, mode);
 
     const std::complex<Real> FL = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
-                                          + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
+                                          + timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
     const std::complex<Real> FT = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
     const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
-                                          + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
+                                          + timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
 
     if constexpr (interface_dim == 2) {
       const Real c = cos_angle[mode];
