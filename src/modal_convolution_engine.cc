@@ -332,11 +332,8 @@ inline RotatedEntry rotate(const HistoryValue * entry, Real c, Real s) {
   u.L_im = c * entry[1] + s * entry[5];
   u.n_re = entry[2];                    // u2
   u.n_im = entry[3];
-  // uT = -s*u1 + c*u3, written c*u3 - s*u1 here and (-s)*u1 + c*u3 in the
-  // sweep: with multiply-add contraction the two round differently, and
-  // changing either would change results at roundoff level
-  u.T_re = c * entry[4] - s * entry[0];
-  u.T_im = c * entry[5] - s * entry[1];
+  u.T_re = (-s) * entry[0] + c * entry[4]; // uT = -s*u1 + c*u3
+  u.T_im = (-s) * entry[1] + c * entry[5];
   return u;
 }
 
@@ -511,7 +508,6 @@ void modalConvolutionSweep(const HistoryValue * history, UInt N, UInt newest, UI
       }
       for (UInt e = 0; e < nb; ++e) {
         const HistoryValue * entry = first - (Idx)entry_size * e;
-        // (-s)*u1 + c*u3: see rotate
         const Real uT_re = minus_s * entry[0] + c * entry[4];
         const Real uT_im = minus_s * entry[1] + c * entry[5];
         const Real * k33 = K33 + back + 1 + e;

@@ -55,13 +55,8 @@ public:
     virtual Real operator()(Real tau);
     // Load pre-computed values from a file
     Real loadKernelFromFile(std::string filename);
-    // True if the default operator() can interpolate the loaded file at tau >= 0.
-    // It reads the samples on both sides of tau, so tau must come before the last one.
+    // True if the default operator() can interpolate the loaded file at tau >= 0
     bool coversTau(Real tau) const;
-    // tau of the last sample of the loaded file, 0 if no file was loaded
-    Real getLastSampleTau() const;
-    // Name of the loaded file (empty if none was loaded)
-    const std::string & getFileName() const { return kernel_file; }
   private:
     // Templated binary reader use to read pre-computed kernel files
     template<class Bed>
@@ -71,8 +66,6 @@ public:
     std::vector<Real> kernel;
     // Pre-computing sampling spacing used when generating kernel files
     Real delta_smpl; 
-    // File the values were read from
-    std::string kernel_file;
   };
   // Functor computing kernel H33 = J1(x)/x, 
   // with J1 = Bessel function of the 1st kind
