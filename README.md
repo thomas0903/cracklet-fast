@@ -12,6 +12,8 @@ This repository is cracklet-fast, a performance-focused fork of [cRacklet](https
 
 Some other cases stay below 10x, most of them 2D cases from four threads up, and a two-socket node and the 4096x4096 grid the maintainers run have not been measured. The documentation, with the results for every case, the limits and how the work was organised, starts at [docs/README.md](docs/README.md).
 
+New to the code? [docs/how-it-got-faster.md](docs/how-it-got-faster.md) explains in plain words what made it faster and why the results stay the same.
+
 cRacklet is a C++ boundary integral library based on a spectral formulation of the dynamic wave
 equations in two semi-infinite linearly elastic solids. Its implementation is specially tailored
 for the modeling of dynamic crack/rupture propagation along a planar interface bonding the two
