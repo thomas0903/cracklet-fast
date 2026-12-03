@@ -29,6 +29,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -109,11 +110,12 @@ RestartValues readRestartValues(const std::string & name) {
 }
 
 /* -------------------------------------------------------------------------- */
-// The hash of the fields after every step, and whether the bottom side had
-// an engine then
+// The hash of the fields after every step, whether the bottom side had an
+// engine then, and what restartModel printed
 struct Run {
   std::vector<std::uint64_t> hashes;
   std::vector<bool> bottom_engine;
+  std::string restart_output;
   bool operator==(const Run & other) const { return hashes == other.hashes; }
 };
 
@@ -214,7 +216,12 @@ Run runRateState(const Scenario & s) {
     std::filesystem::copy(s.restart_from + "/restart_files", s.dir + "/restart_files",
                           std::filesystem::copy_options::overwrite_existing |
                               std::filesystem::copy_options::recursive);
+    std::ostringstream output;
+    std::streambuf * const cout_buffer = std::cout.rdbuf(output.rdbuf());
     model->restartModel(s.restart_from_2d);
+    std::cout.rdbuf(cout_buffer);
+    run.restart_output = output.str();
+    std::cout << run.restart_output;
     first_step = model->getCurrentTimeStep() - 1;
   }
   for (UInt t = first_step; t < s.nb_steps; ++t) {
@@ -464,7 +471,8 @@ Failures checkSettersOfOneSide() {
 
 // Restart files of a model with one engine are those of a model with two
 // (here no zero has the other sign: byte for byte), a model restarted from
-// them continues as the other would, and mirror files keep one engine;
+// them prints the same lines and continues as the other would, and mirror
+// files keep one engine;
 // files that are not mirror images give an engine
 Failures checkRestartInEveryDirection() {
   Failures failures;
@@ -502,7 +510,12 @@ Failures checkRestartInEveryDirection() {
           reference.restart_from = "mirror_restart_two";
           reference.two_engines = true;
           reference.dir = "mirror_restart_reference";
-          expect(failures, run == runRateState(reference), how + ": continuation differs");
+          const Run reference_run = runRateState(reference);
+          expect(failures, run == reference_run, how + ": continuation differs");
+          // Each side prints its step, also without a bottom engine
+          expect(failures, run.restart_output == reference_run.restart_output,
+                 how + ": restartModel printed\n" + run.restart_output + "instead of\n" +
+                     reference_run.restart_output);
           if (!two_engines)
             expect(failures, run.bottom_engine.front() == broken_before_pause,
                    how + ": bottom engine " + (run.bottom_engine.front() ? "present" : "absent") +

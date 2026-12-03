@@ -445,6 +445,8 @@ void SpectralModel::restartModel(bool from_2dto3d) {
     createBottomEngine();
   if (convolutions_bot)
     step_bot = convolutions_bot->readRestart(convolutionRestartFile(1), nb_2d_modes, scaling_2d);
+  else // the line readRestart prints, as with an engine on each side
+    std::cout << "Restarting convolution from step no " << step_bot << std::endl;
 
   if(step_top==step_bot)
     it = step_top+1;
