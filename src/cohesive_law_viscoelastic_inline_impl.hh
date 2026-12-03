@@ -309,7 +309,7 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
         visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
     // Strength at the rate on entry to the iteration: the traction is
     // projected with its value from the last iteration
-    Real entry_strength;
+    Real entry_strength = accepted_strength;
     while ((!cRacklet::has_converged(converg_v))) {
       entry_strength = accepted_strength;
 
