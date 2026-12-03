@@ -52,30 +52,24 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     cmpted_stress[side] = (*stresses[side])[i * dim + 1];
   }
 
-  Real rate = (*velocities[0])[i * dim + 1] - (*velocities[1])[i * dim + 1];
-  Real new_rate = 0.;
+  // Rate of the current velocities, updated after each accepted Newton step
+  Real accepted_rate =
+      (*velocities[0])[i * dim + 1] - (*velocities[1])[i * dim + 1];
+  Real trial_rate = 0.;
   temp_veloc[0] = (*velocities[0])[i * dim + 1];
   temp_veloc[1] = (*velocities[1])[i * dim + 1];
 
-  // temp_veloc[0] = cs[0]/(mu[0]*eta[0]) * (cmpted_stress[0]-nor_strength[i]);
-  // temp_veloc[1] = cs[1]/(mu[1]*eta[1]) * (nor_strength[i] -
-  // cmpted_stress[1]); rate = temp_veloc[0] - temp_veloc[1];
-
   Real converg_v = 1.0;
-  Real converg_s = 1.0;
-  Real gamma = 0.1;
   Real delta_v_0 = 0.0;
   Real delta_v_1 = 0.0;
-  Real delta_s_0, delta_s_1, K;
+  Real residual_0, residual_1;
   Real m = 0;
-  Real local_strength, tangent;
-  Real new_strength = 0.;
+  Real tangent;
+  Real trial_strength = 0.;
   Real max_rate = std::numeric_limits<Real>::max();
   if (visco_formulation->isLimiting()) {
     max_rate = lim_velocity[i];
   }
-  // partial derivatives of objective functions
-  Real df0_dv0, df1_dv1;
   Real det_J;
   // Quantities that do not change during the Newton iterations
   const Real strength_v0 = max_nor_strength[i] * (1 - this->op_eq[i]);
@@ -83,55 +77,61 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   const Real alpha_0 = mu[0] * eta[0] / cs[0];
   const Real alpha_1 = mu[1] * eta[1] / cs[1];
 
-  // multivariate Newton method to compute velocities
+  // Newton method for the normal velocities v_0 = temp_veloc[0] (top) and
+  // v_1 = temp_veloc[1] (bottom). With the rate r = v_0 - v_1, the strength
+  // S(r) and its tangent S'(r) of the formulation, and the stresses s_0, s_1
+  // (cmpted_stress), the residuals are
+  //   residual_0 = s_0 - S(r) - alpha_0 v_0   (top traction equals S)
+  //   residual_1 = S(r) - s_1 - alpha_1 v_1   (bottom traction equals S)
+  // Their Jacobian with respect to (v_0, v_1) has the determinant
+  //   det_J = S'(r) (alpha_0 + alpha_1) + alpha_0 alpha_1
+  // and the Newton step v_k -= delta_v_k solves it with
+  //   delta_v_0 = (-S'(r) (residual_0 + residual_1) - alpha_1 residual_0) / det_J
+  //   delta_v_1 = (-S'(r) (residual_0 + residual_1) - alpha_0 residual_1) / det_J
+  // where residual_0 + residual_1 = s_0 - s_1 - alpha_0 v_0 - alpha_1 v_1 does
+  // not depend on S. The step is halved until the strength at the trial rate
+  // is at most twice the accepted one and, for a limiting formulation, the
+  // trial rate is below the limiting velocity. The solve stops when the step
+  // is below the tolerance of has_converged relative to max(1, rate).
+  Real accepted_strength =
+      visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
   while ((!cRacklet::has_converged(converg_v))) {
-    // Compute the strength
+    tangent = visco_formulation->getTangent(strength_v0, accepted_rate, vel_lim);
 
-    local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
-
-    tangent = visco_formulation->getTangent(strength_v0, rate, vel_lim);
-
-    df0_dv0 = -tangent - mu[0] * eta[0] / cs[0];
-    df1_dv1 = -tangent - mu[1] * eta[1] / cs[1];
-    // det_J = df0_dv0 * df1_dv1 - tangent * tangent;
     det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
 
-    // delta_s_0 = cmpted_stress[0] - local_strength -
-    //             mu[0] * eta[0] * temp_veloc[0] / cs[0];
-    delta_s_0 = cmpted_stress[0] - local_strength - temp_veloc[0] * alpha_0;
-    // delta_s_1 = local_strength - cmpted_stress[1] -
-    //            mu[1] * eta[1] * temp_veloc[1] / cs[1];
-    delta_s_1 = local_strength - cmpted_stress[1] - temp_veloc[1] * alpha_1;
+    residual_0 = cmpted_stress[0] - accepted_strength - temp_veloc[0] * alpha_0;
+    residual_1 = accepted_strength - cmpted_stress[1] - temp_veloc[1] * alpha_1;
 
-    // delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
     delta_v_0 = -tangent * (cmpted_stress[0] - cmpted_stress[1] -
                             temp_veloc[0] * alpha_0 - temp_veloc[1] * alpha_1) -
-                alpha_1 * (delta_s_0);
+                alpha_1 * (residual_0);
     delta_v_0 /= det_J;
-    // delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
     delta_v_1 = -tangent * (cmpted_stress[0] - cmpted_stress[1] -
                             temp_veloc[0] * alpha_0 - temp_veloc[1] * alpha_1) -
-                alpha_0 * (delta_s_1);
+                alpha_0 * (residual_1);
     delta_v_1 /= det_J;
 
-    new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
-    new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
-    while (new_strength > 2. * local_strength || new_rate >= max_rate) {
+    trial_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
+    trial_strength =
+        visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
+    while (trial_strength > 2. * accepted_strength || trial_rate >= max_rate) {
       delta_v_0 /= 2.;
       delta_v_1 /= 2.;
-      new_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
-      new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
+      trial_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
+      trial_strength =
+          visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
     }
 
     temp_veloc[0] -= delta_v_0;
     temp_veloc[1] -= delta_v_1;
 
-    rate = temp_veloc[0] - temp_veloc[1];
+    accepted_rate = temp_veloc[0] - temp_veloc[1];
 
     // Here we add a fictional minimum for the rate as being 1 to avoid problems
     // when the rate is equal to 0
-    converg_v =
-        std::max(std::abs(delta_v_0), std::abs(delta_v_1)) / std::max(1., rate);
+    converg_v = std::max(std::abs(delta_v_0), std::abs(delta_v_1)) /
+                std::max(1., accepted_rate);
 
     m += 1;
 
@@ -142,35 +142,40 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
 #pragma omp critical(cracklet_viscoelastic_failure)
 #endif
       {
-        std::cout << "Strength : " << local_strength << std::endl;
+        std::cout << "Strength : " << accepted_strength << std::endl;
         std::cout << "Tangent : " << tangent << std::endl;
-        std::cout << "Rate : " << rate << std::endl;
+        std::cout << "Rate : " << accepted_rate << std::endl;
         std::cout << "op_eq : " << this->op_eq[i] << std::endl;
         std::cout << "Normal..." << std::endl;
         std::cout << "Delta v : " << delta_v_0 << ", " << delta_v_1 << std::endl;
-        std::cout << "Delta s : " << delta_s_0 << ", " << delta_s_1 << std::endl;
+        std::cout << "Delta s : " << residual_0 << ", " << residual_1 << std::endl;
         std::cout << "Error v : " << converg_v << std::endl;
-        std::cout << "Error s : " << converg_s << std::endl;
         cRacklet::error("Solution has not been found");
       }
     }
-  }
 
-  local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
+    // The trial step is accepted. trial_rate came from the same two
+    // subtractions as accepted_rate, so trial_strength is the strength at
+    // accepted_rate.
+    accepted_strength = trial_strength;
+  }
 
   Real dt = dxmin * beta / (std::max(cs[0], cs[1]));
 
   delta_overlap = (*displacements[0])[i * dim + 1] -
-                  (*displacements[1])[i * dim + 1] + dt * rate;
+                  (*displacements[1])[i * dim + 1] + dt * accepted_rate;
 
   if (cRacklet::is_negative(delta_overlap) && (!allow_overlapping)) {
     computeContactVelocities(ix, iz);
   } else {
-    this->prev_nor_vel[i] = rate;
+    this->prev_nor_vel[i] = accepted_rate;
 
     (*velocities[0])[i * dim + 1] = temp_veloc[0];
     (*velocities[1])[i * dim + 1] = temp_veloc[1];
-    (*intfc_trac)[i * dim + 1] = local_strength;
+    // The traction is the strength at the converged rate. The shear solve
+    // (computeIndepShearVelocities) uses the strength from the start of its
+    // last iteration instead.
+    (*intfc_trac)[i * dim + 1] = accepted_strength;
     computeShearVelocities(shr_strength[i], i);
   }
 }
@@ -236,10 +241,11 @@ void CohesiveLawViscoelastic::computeShearVelocities(Real strength, UInt i) {
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
                                                           UInt i) {
+  // The shear strength comes from the formulation below: the argument
+  // strength, which decided that the point slips, is not used here.
   std::array<Real, 4> cmpted_stress;
   std::array<Real, 2> dyn_stress;
   std::array<Real, 2> shr_veloc;
-  Real shr_trac;
 
   for (UInt side = 0; side < 2; ++side) {
     for (UInt j = 0; j < 2; ++j) {
@@ -250,13 +256,14 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
              cmpted_stress[2 * side + 1] * cmpted_stress[2 * side + 1]);
   }
 
-  Real rate = this->prev_shr_vel[i];
+  // Rate at which the strength is evaluated: at first the rate of the last
+  // shear solve at this point, then the rate of the velocities after each
+  // accepted Newton step
+  Real accepted_rate = this->prev_shr_vel[i];
 
   // Quantities that do not change during the Newton iterations
   const Real strength_v0 = max_shr_strength[i] * (1 - this->op_eq[i]);
   const Real vel_lim = lim_velocity[i];
-
-  Real local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
 
   if (dyn_stress[0] == 0) {
     for (UInt j = 0; j < 2; ++j) {
@@ -272,98 +279,77 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     }
 
     Real converg_v = 1.0;
-    Real converg_s = 1.0;
-    Real gamma = 0.1;
     Real delta_v_0 = 0.0;
     Real delta_v_1 = 0.0;
-    Real delta_s_0, delta_s_1, K;
+    Real residual_0, residual_1;
     Real m = 0;
     Real tangent;
-    Real new_strength = 0.;
-    Real new_rate = 0.;
+    Real trial_strength = 0.;
+    Real trial_rate = 0.;
     Real max_rate = std::numeric_limits<Real>::max();
     if (visco_formulation->isLimiting()) {
       max_rate = lim_velocity[i];
     }
-    // partial derivatives of objective functions
-    Real df0_dv0, df1_dv1;
     Real det_J;
     const Real alpha_0 = mu[0] / cs[0];
     const Real alpha_1 = mu[1] / cs[1];
 
-    // multivariate Newton method to compute velocities
-    while ((!cRacklet::has_converged(converg_v))) {  //&&(is_good)) {
+    // Newton method for the magnitudes v_0 = shr_veloc[0] (top) and
+    // v_1 = shr_veloc[1] (bottom) of the shear velocities, with the
+    // magnitudes s_0, s_1 of the shear stresses (dyn_stress) and
+    // alpha_k = mu_k / cs_k. The residuals, the Newton step, the halving and
+    // the stopping test are those of computeIndepNormalVelocities:
+    //   residual_0 = s_0 - S(r) - alpha_0 v_0
+    //   residual_1 = S(r) - s_1 - alpha_1 v_1
+    //   det_J = S'(r) (alpha_0 + alpha_1) + alpha_0 alpha_1
+    // The first iteration evaluates S and S' at the rate of the last shear
+    // solve at this point, while v_0 and v_1 start from the current velocities,
+    // which computeVelocitiesOfPoints set to those of a stuck interface.
+    Real accepted_strength =
+        visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
+    // Strength at the rate on entry to the iteration: the traction is
+    // projected with its value from the last iteration
+    Real entry_strength = accepted_strength;
+    while ((!cRacklet::has_converged(converg_v))) {
+      entry_strength = accepted_strength;
 
-      // Compute the strength
+      tangent =
+          visco_formulation->getTangent(strength_v0, accepted_rate, vel_lim);
 
-      local_strength = visco_formulation->getStrength(strength_v0, rate, vel_lim);
+      det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
 
-      tangent = visco_formulation->getTangent(strength_v0, rate, vel_lim);
+      residual_0 = dyn_stress[0] - accepted_strength - shr_veloc[0] * alpha_0;
+      residual_1 = accepted_strength - dyn_stress[1] - shr_veloc[1] * alpha_1;
 
-//       df0_dv0 = -tangent - mu[0] / cs[0];
-//       df1_dv1 = -tangent - mu[1] / cs[1];
-//       det_J = df0_dv0 * df1_dv1 - tangent * tangent;
-// 
-//       delta_s_0 = dyn_stress[0] - local_strength - mu[0] * shr_veloc[0] / cs[0];
-//       delta_s_1 = local_strength - dyn_stress[1] - mu[1] * shr_veloc[1] / cs[1];
-// 
-//       delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
-//       delta_v_0 /= det_J;
-//       delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
-//       delta_v_1 /= det_J;
-// 
-//       shr_veloc[0] -= delta_v_0;
-//       shr_veloc[1] -= delta_v_1;
-// 
-//       rate = shr_veloc[0] - shr_veloc[1];
+      delta_v_0 = -tangent * (dyn_stress[0] - dyn_stress[1] -
+                              shr_veloc[0] * alpha_0 - shr_veloc[1] * alpha_1) -
+                  alpha_1 * (residual_0);
+      delta_v_0 /= det_J;
+      delta_v_1 = -tangent * (dyn_stress[0] - dyn_stress[1] -
+                              shr_veloc[0] * alpha_0 - shr_veloc[1] * alpha_1) -
+                  alpha_0 * (residual_1);
+      delta_v_1 /= det_J;
 
-       //
-       // Try to avoid floating point error and overshoot
-       //
-       df0_dv0 = -tangent - mu[0] / cs[0];
-       df1_dv1 = -tangent - mu[1] / cs[1];
-       // det_J = df0_dv0 * df1_dv1 - tangent * tangent;
-       det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
- 
-       // delta_s_0 = cmpted_stress[0] - local_strength -
-       //             mu[0] * eta[0] * temp_veloc[0] / cs[0];
-       delta_s_0 = dyn_stress[0] - local_strength - shr_veloc[0] * alpha_0;
-       // delta_s_1 = local_strength - cmpted_stress[1] -
-       //            mu[1] * eta[1] * temp_veloc[1] / cs[1];
-       delta_s_1 = local_strength - dyn_stress[1] - shr_veloc[1] * alpha_1;
- 
-       // delta_v_0 = df1_dv1 * delta_s_0 - tangent * delta_s_1;
-       delta_v_0 = -tangent * (dyn_stress[0] - dyn_stress[1] -
-                               shr_veloc[0] * alpha_0 - shr_veloc[1] * alpha_1) -
-                   alpha_1 * (delta_s_0);
-       delta_v_0 /= det_J;
-       // delta_v_1 = df0_dv0 * delta_s_1 - tangent * delta_s_0;
-       delta_v_1 = -tangent * (dyn_stress[0] - dyn_stress[1] -
-                               shr_veloc[0] * alpha_0 - shr_veloc[1] * alpha_1) -
-                   alpha_0 * (delta_s_1);
-       delta_v_1 /= det_J;
- 
-       new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
-       new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
-       while (new_strength > 2. * local_strength || new_rate >= max_rate) {
-         delta_v_0 /= 2.;
-         delta_v_1 /= 2.;
-         new_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
-         new_strength = visco_formulation->getStrength(strength_v0, new_rate, vel_lim);
-       }
- 
-       shr_veloc[0] -= delta_v_0;
-       shr_veloc[1] -= delta_v_1;
- 
-       rate = shr_veloc[0] - shr_veloc[1];
-       //
-       // End of alternative part
-       //
+      trial_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
+      trial_strength =
+          visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
+      while (trial_strength > 2. * accepted_strength || trial_rate >= max_rate) {
+        delta_v_0 /= 2.;
+        delta_v_1 /= 2.;
+        trial_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
+        trial_strength =
+            visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
+      }
+
+      shr_veloc[0] -= delta_v_0;
+      shr_veloc[1] -= delta_v_1;
+
+      accepted_rate = shr_veloc[0] - shr_veloc[1];
 
       // Here we add a fictional minimum for the rate as being 1 to avoid
       // problems when the rate is equal to 0
       converg_v = std::max(std::abs(delta_v_0), std::abs(delta_v_1)) /
-                  std::max(1., rate);
+                  std::max(1., accepted_rate);
 
       m += 1;
 
@@ -377,23 +363,28 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
           std::cout << "Shear..." << std::endl;
           std::cout << "Delta v : " << delta_v_0 << ", " << delta_v_1
                     << std::endl;
-          std::cout << "Delta s : " << delta_s_0 << ", " << delta_s_1
+          std::cout << "Delta s : " << residual_0 << ", " << residual_1
                     << std::endl;
           std::cout << "Error v : " << converg_v << std::endl;
-          std::cout << "Error s : " << converg_s << std::endl;
           cRacklet::error("Solution has not been found");
         }
       }
+
+      // The trial step is accepted (see computeIndepNormalVelocities)
+      accepted_strength = trial_strength;
     }
 
+    // The traction is projected with entry_strength, the strength at the rate
+    // on entry to the last iteration, before its final step. The normal solve
+    // uses the strength at the converged rate instead.
     for (UInt j = 0; j < 2; ++j) {
       (*velocities[0])[i * dim + 2 * j] =
           shr_veloc[0] * cmpted_stress[j] / dyn_stress[0];
       (*velocities[1])[i * dim + 2 * j] =
           shr_veloc[1] * cmpted_stress[2 + j] / dyn_stress[1];
       (*intfc_trac)[i * dim + 2 * j] =
-          local_strength * cmpted_stress[j] / dyn_stress[0];
+          entry_strength * cmpted_stress[j] / dyn_stress[0];
     }
   }
-  this->prev_shr_vel[i] = rate;
+  this->prev_shr_vel[i] = accepted_rate;
 }

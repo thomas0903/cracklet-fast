@@ -79,6 +79,10 @@ struct RunResult {
   std::vector<Real> predictor; // output of computeNextAverageVelocity
   int team_size = 0;           // threads of the parallel regions of the run
   std::vector<UInt> id_crack_count = std::vector<UInt>(4, 0);
+  // Points whose two sides moved apart in the normal and in the shear
+  // direction during the step counted (runViscoelasticFormulation)
+  UInt opening_points = 0;
+  UInt slipping_points = 0;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -197,6 +201,96 @@ RunResult runViscoelastic(int nb_threads, UInt nb_elements, UInt nb_steps) {
       model.setLoadingCase(std::min(84 * t, 250000U) * 0.75e3, 45, 45, false);
       model.updateLoads();
       solveStep(model);
+    }
+
+    result.fields = FieldReader::take();
+    countIdCrack(result);
+  }
+  return result;
+}
+
+/* -------------------------------------------------------------------------- */
+// The strengthening of CohesiveLawViscoelastic, set by its init*Formulation
+enum class Strengthening { linear, quadratic, power_law };
+
+std::string name(Strengthening strengthening) {
+  switch (strengthening) {
+  case Strengthening::linear:
+    return "linear";
+  case Strengthening::quadratic:
+    return "quadratic";
+  default:
+    return "power law";
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+// 2D viscoelastic cohesive interface with the given formulation and a
+// regularized Coulomb contact law. A growing mixed-mode load opens the crack
+// and makes it slip, which runs the normal and the shear Newton solves, with
+// trial steps halved several times. From step nb_steps_tension on the load
+// turns compressive, and the broken part closes onto the contact law. The
+// power law gets a limiting velocity at which its trial steps are halved too
+// but its solves converge (with the 5e-2 of the other two they stop).
+RunResult runViscoelasticFormulation(int nb_threads,
+                                     Strengthening strengthening,
+                                     UInt nb_elements, UInt nb_steps_tension,
+                                     UInt nb_steps) {
+  setThreads(fftw_threads);
+  std::filesystem::create_directories("threads_out");
+  const Real dom_size = 0.00025;
+  const Real dx = dom_size / nb_elements;
+  RunResult result;
+  {
+    SpectralModel model(nb_elements, 0, dom_size, 0.35, 5.3e9, 1263, 100,
+                        "threads viscoelastic formulations", "threads_out/");
+    model.initModel(0.1);
+    model.setLoadingCase(0, 45, 45);
+
+    const Real lim_velocity =
+        strengthening == Strengthening::power_law ? 10. : 5e-2;
+    DataRegister::registerParameter("critical_normal_opening", 0.02e-3);
+    DataRegister::registerParameter("critical_shear_opening", 0.02e-3);
+    DataRegister::registerParameter("max_normal_strength", 9e6);
+    DataRegister::registerParameter("max_shear_strength", 9e6);
+    DataRegister::registerParameter("lim_velocity", lim_velocity);
+
+    Interfacer<_viscoelastic_coupled_cohesive> interfacer(model);
+    interfacer.createUniformInterface();
+    auto contact_law =
+        std::make_shared<RegularizedCoulombLaw>(0.25, 0.1, nb_elements);
+    CohesiveLawViscoelastic &law =
+        dynamic_cast<CohesiveLawViscoelastic &>(model.getInterfaceLaw());
+    law.preventSurfaceOverlapping(contact_law);
+    if (strengthening == Strengthening::linear)
+      law.initLinearFormulation();
+    else if (strengthening == Strengthening::quadratic)
+      law.initQuadraticFormulation();
+    else
+      law.initPowerLawFormulation();
+    interfacer.createThroughCrack(0, 2 * dx);
+    interfacer.createThroughWall(0.75 * dom_size, dom_size);
+
+    result.team_size = setThreads(nb_threads);
+    model.updateLoads();
+    model.initInterfaceFields();
+    const Real max_load = 1.875e8, load_rate = 3.36e-3; // per step
+    for (UInt t = 0; t < nb_steps; ++t) {
+      const Real psi = t < nb_steps_tension ? 45 : 150;
+      model.setLoadingCase(std::min(load_rate * t, 1.) * max_load, psi, 45,
+                           false);
+      model.updateLoads();
+      solveStep(model);
+      if (t + 1 == nb_steps_tension) {
+        const CrackProfile *normal_jumps =
+            DataRegister::readData(_normal_velocity_jumps);
+        const CrackProfile *shear_jumps =
+            DataRegister::readData(_shear_velocity_jumps);
+        for (UInt i = 0; i < nb_elements; ++i) {
+          result.opening_points += (*normal_jumps)[i] != 0;
+          result.slipping_points += (*shear_jumps)[i] != 0;
+        }
+      }
     }
 
     result.fields = FieldReader::take();
@@ -372,6 +466,35 @@ Failures checkViscoelastic() {
 }
 
 /* -------------------------------------------------------------------------- */
+// The upstream tests and the benchmarks run only the linear formulation
+Failures checkViscoelasticFormulations() {
+  Failures failures;
+  // The viscoelastic law uses threads from 512 points on every team
+  // (viscoelastic_point_threshold in cohesive_law_viscoelastic.cc)
+  const UInt nb_elements = 1024, nb_steps_tension = 250, nb_steps = 400;
+  for (Strengthening strengthening :
+       {Strengthening::linear, Strengthening::quadratic,
+        Strengthening::power_law}) {
+    const std::string with = name(strengthening) + ": ";
+    RunResult serial = runViscoelasticFormulation(
+        1, strengthening, nb_elements, nb_steps_tension, nb_steps);
+    // The run must reach the normal and shear solves and the contact law
+    expect(failures, serial.opening_points > 0, with + "no point opened");
+    expect(failures, serial.slipping_points > 0, with + "no point slipped");
+    expect(failures, serial.id_crack_count[3] > 0, with + "no point in contact");
+    for (int nb_threads : cohesiveThreadCounts()) {
+      RunResult threaded = runViscoelasticFormulation(
+          nb_threads, strengthening, nb_elements, nb_steps_tension, nb_steps);
+      Failures found;
+      expectSameFields(found, serial, threaded, nb_threads);
+      for (const std::string &failure : found)
+        failures.push_back(with + failure);
+    }
+  }
+  return failures;
+}
+
+/* -------------------------------------------------------------------------- */
 Failures checkRateAndState() {
   Failures failures;
   // The threshold of the rate-and-state law is private to
@@ -450,6 +573,15 @@ TEST(InterfaceLawThreads, Viscoelastic) {
 #endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkViscoelastic), ::testing::ExitedWithCode(0), "");
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(InterfaceLawThreads, ViscoelasticFormulations) {
+#if !defined(_OPENMP)
+  GTEST_SKIP() << "built without OpenMP: nothing to compare";
+#endif
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(runInChild(checkViscoelasticFormulations), ::testing::ExitedWithCode(0), "");
 }
 
 /* -------------------------------------------------------------------------- */

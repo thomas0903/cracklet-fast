@@ -191,4 +191,4 @@ The technical page: [compatibility.md](compatibility.md).
   <img alt="Speedup of the production 3D cases against grid size at 16 and at 4 threads: lower at 512x512 than at 256x256, level from 512x512 to 1024x1024, with 2048x2048 and 4096x4096 marked as not measured" src="figures/speedup-grid-size-light.svg">
 </picture>
 
-The technical pages: [benchmarks.md](benchmarks.md), with every case and limit, and [benchmark-tables.md](benchmark-tables.md), with every number.
+The technical pages: [benchmarks.md](benchmarks.md), with every case and limit, and [benchmark-tables.md](benchmark-tables.md), with every number. What could still be gained, from GPUs to one engine for both sides of the fault, and what each idea would cost: [further-improvements.md](further-improvements.md).
