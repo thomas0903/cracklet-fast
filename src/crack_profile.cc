@@ -121,8 +121,6 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
 /* -------------------------------------------------------------------------- */
 void CrackProfile::planRowsThenColumns(bool forward_fft, UInt dim) {
 
-  fft_method = FFTMethod::rows_then_columns;
-
   const UInt nex = n[0];
   const UInt nez = n[1];
   const UInt n_modes_x = nex/2+1;
@@ -193,7 +191,6 @@ void CrackProfile::releaseFFTSetUp() {
   component_plans.clear();
   delete[] data_fft;
   data_fft=NULL;
-  fft_method=FFTMethod::whole_grid;
 
   --fftw_profiles_alive;
 }
@@ -212,7 +209,7 @@ void CrackProfile::stridedFFT(Real * output, UInt dim){
   if(data_fft==NULL)
     cRacklet::error("CrackProfile::stridedFFT called before initFFT(true, dim)");
 
-  if (fft_method == FFTMethod::rows_then_columns) {
+  if (usesBlockedFFT()) {
     transformRowsThenColumns(true, output, dim);
     return;
   }
@@ -243,7 +240,7 @@ void CrackProfile::backwardFFT() {
   if(data_fft==NULL)
     cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
 
-  if (fft_method == FFTMethod::rows_then_columns)
+  if (usesBlockedFFT())
     transformRowsThenColumns(false);
   else
     fftw_execute(this->plan);
