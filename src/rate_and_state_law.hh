@@ -220,38 +220,6 @@ public:
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 
   void computeSteadyStateSliding();
-  /** Invariants of the Newton iterations, passed by value to stay in registers */
-  struct NewtonConstants {
-    Real impedance_jacobian; // radiation damping part of the jacobian
-    Real two_sigma_0;
-  };
-  /** Values of one element that do not change during a time step */
-  struct ElementConstants {
-    Real a, b, D, f_0, v_star, phi_star; // rate-and-state parameters
-    Real shear_stress;      // magnitude of the shear stress
-    Real normalized_stress; // shear_stress / sigma_0
-    Real steady_slip_rate;  // magnitude of V_0, the steady-state slip rate
-  };
-  inline ElementConstants elementConstants(UInt i) const;
-  enum class ElementUpdate { converged, negative_state, solver_failure };
-  /** One internal sub-step of element i: Newton iterations on slip_rate at
-      the state of the start of the sub-step, then the explicit evolution of
-      state. Writes cf[i]. A solver failure raises cRacklet::error if report is
-      true and returns solver_failure otherwise. */
-  template <bool report>
-  ElementUpdate solveSubStep(UInt i, ElementConstants element,
-                             NewtonConstants newton, Real sub_delta_t,
-                             long double & state, Real & slip_rate);
-  /** Update element i over nb_t_stp internal sub-steps from phi[i], reading
-      and writing only the fields of element i. On success, write its
-      velocities, traction, cf, frictional strength and phi_after_step[i]. A
-      non-positive state returns negative_state, with that state and the slip
-      rate in failed_state and failed_slip_rate. report as in solveSubStep:
-      the silent version runs on threads. */
-  template <bool report>
-  ElementUpdate updateElement(UInt i, UInt nb_t_stp, Real sub_delta_t,
-                              NewtonConstants newton,
-                              long double & failed_state, Real & failed_slip_rate);
 
 
   /* ------------------------------------------------------------------------ */
