@@ -1,8 +1,8 @@
 /**
  * @file   point_threads.hh
  *
- * @brief  Thresholds that decide when a loop over the interface points runs
- *         on threads
+ * @brief  When a loop over the interface points runs on threads, and which
+ *         points each thread takes (private to the library, not installed)
  *
  * @section LICENSE
  *
@@ -27,44 +27,73 @@
 #define __POINT_THREADS__
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
+#include <cstdint>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 /* -------------------------------------------------------------------------- */
-
-/* The time step goes through the interface points several times: the
-   displacement update and the jump fields, the stress, the interface law.
-   SpectralModel and the interface laws decide with the same function whether
-   such a loop runs on threads, and split the points between the threads the
-   same way (point_threads_internal.hh, not installed). A thread then mostly
-   reads, from one loop to the next, what it wrote itself, and with
-   CohesiveLaw, whose threshold is that of the loops of SpectralModel, a
-   serial loop never sits between two threaded ones: a serial loop after a
-   threaded one has to fetch every field from the caches of the other cores,
-   which made the serial loops of the time step 3 to 6 times slower on 16
-   threads than on one, and a law left serial between threaded loops got 2.5
-   times slower on two threads.
-
-   When idle OpenMP threads sleep, which the library reads from the
-   environment, a team of four threads or more also needs a minimum number of
-   points per thread, since waking a thread costs about 10 microseconds.
-   point_loop_threshold comes from timings of the whole time step of the 3D
-   asperity case. The thresholds only decide which thread computes which
-   point, so they change the speed, never the results. The measurements, and
-   how to retune the thresholds: docs/design/threading.md. */
+/* Each thread gets the same block of points in every loop over the interface
+   points, so that it mostly reads what it wrote itself in the loop before.
+   Each value is computed by one thread with the same operations, so the
+   results do not depend on the number of threads. */
 namespace cRacklet {
+namespace internal {
 
-// When a loop over n points runs on the threads of a parallel region
-struct ThreadThreshold {
-  // on a team of two or three threads: smallest number of points
-  UInt points_for_small_teams;
-  // on a team of four threads or more: smallest number of points
-  UInt points;
-  // and, when idle threads sleep, smallest number of points per thread
-  UInt points_per_thread_when_threads_sleep;
-};
+// Smallest interface on which the point loops of SpectralModel and CohesiveLaw
+// run on threads. They share it so that a step runs all of them on threads or
+// none: a serial loop after a threaded one reads every field from the caches
+// of the other cores.
+constexpr UInt point_loop_min_points = 4096;
 
-// The loops over the points of the time step, in SpectralModel and in
-// CohesiveLaw
-constexpr ThreadThreshold point_loop_threshold = {8192, 4096, 512};
+// True when a loop over n_points points should open a parallel region: false
+// without OpenMP, on one thread, inside a parallel region (where a new region
+// would get one thread) and below min_points
+inline bool useThreads(UInt n_points, UInt min_points) {
+#if defined(_OPENMP)
+  return omp_get_max_threads() > 1 && !omp_in_parallel() && n_points >= min_points;
+#else
+  (void)n_points;
+  (void)min_points;
+  return false;
+#endif
+}
 
+// Number of the calling thread in its team, number of threads of the team
+// (0 and 1 outside of a parallel region), and the largest team of the next
+// parallel region
+inline UInt threadNumber() {
+#if defined(_OPENMP)
+  return omp_get_thread_num();
+#else
+  return 0;
+#endif
+}
+inline UInt teamSize() {
+#if defined(_OPENMP)
+  return omp_get_num_threads();
+#else
+  return 1;
+#endif
+}
+inline UInt maxTeamSize() {
+#if defined(_OPENMP)
+  return omp_get_max_threads();
+#else
+  return 1;
+#endif
+}
+
+// Block [begin, end) of the n_points points of the calling thread: blocks of
+// nearly equal size in thread order inside a parallel region, all the points
+// outside of one
+inline void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
+  const std::uint64_t nb_threads = teamSize();
+  const std::uint64_t thread = threadNumber();
+  begin = n_points * thread / nb_threads;
+  end = n_points * (thread + 1) / nb_threads;
+}
+
+} // namespace internal
 } // namespace cRacklet
 
 #endif /* __POINT_THREADS__ */

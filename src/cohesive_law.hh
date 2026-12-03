@@ -39,7 +39,6 @@
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "interface_law.hh"
-#include "point_threads.hh"
 #include "contact_law.hh"
 #include "cohesive_law_formulations.hh"
 
@@ -133,17 +132,11 @@ protected:
       any, is a built-in one. Code written by users (a derived law, formulation
       or contact law) may share state between points and is run on one thread. */
   virtual bool canUpdatePointsConcurrently() const;
-  /** When the point loops of updateInterfaceConditions run on threads (see
-      point_threads.hh): by default with the rule of the other point loops of
-      the time step, so that the law and the loops around it run on the same
-      teams. Only has an effect when canUpdatePointsConcurrently() is true,
-      which it never is for a class derived by users: such laws always
-      update their points on one thread. CohesiveLawViscoelastic, whose
-      points cost about 25 times more, overrides it; it is the only built-in
-      law that does (docs/design/threading.md). */
-  virtual cRacklet::ThreadThreshold pointLoopThreshold() const {
-    return cRacklet::point_loop_threshold;
-  }
+  /** Smallest number of points on which updateInterfaceConditions runs on
+      threads when canUpdatePointsConcurrently() is true: by default that of
+      the point loops of SpectralModel, so that the law and the loops around it
+      run on the same threads */
+  virtual UInt pointLoopThreshold() const;
   /** True for no contact law or a built-in one (CoulombLaw, RegularizedCoulombLaw) */
   bool hasBuiltInContactLaw() const;
   /** Compute normal velocities in case of relative slip */

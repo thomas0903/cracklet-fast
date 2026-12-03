@@ -36,16 +36,6 @@
 #include <typeinfo>
 
 /* -------------------------------------------------------------------------- */
-namespace {
-
-// Threads from 512 points on any team, also when idle threads sleep: the
-// smallest interface measured, where threads already won on every team
-// (docs/design/threading.md#measured-viscoelastic-law)
-constexpr cRacklet::ThreadThreshold viscoelastic_point_threshold = {512, 512, 0};
-
-} // namespace
-
-/* -------------------------------------------------------------------------- */
 CohesiveLawViscoelastic::CohesiveLawViscoelastic()
   :CohesiveLaw(), visco_formulation(nullptr){
   
@@ -107,8 +97,9 @@ bool CohesiveLawViscoelastic::canUpdatePointsConcurrently() const {
 }
 
 /* -------------------------------------------------------------------------- */
-cRacklet::ThreadThreshold CohesiveLawViscoelastic::pointLoopThreshold() const {
-  return viscoelastic_point_threshold;
+UInt CohesiveLawViscoelastic::pointLoopThreshold() const {
+  // the smallest interface measured, where threads won on every team
+  return 512;
 }
 
 /* -------------------------------------------------------------------------- */

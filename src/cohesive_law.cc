@@ -31,7 +31,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "cohesive_law.hh"
-#include "point_threads_internal.hh"
+#include "point_threads.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
 #include <fstream>
@@ -157,8 +157,8 @@ void CohesiveLaw::restart(bool pausing, UInt nele_2d) {
 // Fast path: the points are split into blocks, one per thread, and each thread
 // runs updateStrengthOfPoints and then computeVelocitiesOfPoints on its block.
 // updateCohesiveLaw and computeVelocities are not called. It is taken when
-// canUpdatePointsConcurrently is true and the interface has at least the
-// number of points pointLoopThreshold gives for the team.
+// canUpdatePointsConcurrently is true and the interface has at least
+// pointLoopThreshold points.
 // canUpdatePointsConcurrently compares exact types (typeid, so a derived class
 // never counts as built-in):
 //   - CohesiveLaw: the law is exactly CohesiveLaw, the formulation exactly
@@ -245,6 +245,11 @@ void CohesiveLaw::updateInterfaceConditions() {
     updateStrengthOfPoints(begin, end, *nor_opening, *shr_opening);
     computeVelocitiesOfPoints(begin, end);
   }
+}
+
+/* -------------------------------------------------------------------------- */
+UInt CohesiveLaw::pointLoopThreshold() const {
+  return cRacklet::internal::point_loop_min_points;
 }
 
 /* -------------------------------------------------------------------------- */

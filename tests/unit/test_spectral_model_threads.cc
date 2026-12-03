@@ -5,8 +5,8 @@
 //
 // Each test runs the same small simulation with one thread and with several
 // threads, one model after the other in one child process, and compares every
-// registered field byte for byte. The sizes are above the thresholds of
-// point_threads.hh and spectral_model.cc: on every team of the tests the
+// registered field byte for byte. The sizes are above the threshold of
+// point_threads.hh: on every team of the tests the
 // point loops of every model run on threads, and so do the transforms of the
 // two sides in the models with serial FFTs. The FFTs are set up with the same
 // number of threads in every run, so that only the thread count of the time

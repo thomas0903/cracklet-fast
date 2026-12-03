@@ -12,6 +12,7 @@
 #include "cohesive_law.hh"
 #include "cohesive_law_viscoelastic.hh"
 #include "interfacer.hh"
+#include "point_threads.hh"
 #include "rate_and_state_law.hh"
 #include "regularized_coulomb_law.hh"
 #include "spectral_model.hh"
@@ -36,13 +37,9 @@
 namespace {
 
 /* -------------------------------------------------------------------------- */
-// The thresholds of the laws: the cohesive laws use threads from
-// point_threads.hh's points_for_small_teams on teams of two or three threads
-// and from its points on larger teams
+// The threshold of the cohesive laws (point_threads.hh)
 struct CohesiveThreshold {
-  static constexpr UInt points =
-      std::max(cRacklet::point_loop_threshold.points,
-               cRacklet::point_loop_threshold.points_for_small_teams);
+  static constexpr UInt points = cRacklet::internal::point_loop_min_points;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -498,8 +495,7 @@ Failures checkViscoelasticFormulations() {
 Failures checkRateAndState() {
   Failures failures;
   // The threshold of the rate-and-state law is private to
-  // rate_and_state_law.cc: at most 1024 elements on teams of three and four
-  // threads, under both wait policies. 8192 elements stay above it if it is
+  // rate_and_state_law.cc: 256 elements. 8192 elements stay above it if it is
   // retuned within reason; raise this size with it otherwise.
   const UInt nb_elements = 8192, nb_steps = 20;
   RunResult serial = runRateAndState(1, nb_elements, nb_steps);
