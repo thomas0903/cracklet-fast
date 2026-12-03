@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>One walk through the history fills sixteen buckets</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 1rem;
+    }
+    .frame { max-width: 1000px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Blocking in time · one wave, one block of 16 steps</p>
+    <h1>One walk through the history fills sixteen buckets</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 516" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="warehouse-title warehouse-desc">
+        <title id="warehouse-title">One walk through the history fills sixteen buckets</title>
+        <desc id="warehouse-desc">Upstream walks through the history in main memory eight times at every step; the fork walks through it once at the start of each block of 16 steps, adds every old sample into 16 running totals, one per coming step, and at each step adds only the few samples of the block itself from a small shelf.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="24" width="912" height="168" fill="rgba(45,49,66,0.02)"/>
+<line x1="24" y1="24" x2="936" y2="24" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+<line x1="24" y1="192" x2="936" y2="192" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+<text x="36" y="44" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" font-weight="500" letter-spacing="0.18em">UPSTREAM</text>
+<text x="36" y="58" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.12em">A WALK FOR EVERY SUM</text>
+<line x1="160" y1="120" x2="180" y2="120" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="36" y="76" width="124" height="88" rx="6" fill="#f5f5f5"/>
+<rect x="36" y="76" width="124" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="98.0" y="111.0" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif" text-anchor="middle" font-weight="600">History</text>
+<text x="98.0" y="127.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">in main memory,</text>
+<text x="98.0" y="140.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">far away</text>
+<rect x="184" y="72" width="746" height="96" rx="6" fill="none" stroke="rgba(45,49,66,0.25)" stroke-width="0.8" stroke-dasharray="4,3"/>
+<text x="192" y="90" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">steps 161 to 176</text>
+<rect x="192" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="212.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">161</text>
+<text x="212.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="238" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="258.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">162</text>
+<text x="258.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="284" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="304.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">163</text>
+<text x="304.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="330" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="350.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">164</text>
+<text x="350.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="376" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="396.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">165</text>
+<text x="396.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="422" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="442.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">166</text>
+<text x="442.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="468" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="488.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">167</text>
+<text x="488.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="514" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="534.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">168</text>
+<text x="534.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="560" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="580.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">169</text>
+<text x="580.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="606" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="626.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">170</text>
+<text x="626.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="652" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="672.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">171</text>
+<text x="672.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="698" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="718.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">172</text>
+<text x="718.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="744" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="764.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">173</text>
+<text x="764.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="790" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="810.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">174</text>
+<text x="810.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="836" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="856.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">175</text>
+<text x="856.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<rect x="882" y="104" width="40" height="40" rx="3" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+<text x="902.0" y="122.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">176</text>
+<text x="902.0" y="134.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 walks</text>
+<text x="922" y="160" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">8 walks at every step: 128 walks for these 16 steps</text>
+<rect x="24" y="208" width="912" height="248" fill="rgba(45,49,66,0.02)"/>
+<line x1="24" y1="208" x2="936" y2="208" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+<line x1="24" y1="456" x2="936" y2="456" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+<text x="36" y="228" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" font-weight="500" letter-spacing="0.18em">FORK</text>
+<text x="36" y="242" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.12em">ONE WALK PER BLOCK</text>
+<line x1="160" y1="304" x2="180" y2="304" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<rect x="36" y="260" width="124" height="88" rx="6" fill="#f5f5f5"/>
+<rect x="36" y="260" width="124" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="98.0" y="295.0" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif" text-anchor="middle" font-weight="600">History</text>
+<text x="98.0" y="311.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">in main memory,</text>
+<text x="98.0" y="324.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">far away</text>
+<rect x="184" y="256" width="746" height="96" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<text x="192" y="274" fill="#bf4520" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">one walk at the start of step 161 fills 16 buckets</text>
+<rect x="192" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="212.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">161</text>
+<text x="212.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="238" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="258.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">162</text>
+<text x="258.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="284" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="304.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">163</text>
+<text x="304.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="330" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="350.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">164</text>
+<text x="350.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="376" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="396.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">165</text>
+<text x="396.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="422" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="442.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">166</text>
+<text x="442.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="468" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="488.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">167</text>
+<text x="488.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="514" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="534.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">168</text>
+<text x="534.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="560" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="580.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">169</text>
+<text x="580.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="606" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="626.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">170</text>
+<text x="626.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="652" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="672.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">171</text>
+<text x="672.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="698" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="718.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">172</text>
+<text x="718.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="744" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="764.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">173</text>
+<text x="764.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="790" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="810.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">174</text>
+<text x="810.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="836" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="856.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">175</text>
+<text x="856.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<rect x="882" y="288" width="40" height="40" rx="3" fill="#ffffff" stroke="#bf4520" stroke-width="0.8"/>
+<text x="902.0" y="306.0" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">176</text>
+<text x="902.0" y="318.0" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bucket</text>
+<text x="922" y="344" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">the walk starts every 16 steps: 161, 177, 193, ...</text>
+<line x1="400" y1="388" x2="400" y2="356" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="415.6" y="367" width="52.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="442" y="376" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CATCH-UP</text>
+<rect x="192" y="388" width="416" height="52" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="388" width="416" height="52" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<text x="400.0" y="411.5" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif" text-anchor="middle" font-weight="600">Shelf of the newest samples</text>
+<text x="400.0" y="427.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">steps 161 to 176, one more at each step</text>
+<text x="632" y="404" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">step 161 adds 1 new sample to its bucket,</text>
+<text x="632" y="418" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">step 162 adds 2, ... step 176 adds 16:</text>
+<text x="632" y="432" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">short sums from a small shelf nearby</text>
+<line x1="32" y1="476" x2="928" y2="476" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="32" y="496" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+<line x1="112" y1="493" x2="140" y2="493" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="152" y="496" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">every step</text>
+<line x1="229.0" y1="493" x2="257.0" y2="493" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<text x="269.0" y="496" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">once per block of 16 steps</text>
+<rect x="424.4" y="487" width="20" height="12" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<text x="456.4" y="496" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">running totals (buckets, or lanes)</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

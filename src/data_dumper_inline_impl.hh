@@ -221,6 +221,12 @@ inline void Dumper::dump_text(Bed & data, UInt size) {
 }
 
 /* -------------------------------------------------------------------------- */
+inline const Real * PointsDumper::stagedValues(UInt p, UInt f) const {
+
+  return staged_values.data() + (staged_offset[f] + p*staged_size[f]);
+}
+
+/* -------------------------------------------------------------------------- */
 template<class Bed>
 inline void PointsDumper::dump_binary(Bed & data, UInt size) {
 
