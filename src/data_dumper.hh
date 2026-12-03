@@ -42,12 +42,10 @@
 #include <typeinfo>
 #include <vector>
 #include <map>
-#include <string>
 #include <clocale>
 #include <cstdio>
 #include <cstring>
 #include <locale>
-#include <type_traits>
 #if __has_include(<charconv>)
 #include <charconv>
 #endif
@@ -72,28 +70,23 @@ static std::vector<std::string> standard_energy_names =
   {"Normal fracture energy", "Shear fracture energy", "Frictional energy", "Radiated energy"};
 
 /* -------------------------------------------------------------------------- */
-// Formatting of numbers in text output files.
-//
-// Text dumps print each value as `stream << std::scientific << std::setprecision(9)
-// << value << " "`. Going through the stream for every value is slow, so dumpers
-// format the values into a buffer with the functions below and write the buffer
-// in large pieces. The characters are the same: both libstdc++ and libc++ print
-// a double in this mode with snprintf("%.9e") in the "C" locale, and
-// std::to_chars is specified to give that same result for finite values. The
-// unit test test_text_output_format.cc checks the equivalence on edge cases and
-// random values.
+// Formatting of numbers in text output files. Inserting each value into the
+// stream is slow, so dumpers format values into a buffer with these functions.
+// The characters are the same: the standard streams print a double in this
+// mode with snprintf("%.9e") in the "C" locale, and std::to_chars gives the
+// same result for finite values.
 namespace cRacklet {
 namespace text_output {
   // Upper bound on the number of characters formatValue writes for one value
   static const UInt max_value_chars = 32;
   // Write value as a stream in std::scientific mode with precision 9 prints it
-  // in the classic locale. Returns a pointer past the last character written.
+  // in the classic locale; returns a pointer past the last character written
   inline char * formatValue(char * out, Real value);
-  // Write value as a stream prints an unsigned integer in decimal base
+  // Write value as a stream prints an unsigned integer
   inline char * formatValue(char * out, UInt value);
-  // True if stream, already set to std::scientific and precision 9, prints
-  // numbers exactly as formatValue does: no other format flag, no field width
-  // and the classic locale. Otherwise dumpers fall back to stream insertion.
+  // True if stream, set to std::scientific and precision 9, prints numbers as
+  // formatValue does (no other flag, no width, the classic locale). Otherwise
+  // dumpers insert each value into the stream.
   inline bool streamMatchesFormatValue(const std::ostream & stream);
 }
 }
@@ -135,8 +128,9 @@ public:
       break;
     }
   }
-  // Print a backspace in the output file
-  void endl(){if(output_format==_text){file << std::endl;}}
+  // Print a backspace in the output file (and flush a binary file, so that
+  // every output file holds complete dumps between calls)
+  void endl(){if(output_format==_text){file << std::endl;} else {file.flush();}}
   // Accessor to Dumper's ofstream
   std::ofstream & getFile(){return file;}
   // Output current state of registered data
@@ -144,25 +138,20 @@ public:
 
 protected:
   // Output current state of registered data of type Bed
-  // (kept because it is part of upstream's API; dump() no longer calls it)
   template<class Bed>
   inline void dump();
-  // Call action(data) where data is the registered field, typed as
-  // CrackProfile, std::vector<Real> or std::vector<UInt> depending on the field
-  template<class Action>
-  inline void forFieldData(DataFields field, Action && action);
 
+private:
   // Collects the bytes of a dump in output_buffer and writes them to file in
-  // pieces of output_chunk_size bytes. A dump then costs a few write calls
-  // instead of one stream operation per value, and the memory used does not
-  // grow with the size of the field.
+  // pieces of output_chunk_size bytes: a few write calls per dump instead of
+  // one stream operation per value, in memory that does not grow with the field
   class ChunkWriter {
   public:
     inline ChunkWriter(Dumper & dumper);
-    // Position where up to nb_bytes can be written, writing out the pending
-    // bytes first if the buffer is too full
+    // Position where nb_bytes can be written, writing out the pending bytes
+    // first if the buffer is too full
     inline char * reserve(std::size_t nb_bytes);
-    // Mark the bytes up to end (as returned by reserve, plus what was written) as pending
+    // Mark the bytes up to end as pending
     inline void commit(char * end) { pending_end = end; }
     // Write out the pending bytes
     inline void finish();
@@ -174,10 +163,6 @@ protected:
   };
   static constexpr std::size_t output_chunk_size = 1 << 16;
 
-private:
-  // Output the selected part (ratio, stride, start) of data
-  template<class Bed>
-  inline void dumpValues(const Bed & data);
   // Dumping methods for OutputFormat _text
   template<class Bed>
   inline void dump_text(Bed & data, UInt size);
@@ -202,7 +187,7 @@ protected:
   //Stride to move within data while dumping
   UInt stride;
 private:
-  //Storage of the ChunkWriter, allocated by the first ChunkWriter
+  //Storage of the ChunkWriter, allocated by the first one
   std::vector<char> output_buffer;
 };
 
@@ -229,22 +214,10 @@ public:
   // Output current state of registered data
   void dump();
 
-  // Write the size values of point start of data, as text or as Real binary.
-  // Kept because they are part of upstream's API; dump() no longer calls them.
   template<class Bed>
   inline void dump_text(Bed & data, UInt size);
   template<class Bed>
   inline void dump_binary(Bed & data, UInt size);
-
-private:
-  // Write the values gathered in staged_values in the order of the output
-  // file: point after point, and for each point field after field
-  void writeStagedText();
-  void writeStagedBinary();
-  // The staged values of field f at the p-th point. For a field without
-  // values at the end of the list, this is the end of staged_values, an
-  // address that staged_values[] must not be used to form.
-  inline const Real * stagedValues(UInt p, UInt f) const;
   
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */
@@ -256,15 +229,7 @@ private:
   std::vector<DataFields> fields;
   //Number of interface points, which divides the size of every field
   UInt nb_elements;
-  //Values of the current dump grouped by field: the values of field f at the
-  //p-th point start at staged_offset[f]+p*staged_size[f]
-  std::vector<Real> staged_values;
-  //Number of values per point of each field (1 for scalars, 3 for vectors)
-  std::vector<UInt> staged_size;
-  //Position of the first value of each field in staged_values
-  std::vector<std::size_t> staged_offset;
-  //Whether each field holds integers (printed without exponent in text files)
-  std::vector<bool> staged_is_integer;
+  friend class Dumper;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -392,9 +357,7 @@ private:
   //Initialize output timer related to a precise Dumper identified by its related filename
   void initTimer(std::string filenname);
   //Print current simulation time 
-  void printTime(const std::string & filename);
-  //Dump one Dumper, end its line and print the time to its timer file
-  void dumpAndPrintTime(const std::string & filename, Dumper & output);
+  void printTime(std::string filename);
 
 public:
   

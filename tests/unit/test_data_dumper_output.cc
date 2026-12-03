@@ -702,7 +702,7 @@ TEST(DataDumperOutput, PointsDumpsMatchUpstream) {
                                             _normal_strength,
                                             _shear_velocity_jumps};
     const std::vector<UInt> few_points = {0, 5, nb_elements - 1, 37, 5, 200};
-    // Enough points to cross the 64 KiB buffer several times in both formats
+    // Many points, as a points dumper writes them one after the other
     std::vector<UInt> many_points(3000);
     for (UInt p = 0; p < many_points.size(); ++p)
       many_points[p] = (p * 37) % nb_elements;
@@ -750,10 +750,8 @@ TEST(DataDumperOutput, PointsDumpsMatchUpstream) {
 }
 
 // The jump fields are empty until the first computation of the jumps, so a
-// points dumper of the initial state stages no value for them. An empty field
-// at the end of the list once indexed one past the staged values, which a
-// standard library with bounds checks (_GLIBCXX_ASSERTIONS,
-// _LIBCPP_HARDENING_MODE) stops on.
+// points dumper of the initial state writes no value for them, also when an
+// empty field comes last
 TEST(DataDumperOutput, PointsDumpsWithEmptyFields) {
   runInChild([] {
     const std::string dir = makeOutputDir();
@@ -996,8 +994,8 @@ const std::vector<StreamChange> &streamChanges() {
 }
 
 // Dumper and PointsDumper on files whose stream state changes between dumps.
-// A file thus mixes dumps written through the buffer and dumps written by
-// stream insertion.
+// A Dumper's file thus mixes dumps written through the buffer and dumps
+// written by stream insertion.
 TEST(DataDumperOutput, StreamStateChangesFallBackToStreamInsertion) {
   runInChild([] {
     const std::string dir = makeOutputDir();
