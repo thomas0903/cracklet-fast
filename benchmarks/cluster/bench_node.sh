@@ -3,16 +3,16 @@
 #
 # usage: bench_node.sh MODE
 #
-#   prepare       clone both codes (on a login node: compute nodes may have no
+#   prepare       clone the codes (on a login node: compute nodes may have no
 #                 internet access, and login nodes are too small to build on)
 #   estimate      print the expected run time, memory and core-hours of both jobs
 #   submit-check  submit the check below as a short SLURM job
 #   submit        submit the full job (build, check, then the measurements)
 #   pack          put the report, logs, results (without field dumps) and the
 #                 scheduler's view of the jobs into one archive to send back
-#   build         build both codes here and now, from scratch
-#   check         here and now: build if needed, tools, a smoke run of both
-#                 codes and their field comparison
+#   build         build the codes here and now, from scratch
+#   check         here and now: build if needed, tools, a smoke run of each
+#                 code and the field comparison with upstream
 #   job           here and now: check, then the measurements
 #
 # Everything is written under WORK_DIR. The summary is WORK_DIR/report.txt.
@@ -163,6 +163,7 @@ JOB_STATE=""                   # "complete" once the job has made every run
 STEP=""                        # what the job is doing, for the message when it stops
 CHILD=""                       # the long command the script is waiting for
 RUN_LOG="" RUN_LOG_OFFSET=0 RUN_LABEL=""  # the run.py log being written, see record_failed_runs
+OOM_AT_START=""                # out-of-memory kills in this job's cgroup when it started, see memory_cause
 # This invocation, as run.py's session name and as the tag of its failure lines.
 # Runs timed in different jobs or on different nodes never share a session.
 if [ -n "${SLURM_JOB_ID:-}" ]; then
@@ -227,16 +228,31 @@ check_settings() {
   if [ "$UPSTREAM_VARIANTS" != none ]; then
     for v in $UPSTREAM_VARIANTS; do
       case $v in site|bound|interleave|nohugepages) ;;
-        *) die "UPSTREAM_VARIANTS: unknown variant $v (use site or bound, or none alone for no upstream runs)" ;;
+        *) die "UPSTREAM_VARIANTS: unknown variant $v (use site, bound, interleave or nohugepages, or none alone for no upstream runs)" ;;
       esac
     done
   fi
   if [ -n "$FORK2_COMMIT" ] && [ "$UPSTREAM_VARIANTS" != none ]; then
     die "FORK2_COMMIT=$FORK2_COMMIT needs UPSTREAM_VARIANTS=none: a job times either upstream against cracklet-fast or two commits of cracklet-fast"
   fi
-  if [ -n "$FORK_KIB_PER_POINT" ] && ! [[ $FORK_KIB_PER_POINT =~ ^[0-9]*\.?[0-9]+$ && $FORK_KIB_PER_POINT =~ [1-9] ]]; then
-    die "FORK_KIB_PER_POINT=$FORK_KIB_PER_POINT: give KiB per grid point as a positive number, for example 12.1, or leave it empty"
+  [ -n "$FORK_KIB_PER_POINT" ] && check_fork_kib
+  return 0
+}
+
+# FORK_KIB_PER_POINT: a number in the range of what the codes need, and below
+# the 16.5 KiB measured on main only where a commit can need less: rate and
+# state alone, one commit (the variant of pull request #62 saves memory only
+# where the normal displacement stays zero, so not with slip weakening).
+check_fork_kib() {
+  local kib=$FORK_KIB_PER_POINT
+  if ! [[ $kib =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v v="$kib" 'BEGIN { exit !(v >= 10 && v <= 30) }'; then
+    die "FORK_KIB_PER_POINT=$kib: give KiB per grid point between 10 and 30 (main needs 16.5, the variant of pull request #62 12.1 with rate and state), or leave it empty"
   fi
+  awk -v v="$kib" 'BEGIN { exit !(v < 16.5) }' || return 0
+  case " $CASES " in *" mode2_slip_weakening_3d "*)
+    die "FORK_KIB_PER_POINT=$kib is below the 16.5 KiB per grid point that slip weakening needs with every commit: set CASES=mode2_rate_state_3d, or leave FORK_KIB_PER_POINT empty" ;;
+  esac
+  [ -z "$FORK2_COMMIT" ] || die "FORK_KIB_PER_POINT=$kib is below the 16.5 KiB per grid point of main, and with FORK2_COMMIT it must cover both commits: leave it empty"
 }
 
 # --------------------------------------------------------------------------
@@ -344,6 +360,41 @@ else:
 EOF
 }
 
+# Processes the kernel killed for lack of memory in this script's cgroup so
+# far: oom_kill in memory.events (cgroup v2) or memory.oom_control (cgroup v1);
+# empty when neither can be read.
+oom_kills() {
+  local path
+  path=$(sed -n 's/^0:://p' /proc/self/cgroup 2> /dev/null)
+  if [ -n "$path" ] && [ -r "/sys/fs/cgroup$path/memory.events" ]; then
+    sed -n 's/^oom_kill //p' "/sys/fs/cgroup$path/memory.events"
+    return
+  fi
+  path=$(sed -n 's/^[0-9]*:\([^:]*,\)\{0,1\}memory\(,[^:]*\)\{0,1\}:\(.*\)$/\3/p' /proc/self/cgroup 2> /dev/null)
+  [ -n "$path" ] && sed -n 's/^oom_kill //p' "/sys/fs/cgroup/memory$path/memory.oom_control" 2> /dev/null
+}
+
+# Processes the kernel killed for lack of memory since the job started;
+# empty when the kernel does not tell.
+oom_kills_since_start() {
+  local now
+  now=$(oom_kills)
+  [ -n "$now" ] && [ -n "$OOM_AT_START" ] && echo $((now - OOM_AT_START))
+}
+
+# For the failure line of a stop or a failed run: whether the kernel killed
+# processes of this job for lack of memory. When the kernel does not tell and
+# FORK_KIB_PER_POINT is set, the memory limit is named as a possible cause.
+memory_cause() {
+  local kills
+  kills=$(oom_kills_since_start)
+  if [ "${kills:-0}" -gt 0 ]; then
+    echo "; the kernel killed $kills process(es) of this job for lack of memory: the runs need more memory than the job has (more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT empty), and a resubmission with the same settings fails again"
+  elif [ -z "$kills" ] && [ -n "$FORK_KIB_PER_POINT" ]; then
+    echo "; with FORK_KIB_PER_POINT=$FORK_KIB_PER_POINT the cause may also be the memory limit (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure"
+  fi
+}
+
 # Cores a job of CPUS cores is billed for: the whole node with EXCLUSIVE=1
 # (its core count from sinfo, empty if sinfo cannot tell), CPUS otherwise.
 billed_cores() {
@@ -369,6 +420,33 @@ fetch_fork() {
   [ -f "$dir/benchmarks/cases/mode2_rate_state.cc" ] || die "$commit has no benchmarks/cases/mode2_rate_state.cc"
 }
 
+# The commit NAME stands for in the clone DIR, without network: the branch
+# origin/NAME as prepare last fetched it, else a tag or commit; empty if none.
+resolve_in_clone() {
+  git -C "$1" rev-parse --verify -q "origin/$2^{commit}" 2> /dev/null || git -C "$1" rev-parse --verify -q "$2^{commit}" 2> /dev/null
+}
+
+# Each clone is at the commit its setting names (a failed prepare, or settings
+# changed since, would build and time one commit under the name of another),
+# and the two commits of cracklet-fast differ. A missing clone is left to the
+# callers, which say to run prepare.
+check_clones() {
+  local name dir commit head want heads=()
+  for name in FORK_COMMIT ${FORK2_COMMIT:+FORK2_COMMIT}; do
+    commit=${!name} dir=$FORK
+    [ "$name" = FORK2_COMMIT ] && dir=$FORK2
+    [ -d "$dir/.git" ] || continue
+    head=$(git -C "$dir" rev-parse HEAD)
+    want=$(resolve_in_clone "$dir" "$commit")
+    [ -n "$want" ] || die "$name=$commit is no commit, tag or branch of the clone in $dir: check the name, then run bash $SCRIPT_Q prepare"
+    [ "$head" = "$want" ] || die "the clone in $dir is at $head, not at $name=$commit ($want): run bash $SCRIPT_Q prepare with the same settings"
+    heads+=("$head")
+  done
+  if [ "${#heads[@]}" = 2 ] && [ "${heads[0]}" = "${heads[1]}" ]; then
+    die "FORK_COMMIT=$FORK_COMMIT and FORK2_COMMIT=$FORK2_COMMIT are the same commit (${heads[0]}); a setting left over from another job in this shell? Start that job's block again, which unsets the others"
+  fi
+}
+
 prepare() {
   command -v git > /dev/null || die "git not found"
   local jobs
@@ -378,6 +456,7 @@ prepare() {
   fi
   fetch_fork "$FORK" "$FORK_COMMIT"
   [ -n "$FORK2_COMMIT" ] && fetch_fork "$FORK2" "$FORK2_COMMIT"
+  check_clones
 
   say "fetching upstream $UPSTREAM_COMMIT from $UPSTREAM_URL"
   mkdir -p "$BASELINE"
@@ -442,22 +521,22 @@ side_build() {
   esac
 }
 
-# build_fork SOURCE BUILD LOG: build cracklet-fast with the cases, from scratch.
-# Called from build, whose gen, jobs and cmake_args it uses.
+# build_fork SOURCE BUILD LOG NAME: build cracklet-fast with the cases, from
+# scratch. Called from build, whose gen, jobs and cmake_args it uses.
 build_fork() {
-  local src=$1 dir=$2 log=$3
+  local src=$1 dir=$2 log=$3 name=$4
   : > "$log"
   { run_long "$log" "$BUILD_WRAPPER" cmake -S "$src" -B "$dir" -G "$gen" ${cmake_args[@]+"${cmake_args[@]}"} \
       -DCMAKE_BUILD_TYPE=Release -DCRACKLET_MULTI_THREADED=ON -DCRACKLET_BENCHMARKS=ON -DCRACKLET_EXAMPLES=OFF \
       -DCRACKLET_TESTS=OFF -DCRACKLET_PYTHON_INTERFACE=OFF &&
     run_long "$log" "$BUILD_WRAPPER" cmake --build "$dir" -j "$jobs"; } \
-    || die "cracklet-fast build failed, see $log"
+    || die "$name build failed, see $log"
 }
 
 # Build both codes with the cases, from scratch. Needs the clones of prepare, no network.
 build() {
   local jobs=${BUILD_JOBS:-$(usable_cpus)} start gen cmake_args
-  [ -d "$FORK/.git" ] && [ -d "$BASELINE/cracklet/.git" ] || die "no sources in $WORK_DIR: run prepare first (on a login node)"
+  { [ -d "$FORK/.git" ] && [ -d "$BASELINE/cracklet/.git" ]; } || die "no sources in $WORK_DIR: run prepare first (on a login node)"
   [ -z "$FORK2_COMMIT" ] || [ -d "$FORK2/.git" ] || die "no clone of FORK2_COMMIT in $FORK2: run prepare first (on a login node)"
   gen=$(generator)
   [ -n "$gen" ] || die "neither ninja nor make found: load a module that provides one, or install one"
@@ -484,13 +563,13 @@ build() {
   start=$(date +%s)
   STEP="building cracklet-fast"
   say "building cracklet-fast $(git -C "$FORK" rev-parse HEAD) with the benchmark cases ($gen, $jobs jobs, log: $LOGS/build-fork.log)"
-  build_fork "$FORK" "$FORK_BUILD" "$LOGS/build-fork.log"
+  build_fork "$FORK" "$FORK_BUILD" "$LOGS/build-fork.log" cracklet-fast
   say "cracklet-fast built in $(( $(date +%s) - start )) s"
   if [ -n "$FORK2_COMMIT" ]; then
     start=$(date +%s)
     STEP="building the second commit of cracklet-fast"
     say "building cracklet-fast $(git -C "$FORK2" rev-parse HEAD) (FORK2_COMMIT) with the benchmark cases (log: $LOGS/build-fork2.log)"
-    build_fork "$FORK2" "$FORK2_BUILD" "$LOGS/build-fork2.log"
+    build_fork "$FORK2" "$FORK2_BUILD" "$LOGS/build-fork2.log" "second commit of cracklet-fast (FORK2_COMMIT)"
     say "second commit of cracklet-fast built in $(( $(date +%s) - start )) s"
   fi
   build_inputs > "$BUILD_STAMP"
@@ -655,6 +734,7 @@ EOF
 # --------------------------------------------------------------------------
 check() {
   local ok=1 tool fc
+  rm -f "$CHECK_DIR/verdict.txt"  # the report says "not run" until this check has a verdict
   STEP="checking tools"
   say "checking tools"
   for tool in c++ cmake python3 git setsid taskset; do
@@ -679,7 +759,9 @@ check() {
   nproc=$(usable_cpus)
   t=$(( nproc < CHECK_THREADS ? nproc : CHECK_THREADS ))
   STEP="smoke runs of the check"
-  say "smoke run of both codes at $t threads (64x64, 300 steps) and field comparison"
+  local codes="both codes"
+  [ -n "$FORK2_COMMIT" ] && codes="all three builds"
+  say "smoke run of $codes at $t threads (64x64, 300 steps) and field comparison"
   rm -rf "$CHECK_DIR"; mkdir -p "$CHECK_DIR"
   for side in upstream fork ${FORK2_COMMIT:+fork2}; do
     b=$(side_build "$side")
@@ -778,10 +860,11 @@ upstream_reference() {
 # since RUN_LOG_OFFSET, so that the report keeps every crash even when a later
 # job makes the run again. Called after each variant and when a signal stops one.
 record_failed_runs() {
-  local line
+  local line cause="" asked=0
   [ -n "$RUN_LOG" ] || return 0
   while IFS= read -r line; do
-    failed "$RUN_LABEL: $(echo "$line" | sed 's/^ *//; s/  */ /g') (log: $RUN_LOG)"
+    if [ "$asked" = 0 ]; then cause=$(memory_cause); asked=1; fi
+    failed "$RUN_LABEL: $(echo "$line" | sed 's/^ *//; s/  */ /g') (log: $RUN_LOG)$cause"
   done < <(tail -c +$((RUN_LOG_OFFSET + 1)) "$RUN_LOG" 2> /dev/null | grep "FAILED rc=")
   RUN_LOG=""
 }
@@ -790,7 +873,7 @@ record_failed_runs() {
 # fork2) in one variant at every thread count, REPS repetitions (default REPS)
 # in all, counting those an earlier call made in the same directory.
 measure_variant() {
-  local side=$1 variant=$2 dumps=$3 reps=${4:-$REPS} b out log new status last all earlier
+  local side=$1 variant=$2 dumps=$3 reps=${4:-$REPS} b out log new status last all earlier outer_step=$STEP
   out=$RESULTS/$side-$variant
   b=$(side_build "$side")
   set_variant "$variant" || return 1
@@ -810,7 +893,7 @@ measure_variant() {
     --reps "$reps" --reps-top "$reps" --dump-threads "$dumps" --label "$side $variant" --session "$SESSION" \
     --timeout "$RUN_TIMEOUT" --exclusive-prefix "$VARIANT_PREFIX" --shared-prefix "$UNTIMED_WRAPPER"
   status=$?
-  STEP=""
+  STEP=$outer_step
   set_variant site
   new=$(tail -c +$((RUN_LOG_OFFSET + 1)) "$log")
   if echo "$new" | grep -q "refusing to resume"; then
@@ -839,18 +922,25 @@ compare_variant() {
 }
 
 # compare_fork2 VARIANT FIELDS: the same for the second commit against
-# FORK_COMMIT in one variant, with no speed target (the report shows the ratio).
+# FORK_COMMIT in one variant, with no speed target (the report shows the ratio)
+# and no tolerance: two commits on one node must give the same bits, so any
+# difference is a finding.
 compare_fork2() {
-  compare_runs "fork-$1" "fork2-$1" "$2" 0 "compare-fork2-$1" "second commit $1 against cracklet-fast $1"
+  STEP="comparing the second commit with cracklet-fast, variant $1"
+  compare_runs "fork-$1" "fork2-$1" "$2" 0 "compare-fork2-$1" "second commit $1 against cracklet-fast $1" \
+    --field-tol 0 --l2-tol 0 --obs-tol 0
+  STEP=""
 }
 
-# compare_runs BASE CANDIDATE FIELDS MIN_SPEEDUP NAME WHAT: compare.py on two
-# directories of RESULTS, writing NAME.md and NAME.json there.
+# compare_runs BASE CANDIDATE FIELDS MIN_SPEEDUP NAME DESCRIPTION [OPTION...]:
+# compare.py on two directories of RESULTS, with the options given, writing
+# NAME.md and NAME.json there.
 compare_runs() {
   local base=$1 cand=$2 fields=$3 min=$4 name=$5 desc=$6 what=(--timing-only) line
+  shift 6
   [ "$fields" = yes ] && what=()
   run "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/compare.py" "$RESULTS/$base" "$RESULTS/$cand" \
-    "${what[@]}" --min-speedup "$min" --markdown "$RESULTS/$name.md" \
+    "${what[@]}" "$@" --min-speedup "$min" --markdown "$RESULTS/$name.md" \
     --json "$RESULTS/$name.json" > "$LOGS/$name.log" 2>&1
   case $? in
     0|1) ;;
@@ -869,7 +959,7 @@ def listed_with_rows(problem):
             or "failed repetition" in problem or "no successful repetition" in problem)
 for r in d.get("correctness") or []:
     if not r.get("pass"):
-        bad = [f["field"] for f in r.get("fields", []) + r.get("observables", []) if not f.get("pass")]
+        bad = [f.get("field") or f.get("column") for f in r.get("fields", []) + r.get("observables", []) if not f.get("pass")]
         print(f"{r['case']} {r['size']}: " + "; ".join(r.get("problems", []) + ([f"differs from {reference}: {', '.join(bad)}"] if bad else [])))
 for r in d.get("timing") or []:
     for p in r.get("problems", []):
@@ -913,7 +1003,7 @@ measure() {
 # the node's speed during the job affects both alike; both make a field dump
 # run in the first variant, and the second commit is compared with the first.
 measure_forks() {
-  local variant rep side order="fork fork2" dumps
+  local variant rep side order="fork fork2" dumps fields=yes
   if [ -z "$FORK2_COMMIT" ]; then
     for variant in $FORK_VARIANTS; do measure_variant fork "$variant" none; done
     return
@@ -922,11 +1012,13 @@ measure_forks() {
   for variant in $FORK_VARIANTS; do
     set_variant "$variant" || continue  # a variant that cannot run here (noted)
     for rep in $(seq "$REPS"); do
+      STEP="both commits, variant $variant, repetition $rep of $REPS"
       for side in $order; do measure_variant "$side" "$variant" "$dumps" "$rep"; done
       order="${order#* } ${order%% *}"  # swap
     done
-    compare_fork2 "$variant" "$([ "$dumps" = none ] && echo no || echo yes)"
-    dumps=none
+    STEP=""
+    compare_fork2 "$variant" "$fields"
+    dumps=none fields=no
   done
 }
 
@@ -1007,8 +1099,8 @@ report() {
     else
       echo "cRacklet upstream $UPSTREAM_COMMIT against cracklet-fast $FORK_COMMIT, binaries built from ${built:-nothing yet: no build}"
     fi
-    [ -n "$FORK2_COMMIT" ] && echo "second commit of cracklet-fast (FORK2_COMMIT) $FORK2_COMMIT, binaries built from $(built_fork2_commit)"
-    echo "written $(date -u '+%F %T UTC'), session $SESSION, results in ${RESULTS:-none}"
+    [ -n "$FORK2_COMMIT" ] && echo "second commit of cracklet-fast (FORK2_COMMIT) $FORK2_COMMIT, binaries built from $(built_fork2_commit | grep . || echo "nothing yet: no build")"
+    echo "written $(date -u '+%F %T UTC') on $(hostname), session $SESSION, results in ${RESULTS:-none}"
     echo "grid ${NX}x${NZ}, $STEPS steps, cases $CASES, threads $THREADS, $REPS repetition(s)"
     echo "variants: upstream $UPSTREAM_VARIANTS; cracklet-fast $FORK_VARIANTS"
     [ -n "$FORK_KIB_PER_POINT" ] && echo "memory estimate of cracklet-fast: $FORK_KIB_PER_POINT KiB per grid point (FORK_KIB_PER_POINT)"
@@ -1103,7 +1195,18 @@ for name, what in comparisons:
 print("\n".join(below) if below else "none")
 pair = "cracklet-fast against upstream" if up_variants else "second commit against cracklet-fast" if fork2 else ""
 print("\n== Field comparison" + (f" ({pair}, same thread count)" if pair else ": none without upstream runs or a second commit"))
-verdicts = [f"{name}.md: correctness {'PASS' if d.get('correctness_pass') else 'FAIL'}"
+def identical(d):
+    """The verdict of a comparison without tolerance: identical, or the largest difference."""
+    if d.get("correctness_pass"):
+        return "fields bitwise identical"
+    diffs = [(x.get("max_rel") or 0, x.get("field") or x.get("column"), r["case"])
+             for r in d["correctness"] for x in r.get("fields", []) + r.get("observables", []) if not x.get("pass")]
+    problems = [p for r in d["correctness"] for p in r.get("problems", [])]
+    worst = max(diffs, key=lambda t: t[0] if t[0] == t[0] else float("inf"), default=None)
+    return ("NOT bitwise identical" + (f": largest relative difference {worst[0]:.3g}, {worst[1]} of {worst[2]}" if worst else "")
+            + "".join(f"; {p}" for p in problems))
+verdicts = [f"{name}.md: " + (identical(d) if name.startswith("compare-fork2-")
+                              else f"correctness {'PASS' if d.get('correctness_pass') else 'FAIL'}")
             for name, _ in comparisons for d in [read(f"{name}.json")] if d.get("correctness") is not None]
 print("\n".join(verdicts) if verdicts else "not available")
 print(f"full reports: {results}/compare-*.md")
@@ -1113,6 +1216,8 @@ for side, variant, _ in rows:
     if not names:
         continue
     line = f"{label(side, variant)}: {', '.join(names)}"
+    if len(names) > 1:
+        line += f" (timed in {len(names)} jobs, possibly on different nodes: NodeList in logs/cluster-info.txt after pack)"
     if side == "fork" and sessions("upstream", ref[variant]) and not set(names) & set(sessions("upstream", ref[variant])):
         line += f" (upstream {ref[variant]} was timed in other jobs, possibly on another node)"
     if side == "fork2" and not set(names) & set(sessions("fork", variant)):
@@ -1161,15 +1266,16 @@ EOF
 submit() { # submit MODE CPUS QOS TIME
   local mode=$1 cpus=$2 qos=$3 time=$4 jobs per_core mem_gib="" status what out id
   command -v sbatch > /dev/null || die "sbatch not found: run 'bash $SCRIPT_Q $mode' on the node instead"
-  [ -d "$FORK/.git" ] && [ -d "$BASELINE/cracklet/.git" ] || die "no sources in $WORK_DIR: run 'bash $SCRIPT_Q prepare' first"
+  { [ -d "$FORK/.git" ] && [ -d "$BASELINE/cracklet/.git" ]; } || die "no sources in $WORK_DIR: run 'bash $SCRIPT_Q prepare' first"
   [ -z "$FORK2_COMMIT" ] || [ -d "$FORK2/.git" ] || die "no clone of FORK2_COMMIT in $FORK2: run 'bash $SCRIPT_Q prepare' with FORK2_COMMIT set first"
+  check_clones
   case $MEM_PER_CPU in *[!0-9]*) die "MEM_PER_CPU=$MEM_PER_CPU: give a number of MiB, for example 6000, or leave it empty" ;; esac
   jobs=$(active_jobs)
   if [ -n "$jobs" ]; then
     if [ "$FORCE" = 1 ]; then
       note "a cracklet job is already queued or running ($(echo "$jobs" | tr '\n' ' ')); submitting anyway because FORCE=1"
     else
-      die "a cracklet job is already queued or running ($(echo "$jobs" | tr '\n' ' ')); two jobs on the same WORK_DIR would overwrite each other's builds. Wait until it ends, or set FORCE=1 with another WORK_DIR"
+      die "a cracklet job is already queued or running ($(echo "$jobs" | tr '\n' ' ')); two jobs on the same WORK_DIR would overwrite each other's builds. Submit the jobs of this script one after the other: wait until it ends"
     fi
   fi
 
@@ -1253,7 +1359,7 @@ pack() {
          } | sort -un | paste -sd, -)
   {
     echo "== sacct -j ${ids:-none}"
-    [ -n "$ids" ] && sacct -j "$ids" --format=JobID,JobName,State,Elapsed,AllocCPUS,ReqMem,MaxRSS,ExitCode 2>&1
+    [ -n "$ids" ] && sacct -j "$ids" --format=JobID,JobName,State,Elapsed,AllocCPUS,ReqMem,MaxRSS,ExitCode,NodeList 2>&1
     echo; echo "== scontrol show partition $PARTITION"; scontrol show partition "$PARTITION" 2>&1
     echo; echo "== sinfo -s"; sinfo -s 2>&1
   } > "$LOGS/cluster-info.txt"
@@ -1271,7 +1377,13 @@ pack() {
 stopped() {
   [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null
   record_failed_runs
-  JOB_STATE="$1${STEP:+ during $STEP}"
+  # After an out-of-memory kill the signal is the scheduler's answer to it
+  # (SLURM, or systemd, may stop the whole job), and resubmitting would not help.
+  if [ "$(oom_kills_since_start)" -gt 0 ] 2> /dev/null; then
+    JOB_STATE="stopped by a signal${STEP:+ during $STEP}$(memory_cause)"
+  else
+    JOB_STATE="$1${STEP:+ during $STEP}$(memory_cause)"
+  fi
   failed "$JOB_STATE"
   exit "$2"
 }
@@ -1284,7 +1396,7 @@ on_exit() {
   local status=$?
   if [ "$JOB_STATE" = running ]; then
     [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null
-    JOB_STATE="ended unexpectedly with exit status $status${STEP:+ during $STEP}"
+    JOB_STATE="ended unexpectedly with exit status $status${STEP:+ during $STEP}$(memory_cause)"
     failed "$JOB_STATE; see $LOGS/bench_node.log and the job's output file"
   fi
   report
@@ -1309,7 +1421,9 @@ case $MODE in
     trap on_usr1 USR1
     trap on_int INT
     report  # replaces any older report at once
+    OOM_AT_START=$(oom_kills)
     check_settings
+    check_clones
     load_modules
     check
     if [ "$MODE" = check ]; then
