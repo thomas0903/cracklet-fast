@@ -1,8 +1,8 @@
 # Changes, in the order they were merged
 
-One section per pull request: what it does, what it measurably changed, what it did to the results, and the files it touched. "Bitwise" means every output file of the 20 upstream test programs is byte-identical to the previous `main` at the thread counts given, as checked on the Linux machines by [`tools/compare_test_outputs.sh`](../tools/compare_test_outputs.sh). Unless stated otherwise, timings are from the benchmark machine (16-core AMD EPYC Milan, GCC 13.3, Release with OpenMP). The convolution engine has its own page, [design/convolution-engine.md](design/convolution-engine.md); the FFTs have [design/fft.md](design/fft.md); end-to-end results are in [benchmarks.md](benchmarks.md).
+One section per pull request of the first phase, and per pull request or group in the second: what it does, what it measurably changed, what it did to the results, and the files it touched. "Bitwise" means every output file of the 20 upstream test programs is byte-identical to the previous `main` at the thread counts given, as checked on the Linux machines by [`tools/compare_test_outputs.sh`](../tools/compare_test_outputs.sh). Unless stated otherwise, timings are from the benchmark machine (16-core AMD EPYC Milan, GCC 13.3, Release with OpenMP). The convolution engine has its own page, [design/convolution-engine.md](design/convolution-engine.md); the FFTs have [design/fft.md](design/fft.md); end-to-end results are in [benchmarks.md](benchmarks.md).
 
-Merge times are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/cracklet-fast/pull/1) imported upstream `64520a3` with its history; [#11](https://github.com/thomas0903/cracklet-fast/pull/11), [#22](https://github.com/thomas0903/cracklet-fast/pull/22) and [#25](https://github.com/thomas0903/cracklet-fast/pull/25) added documentation; [#20](https://github.com/thomas0903/cracklet-fast/pull/20) was closed without merging. None of them changes code. The list ends with #30, the last pull request before the final benchmark run of `main` at `23fa345`.
+Merge times of the first phase are UTC, 1 and 2 December 2026. [#1](https://github.com/thomas0903/cracklet-fast/pull/1) imported upstream `64520a3` with its history; [#11](https://github.com/thomas0903/cracklet-fast/pull/11), [#22](https://github.com/thomas0903/cracklet-fast/pull/22) and [#25](https://github.com/thomas0903/cracklet-fast/pull/25) added documentation; [#20](https://github.com/thomas0903/cracklet-fast/pull/20) was closed without merging. None of them changes code. The first phase ends with #30, the last pull request before the final benchmark run of `main` at `23fa345`; the second phase, from #31 on, follows under [Second phase](#second-phase-2-and-3-december).
 
 ## Summary
 
@@ -101,7 +101,7 @@ Measured: cohesive law functions from about 0.39 s to 0.19 s per 256x64 run (1 t
 
 - With `preventSurfaceOverlapping(nullptr)`, a closed crack point now has a shear strength of 0 (frictionless contact). Upstream read an uninitialised variable there. The upstream tests give identical output, so none of them depends on it; six `005_friction` examples, `single_asp_3d` and five Python examples take this path. The maintainers confirmed that frictionless contact is intended (question 1 in [questions-for-maintainers.md](questions-for-maintainers.md#answered)).
 - `CohesiveLawViscoelastic` with overlap prevention and no contact law dereferenced a null pointer; it now behaves like `CohesiveLaw`.
-- In 3D a user `ContactLaw` is called in memory order (x fastest) instead of z fastest; `contact_law.hh` now says the order is unspecified.
+- In 3D the contact law was called in memory order (x fastest) instead of z fastest, and `contact_law.hh` said the order is unspecified. Since #40 that holds for the built-in contact laws only; a contact law of a user type is called in upstream's order again and sees this step's velocities everywhere.
 
 Files: `src/cohesive_law*`, `src/cohesive_law_formulations.hh`, `src/cohesive_law_viscoelastic*`, `src/contact_law.hh`, `src/rate_and_state_law.{hh,cc}`.
 
@@ -241,6 +241,112 @@ The two programs the maintainers named, `examples/005_friction/mode_II_slip_weak
 Measured, upstream and the fork in one session: every 3D row 10.1x to 23.8x, whole run and last fifth; the 2D rows below 10x from 4 or 8 threads up. Peak memory 0.75 of upstream per grid point, so 4096x4096 needs the 64-core request with either code. Details in [benchmark-tables.md](benchmark-tables.md#the-production-cases-measured-in-26).
 
 Files: `benchmarks/cases/mode2_*.cc`, `benchmarks/cases/bench_common.hh`, `benchmarks/cases/CMakeLists.txt`, `benchmarks/run.py`, `benchmarks/compare.py`, `benchmarks/selftest_compare.py`, `benchmarks/selftest_run.py`, `benchmarks/results/*`, `benchmarks/cluster/*`, `benchmarks/README.md`, `.github/workflows/ci.yml`.
+
+## Second phase: 2 and 3 December
+
+The second phase asked for faster CI, a search for bugs, cleaner code and documentation with fewer numbers, under the rules of the first: the same bits for a refactor, no slower step, no extra memory, the same API and files. Merge times are UTC. A pull request labelled "bitwise" below gave the same bytes as the `main` it started from on every test program (`tools/compare_test_outputs.sh` at 1 and 4 threads, Linux x86-64, GCC 13.3), and, where it touched the time step, on the field dumps of the benchmark standard tier.
+
+| PR | merged | change | kind | effect on results |
+|---|---|---|---|---|
+| [#31](https://github.com/thomas0903/cracklet-fast/pull/31) | 2 Dec 20:15 | Documentation of the first phase | docs | none |
+| [#32](https://github.com/thomas0903/cracklet-fast/pull/32) | 23:23 | Stale comments, unused includes, two upstream one-liners | readability, fix | bitwise |
+| [#33](https://github.com/thomas0903/cracklet-fast/pull/33) | 23:23 | Compat tool in one function per kind of declaration | tools | none |
+| [#34](https://github.com/thomas0903/cracklet-fast/pull/34) | 23:26 | Results as figures, full tables on a reference page | docs | none |
+| [#35](https://github.com/thomas0903/cracklet-fast/pull/35) | 23:28 | Engine: names for the inputs, true comments | readability | bitwise, same sweep code |
+| [#37](https://github.com/thomas0903/cracklet-fast/pull/37) | 23:39 | Threading rule in a design note | readability | bitwise |
+| [#39](https://github.com/thomas0903/cracklet-fast/pull/39) | 23:42 | Sweep-version detection in a CMake module, `CRACKLET_SWEEP_VERSIONS` | build | bitwise |
+| [#38](https://github.com/thomas0903/cracklet-fast/pull/38) | 23:43 | `tools/compare_test_outputs.sh` | tools | none |
+| [#46](https://github.com/thomas0903/cracklet-fast/pull/46) | 3 Dec 00:17 | `setV0` past the end of `V_0`; 2D-to-3D restart of `V_0` | fix (upstream) | changed only where the bugs were |
+| [#36](https://github.com/thomas0903/cracklet-fast/pull/36) | 01:13 | CI: every test sanitized, in four shards | CI | none |
+| [#41](https://github.com/thomas0903/cracklet-fast/pull/41) | 01:46 | `computeStress` inside a caller's parallel region; destruction before `initModel` | fix | bitwise from serial code |
+| [#43](https://github.com/thomas0903/cracklet-fast/pull/43) | 02:23 | History lengths bounded before the conversion to `UInt` | fix (upstream) | bitwise |
+| [#44](https://github.com/thomas0903/cracklet-fast/pull/44) | 03:07 | Kernel file bound, tip search, field restart I/O | fix (upstream) | bitwise |
+| [#47](https://github.com/thomas0903/cracklet-fast/pull/47) | 03:13 | Harness: failures survive a resume, the loaded library recorded | benchmarks | none |
+| [#48](https://github.com/thomas0903/cracklet-fast/pull/48) | 03:19 | Harness: `run.py` in named steps | benchmarks | none |
+| [#49](https://github.com/thomas0903/cracklet-fast/pull/49) | 03:24 | `PointsDumper` subscript past the end; `CrackProfile` destructor | fix | bitwise |
+| [#51](https://github.com/thomas0903/cracklet-fast/pull/51) | 03:33 | CI: sanitizer jobs with the standard library's assertions | CI | none |
+| [#40](https://github.com/thomas0903/cracklet-fast/pull/40) | 03:40 | User contact laws see this step's velocities, as upstream | fix | bitwise for the built-in laws |
+| [#54](https://github.com/thomas0903/cracklet-fast/pull/54) | 03:52 | How the fork got faster, in plain words | docs | none |
+| [#45](https://github.com/thomas0903/cracklet-fast/pull/45) | 04:14 | Cluster script: rebuilds, memory request, failures kept | benchmarks | none |
+| [#42](https://github.com/thomas0903/cracklet-fast/pull/42) | 04:29 | Build system fixes | build, fix (upstream) | bitwise in Release |
+| [#50](https://github.com/thomas0903/cracklet-fast/pull/50) | 05:14 | `SpectralModel` set-up in named steps; kernel file name fix | readability, fix (upstream) | bitwise |
+| [#52](https://github.com/thomas0903/cracklet-fast/pull/52) | 05:19 | Rate and state law: threshold out of the header, one Newton solver | readability | bitwise |
+
+## Readability: #32, #35, #37, #50, #52, #33
+
+Each of these reorganises code without changing what it computes. Each was bitwise; where the time step was touched, the PR compared the machine code of the hot functions with `main`, and timed the cases when that code differed.
+
+- [#32](https://github.com/thomas0903/cracklet-fast/pull/32): comments and includes that pointed at things no longer there; `Dumper::dump<Bed>()`, `PointsDumper::dump_text` and `dump_binary` marked as kept for upstream's API. Two upstream one-liners in their own commits: a `memcpy` of an array onto itself removed from `CohesiveLawViscoelastic::initPowerLawFormulation`, and an include guard for `spectral_convolution_manager.hh`.
+- [#35](https://github.com/thomas0903/cracklet-fast/pull/35): the engine names its three inputs (`_uL`, `_u2`, `_uT`) instead of using indices, says why uT is computed in two forms that must both stay (they round differently under multiply-add contraction), and points to the design note instead of carrying measurements. The sweep in both versions, `pushMode`, `sweepPastSamples` and `completeLane` compile to the same instructions as on `main`.
+- [#37](https://github.com/thomas0903/cracklet-fast/pull/37): [design/threading.md](design/threading.md) collects the threading rule, the thresholds and the measurements behind them; the installed headers lose their measurement tables, and a protected static of the viscoelastic law moves into its `.cc`.
+- [#50](https://github.com/thomas0903/cracklet-fast/pull/50): `SpectralModel`'s set-up of the convolutions in named steps (`initConvolutionEngines`, `kernelFileName`, `loadKernelFunctors`), file-local helpers in an anonymous namespace, true comments on threads, a name for the work per mode of the traction spectra; the memory estimate runs only in a blank run, so a normal set-up no longer lays out the kernel table twice. On the way it fixes an upstream bug: a bottom side whose Poisson ratio prints fewer digits than the top one asked for another ratio's kernel files. A test writes kernel files for 0.05 to check it. `computeStress` compiled slightly differently, so the PR timed three cases against `main`: within the 2% noise of the machine.
+- [#52](https://github.com/thomas0903/cracklet-fast/pull/52): the rate and state law's thread threshold leaves the installed header; one step limiter and one Newton solver, a member template on the type of the state (`Real` in the predictor, `long double` in the interface update, as upstream), replace two 90-line copies; a new test makes the threaded predictor's results count. Error messages are unchanged word for word. The PR's timings against `main` are in its description.
+- [#33](https://github.com/thomas0903/cracklet-fast/pull/33): `tools/compat/cpp_api.py` in one function per kind of declaration; it reproduces the upstream snapshot and the probe byte for byte.
+
+Files: `src/` files named above, `tests/unit/test_spectral_model_kernel_files.cc`, `tests/unit/test_interface_law_threads.cc`, `tools/compat/cpp_api.py`, `docs/design/threading.md`.
+
+## Tools and CI: #38, #39, #36, #51
+
+- [#38](https://github.com/thomas0903/cracklet-fast/pull/38) adds `tools/compare_test_outputs.sh`, the comparison that defines "bitwise" on this page: every C++ test program of two builds, stdout, stderr, exit status and every file written, byte for byte, on Linux and macOS ([tools/README.md](../tools/README.md)). Checked by a deliberate one-constant change (DIFFERENT, 41 files named), a crash and a hang.
+- [#39](https://github.com/thomas0903/cracklet-fast/pull/39) moves the detection of the sweep versions into `cmake/cRackletSweepVersions.cmake` and adds the option `CRACKLET_SWEEP_VERSIONS` (default `ON`; `OFF` builds the baseline sweep only). The configure output and every compile command are identical to `main`'s with GCC 13, GCC 11, clang and Apple clang.
+- [#36](https://github.com/thomas0903/cracklet-fast/pull/36) runs the sanitizers in four shards so that every pull request sanitizes every test (six were skipped before), speeds up the macOS and SDE steps, and skips documentation-only pull requests. Twelve checks since then.
+- [#51](https://github.com/thomas0903/cracklet-fast/pull/51) builds the sanitizer jobs with `-D_GLIBCXX_ASSERTIONS`, which catches an index past the end of a vector that the sanitizers do not see (the `PointsDumper` bug of #49).
+
+Files: `tools/compare_test_outputs.sh`, `tools/README.md`, `cmake/cRackletSweepVersions.cmake`, `src/CMakeLists.txt`, `.github/workflows/ci.yml`, `tools/check_instruction_sets.sh`.
+
+## #46 `setV0` and the 2D-to-3D restart of `V_0`
+
+Two upstream bugs in `RateAndStateLaw`. `setV0` looped over three directions into an array of two values per element, reading and writing past the end; it now takes exactly the two shear components and rejects any other length. A 2D-to-3D restart gave every 3D row the first half of the 2D row's `V_0` twice; it now passes the right count. For a user: `setV0` with two values sets them on every element, a three-value call stops with a message, and a non-uniform `V_0` survives a 2D-to-3D restart. Checked by four new tests, which fail on `main` under AddressSanitizer; bitwise otherwise, and `cross_restart.py` against upstream gives the same per-check results as `main`.
+
+Files: `src/rate_and_state_law.{hh,cc}`, `tests/unit/test_rate_and_state_v0.cc`.
+
+## #41 Stress inside a caller's parallel region, destruction before `initModel`
+
+`computeStress()` called by one thread of a parallel region of the caller computed only that thread's share of the traction spectrum on small grids (since #19), so every stress value was wrong; the spectrum loop now takes its mode range as arguments. A model on which `initModel` was never called crashed when destroyed (upstream bug, also from Python). For a user: both work. The repository's programs call the time step from serial code and keep their bits; the disassembly of the traction loop is identical. New tests fail on `main` and pass here.
+
+Files: `src/spectral_model.{hh,cc}`, `tests/unit/test_spectral_model_edge_cases.cc`, `tests/python_interface/test_pybind_3d.py`.
+
+## #43 History lengths bounded before the conversion to `UInt`
+
+Upstream's `(UInt)(time_cut/(dx*modal_number))` is undefined behaviour for a quotient of 2^32 or more, NaN or -1 or less; the fork now bounds the length by the number of time steps first and stops with a message on a NaN, infinite or negative quotient. No real run reaches such a quotient today. Checked against upstream's expression on about 600 000 inputs where it is defined; the time-step code compiles to the same instructions.
+
+Files: `src/modal_convolution_engine.{hh,cc}`, `tests/unit/test_modal_convolution_engine.cc`.
+
+## #44 Kernel file bound, tip search, field restart I/O
+
+Three upstream defects. A cut-off time longer than the kernel files cover now stops at set-up with a message (it read past the samples). The tip searches no longer read the point after the row. Field restart files that cannot be written, or are too short, now stop with a message. For a user: runs with a cut-off of 100 or less, the shipped files' limit, behave as before. New tests for each; bitwise on every test program, and the disassembly of the kernel evaluation and table fill is unchanged.
+
+Files: `src/convolution_manager.{hh,cc}`, `src/preintegrated_kernels.{hh,cc}`, `src/data_register.cc`, `tests/unit/test_kernel_file_cut_off.cc`, `tests/unit/test_tip_position.cc`, `tests/unit/test_restart_file_errors.cc`.
+
+## #49 `PointsDumper` subscript, `CrackProfile` destructor
+
+Fixes of code this fork wrote, found by an outside review. A `PointsDumper` whose last field was empty formed `&v[v.size()]`, which a standard library with bounds checks stops on. `CrackProfile`'s destructor did not release the FFT set-up, so a profile destroyed without `finalizeFFT` leaked its plans and kept `fftw_cleanup` from ever running again; `initFFT` on the only live set-up called `fftw_cleanup`. For a user: the files are the same bytes; a host program's own FFTW plans are no longer invalidated by `initFFT`, and are lost, as with upstream, when the last cRacklet profile with FFTs goes, now also by destruction. [design/fft.md](design/fft.md#buffers) documents the buffers. Checked with the standard library's assertions, AddressSanitizer and LeakSanitizer, and the field dumps of the standard tier.
+
+Files: `src/crack_profile.{hh,cc}`, `src/data_dumper*`, `tests/unit/test_crack_profile_fft.cc`, `tests/unit/test_data_dumper_output.cc`, `docs/design/fft.md`.
+
+## #40 User contact laws see this step's velocities
+
+Since #7 a contact law of a user's type read the previous step's velocities at the points not visited yet, and was called in another order in 3D. The fork again sets the stuck velocities of every point first and visits the points in upstream's order for such a law; the built-in contact laws keep the fused loop. The extension contract is now one comment above `CohesiveLaw::updateInterfaceConditions`. For a user: a contact law of their own sees what upstream showed it, with one remaining difference for a law that writes other points' fields ([compatibility.md](compatibility.md#interface-laws-and-user-code)). A probe built against upstream, `main` and the PR printed every velocity seen at every call: the PR was byte-identical to upstream. Built-in laws bitwise; three cases timed against `main` within noise.
+
+Files: `src/cohesive_law.cc`, `src/cohesive_law_viscoelastic.cc`, `src/contact_law.hh`, `tests/unit/test_contact_law_view.cc`.
+
+## #42 Build system
+
+Fixes from an audit of the build: a configure without a build type builds Release (upstream's plain `cmake ..` had no optimisation); user and parent-project flags are kept; `-DFORCE_COLORED_OUTPUT=ON` configures; the CMake minimum is what the build needs; the release information holds no credentials and is regenerated at each build; GoogleTest comes from an installed package or one download with a hash check; `tools/compat/run_examples.sh` can fail. For a user: [compatibility.md](compatibility.md#build-system). The compile commands of every CI configuration are identical to `main`'s, and the test outputs bitwise. A cost: any commit or edit of a tracked file now relinks the library and its programs.
+
+Files: `CMakeLists.txt`, `cmake/cRackletExtraCompilationProfiles.cmake`, `cmake/cRackletTools.cmake`, `get_release_info.sh`, `tests/unit/CMakeLists.txt`, `benchmarks/run.py`, `tools/compat/run_examples.sh`, `README.md`.
+
+## Benchmarks and cluster script: #47, #48, #45
+
+- [#47](https://github.com/thomas0903/cracklet-fast/pull/47): a failure stays on record across `run.py --resume`; each self-test check asserts the reason it provokes; the `libcRacklet` the cases loaded and the `CRACKLET_*` variables are recorded, and `compare.py` refuses a set whose cases loaded another library through the environment. Every fix comes with a check that fails on the code before it.
+- [#48](https://github.com/thomas0903/cracklet-fast/pull/48): `run.py`'s `main` in named steps and one measurement function shared with `many_threads/pair_run.py`; same command line and same `results.json`.
+- [#45](https://github.com/thomas0903/cracklet-fast/pull/45): `benchmarks/cluster/bench_node.sh` rebuilds when the commit or settings change, is pinned to the tag `cluster-run-1`, asks the scheduler before submitting, estimates the time from a model that fits the measured upstream rows, keeps failures across jobs and packs the results into one archive. It has never run under SLURM.
+
+Files: `benchmarks/`.
+
+## Documentation: #31, #34, #54
+
+[#31](https://github.com/thomas0903/cracklet-fast/pull/31) wrote the documentation of the first phase around the production cases; [#34](https://github.com/thomas0903/cracklet-fast/pull/34) replaced walls of numbers by figures drawn from small data files (`docs/figures/`) and moved every table to [benchmark-tables.md](benchmark-tables.md); [#54](https://github.com/thomas0903/cracklet-fast/pull/54) added [how-it-got-faster.md](how-it-got-faster.md), the plain-language explanation.
 
 ## Where the time goes in one step
 

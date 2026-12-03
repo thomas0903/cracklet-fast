@@ -10,9 +10,13 @@ This repository is cracklet-fast, a performance-focused fork of [cRacklet](https
   <img alt="Speedup over upstream against OpenMP threads for the three production 3D cases at 256x256: every point lies above the 10x target line, from about 11x at one thread to about 22x at 16" src="docs/figures/speedup-production-3d-light.svg">
 </picture>
 
-Some other cases stay below 10x, most of them 2D cases from four threads up, and a two-socket node and the 4096x4096 grid the maintainers run have not been measured. The documentation, with the results for every case, the limits and how the work was organised, starts at [docs/README.md](docs/README.md).
+Some other cases stay below 10x, most of them 2D cases from four threads up, and a two-socket node and the 4096x4096 grid the maintainers run have not been measured.
 
-New to the code? [docs/how-it-got-faster.md](docs/how-it-got-faster.md) explains in plain words what made it faster and why the results stay the same.
+- New to the code? [docs/how-it-got-faster.md](docs/how-it-got-faster.md) explains in plain words what made it faster and why the results stay the same.
+- The fork's documentation starts at [docs/README.md](docs/README.md), in reading order for a maintainer: how the code is organised, the design notes, every difference from upstream, the benchmarks and the open questions.
+- Before changing the code, read [CONTRIBUTING.md](CONTRIBUTING.md): how to test a change, show that it gives the same bits, and time it.
+
+`doc/` is upstream's Sphinx and Doxygen tree, which does not describe the classes this fork added; `docs/` is this fork's documentation.
 
 cRacklet is a C++ boundary integral library based on a spectral formulation of the dynamic wave
 equations in two semi-infinite linearly elastic solids. Its implementation is specially tailored
@@ -94,6 +98,9 @@ You need to activate the test options with cMake (`CRACKLET_TESTS`). Go inside `
 ## Documentation
 
 Online documentation is available at https://cracklet.gitlab.io/cracklet/ .
+It describes upstream cRacklet, as does the `doc/` directory, and not the
+classes this fork added; the fork's documentation is in `docs/`, starting at
+[docs/README.md](docs/README.md).
 
 You can generate the documentation locally using sphinx and doxygen. You first have to activate the option `CRACKLET_DOCUMENTATION` with cmake. Then go inside `build/` and run
 
