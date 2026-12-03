@@ -51,32 +51,33 @@
 /* -------------------------------------------------------------------------- */
 namespace {
 
-/* When the stages of the time step run on the threads of a parallel region:
-   the loops over the interface points follow the rule of the interface laws
-   (point_threads.hh), and the transforms of the two sides run side by side
-   with serial FFT plans from 4096 points, on two or three threads too.
+/* Which stages of the time step run on threads: docs/design/threading.md.
 
-   Measured for #19 (16-core AMD EPYC Milan, GCC 13.3, 3D asperity case):
-   with the cohesive law on threads, the serial displacement update took
-   0.20 ms per step at 256x64 points on 16 threads instead of 0.07 ms on one
-   thread, and the four serial transforms 1.1 ms instead of 0.45 ms. The
-   transforms side by side took the step at 256x64 from 1.42 to 0.92 ms on
-   16 threads and from 1.99 to 1.48 ms on 4. On two threads at 4096 points,
-   with the rest of the step serial, the step took 0.54 ms instead of 0.57
-   by default and 0.53 ms instead of 0.56 with passive waiting. */
+   The loops over the interface points of this file use point_loop_threshold,
+   which CohesiveLaw uses too: with that law, either every point loop of the
+   step runs on threads or none does, and each thread finds in its cache the
+   points it wrote in the loop before (#one-rule-for-the-point-loops).
+   CohesiveLawViscoelastic and RateAndStateLaw have thresholds of their own.
+
+   The transforms of the two sides run side by side, one on each of two
+   threads, from 4096 points. On four threads or more, when idle threads
+   sleep, they also need 512 points per thread, as the point loops do
+   (#thresholds). From 4096 points, running them side by side takes time off
+   the step already on two threads (#measured-transforms-and-serial-loops). */
 using cRacklet::ThreadThreshold;
 using cRacklet::internal::pointBlockOfThisThread;
 using cRacklet::internal::useThreads;
 
-// The loops over the interface points follow the rule of the interface laws
+// The loops over the interface points
 constexpr ThreadThreshold points_threshold = cRacklet::point_loop_threshold;
 // The transforms of both sides at the same time, one on each of two threads
 constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
 
 // True when the FFTs of the top and bottom profiles (n_points points each)
-// should run at the same time, one on each of two threads. Only for serial
-// plans: a multi-threaded plan already uses all the threads, and run inside a
-// parallel region it would get only one (see CrackProfile::getFFTThreads).
+// should run at the same time, one on each of two threads. Only when each
+// side's transform runs on one thread (getFFTThreads() == 1): a transform that
+// splits its blocks over the threads would get one thread inside a parallel
+// region.
 bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & bot,
                                 UInt n_points) {
   return top.getFFTThreads() == 1 && bot.getFFTThreads() == 1 &&
@@ -640,8 +641,8 @@ void SpectralModel::fftOnDisplacements() {
   if (transformSidesConcurrently(displacements[0], displacements[1], total_n_ele)) {
     // A full team, although only two threads work: GCC's OpenMP runtime ends
     // the threads that a smaller team leaves out and starts new ones for the
-    // next full team (num_threads(2) here made the convolution push after it
-    // 0.6 ms slower per step on 16 threads).
+    // next full team, which slows down the convolution push after this loop
+    // (docs/design/threading.md#measured-full-team).
 #pragma omp parallel for schedule(static)
     for (UInt side = 0; side < 2; ++side)
       displacements[side].stridedFFT(spectra[side], dim);
@@ -821,7 +822,7 @@ void SpectralModel::computeStress() {
   };
 
   const bool parallel_points = useThreads(total_n_ele, points_threshold);
-  // false for multi-threaded plans
+  // false when a side's transform splits its blocks over the threads
   const bool sides_concurrently =
     transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
 
@@ -863,8 +864,8 @@ void SpectralModel::computeStress() {
   else
     computeSpectra(0, nb_modes);
 
-  // Called outside a parallel region, so that multi-threaded transforms get
-  // their threads
+  // Called outside a parallel region, so that a transform that splits its
+  // blocks over the threads gets them
   for (UInt side = 0; side < 2; ++side)
     transformSide(side);
 
@@ -880,10 +881,9 @@ void SpectralModel::increaseTimeStep() {
    computeJumpFieldsOfPoints(*displ_jump, begin, end);
    computeJumpFieldsOfPoints(*veloc_jump, begin, end);
  });
- // The energy integrators stay serial: run one per thread at the end of the
- // region above, they saved 0.04 ms per step at 256x64 on 16 threads but
- // cost 0.05 ms when idle threads sleep (OMP_WAIT_POLICY=passive), the price
- // of one more barrier.
+ // The energy integrators stay serial: on threads they need one more
+ // barrier, which costs more than they save when idle threads sleep
+ // (docs/design/threading.md#measured-energy-integrators).
  computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
  ++it;
 
