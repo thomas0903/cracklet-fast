@@ -131,9 +131,7 @@ if(CRACKLET_MULTI_THREADED)
 endif()
 
 if(CRACKLET_SINGLE_PRECISION_HISTORY)
-  # PUBLIC so that the unit tests, which include the engine's private header,
-  # see the same storage type as the library
-  target_compile_definitions(cRacklet PUBLIC CRACKLET_SINGLE_PRECISION_HISTORY)
+  target_compile_definitions(cRacklet PRIVATE CRACKLET_SINGLE_PRECISION_HISTORY)
 endif()
 
 #target_include_directories(cRacklet

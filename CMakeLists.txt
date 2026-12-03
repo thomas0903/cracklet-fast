@@ -115,10 +115,10 @@ include(cRackletTools)
 # Storage of the convolution history
 #===============================================================================
 option(CRACKLET_SINGLE_PRECISION_HISTORY
-  "Store the history of the convolutions in single precision: about 0.58 of the memory, results within about 1e-6 of the default build"
+  "Store the convolution history in single precision (less memory, results within about 1e-6)"
   OFF)
 if(CRACKLET_SINGLE_PRECISION_HISTORY)
-  message(STATUS "cRacklet: the convolution history is stored in single precision; homogeneous slip-weakening runs may flag broken points as in contact (crack state 3) unless the normal load is exactly zero")
+  message(STATUS "cRacklet: convolution history in single precision; with identical materials and a cohesive law, crack states can differ unless the normal load is exactly zero")
 endif()
 
 #===============================================================================
