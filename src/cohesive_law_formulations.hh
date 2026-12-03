@@ -32,38 +32,10 @@
 #include "cRacklet_common.hh"
 #include <vector>
 #include <algorithm>
-#include <type_traits>
-#include <typeinfo>
-
-/* -------------------------------------------------------------------------- */
-/** Per-point fields of a cohesive interface, each an array of n_points values,
-    as passed to CohesiveFormulation::updateInterfaceStrength */
-struct CohesiveFields {
-  UInt n_points;
-  const Real * nor_op;
-  const Real * shr_op;
-  Real * nor_str;
-  Real * shr_str;
-  UInt * ind_crack;
-  const Real * crit_nor_op;
-  const Real * crit_shr_op;
-  const Real * max_nor_str;
-  const Real * max_shr_str;
-  const Real * res_nor_str;
-  const Real * res_shr_str;
-};
 
 /* -------------------------------------------------------------------------- */
 struct CohesiveFormulation {
   virtual ~CohesiveFormulation() = default;
-  /** Update strength and crack index of every interface point. A point that
-      has not opened and is not broken keeps its maximum strength; every other
-      point is updated by updateStrengthAndIdCrack. The built-in formulations
-      override this method so that the loop over points makes no virtual call
-      per point.
-      @param fields : the interface fields to read and update
-  */
-  virtual void updateInterfaceStrength(const CohesiveFields & fields);
   /** Update the state of the interface (normal and shear strength and ind_crack) based on the chosen formulation
       @param &nor_str : (Real) reference to the current normal strength
       @param &shr_str : (Real) reference to the current shear strength
@@ -114,51 +86,6 @@ struct CohesiveFormulation {
 };
 
 /* -------------------------------------------------------------------------- */
-/** Loop of CohesiveFormulation::updateInterfaceStrength. When the object is
-    exactly a Formulation, the qualified call to its per-point method makes no
-    virtual lookup and can be inlined; a derived class of a user gets the
-    virtual call. */
-template <class Formulation>
-inline void updateCohesivePoints(Formulation & formulation, const CohesiveFields & f) {
-
-  constexpr bool is_base = std::is_same<Formulation, CohesiveFormulation>::value;
-  if (!is_base && typeid(formulation) != typeid(Formulation)) {
-    updateCohesivePoints<CohesiveFormulation>(formulation, f);
-    return;
-  }
-
-  for (UInt i = 0; i < f.n_points; ++i) {
-
-    if ((f.nor_op[i]==0)&&(f.shr_op[i]==0)&&(f.ind_crack[i]!=2)){
-
-      f.nor_str[i] = f.max_nor_str[i];
-      f.shr_str[i] = f.max_shr_str[i];
-    }
-
-    else {
-      Real & nor_str = f.nor_str[i];
-      Real & shr_str = f.shr_str[i];
-      UInt & ind_crack = f.ind_crack[i];
-      if constexpr (is_base)
-        formulation.updateStrengthAndIdCrack(nor_str, shr_str, f.nor_op[i], f.shr_op[i],
-                                             ind_crack, f.crit_nor_op[i], f.crit_shr_op[i],
-                                             f.max_nor_str[i], f.max_shr_str[i],
-                                             f.res_nor_str[i], f.res_shr_str[i]);
-      else
-        formulation.Formulation::updateStrengthAndIdCrack(nor_str, shr_str, f.nor_op[i], f.shr_op[i],
-                                                          ind_crack, f.crit_nor_op[i], f.crit_shr_op[i],
-                                                          f.max_nor_str[i], f.max_shr_str[i],
-                                                          f.res_nor_str[i], f.res_shr_str[i]);
-    }
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-inline void CohesiveFormulation::updateInterfaceStrength(const CohesiveFields & fields) {
-  updateCohesivePoints(*this, fields);
-}
-
-/* -------------------------------------------------------------------------- */
 
 struct RegularCohesiveFormulation : public CohesiveFormulation {
 public:
@@ -183,10 +110,6 @@ public:
       shr_str = max_shr_str - (max_shr_str-res_shr_str)*aux;
       ind_crack = 1;
     }
-  }
-
-  void updateInterfaceStrength(const CohesiveFields & fields) override {
-    updateCohesivePoints(*this, fields);
   }
 };
 
@@ -242,10 +165,6 @@ public:
       ind_crack = 1;
     }
   }
-
-  void updateInterfaceStrength(const CohesiveFields & fields) override {
-    updateCohesivePoints(*this, fields);
-  }
 };    
 
 
@@ -291,10 +210,6 @@ public:
         ind_crack = 1;
       }
     }
-  }
-
-  void updateInterfaceStrength(const CohesiveFields & fields) override {
-    updateCohesivePoints(*this, fields);
   }
 };    
   
@@ -361,10 +276,6 @@ public:
       }
     }    
   }
-
-  void updateInterfaceStrength(const CohesiveFields & fields) override {
-    updateCohesivePoints(*this, fields);
-  }
   
 };    
 
@@ -394,10 +305,6 @@ public:
       shr_str = (max_shr_str-res_shr_str)*std::exp(-aux*2)+res_shr_str;
     }
   }  
-
-  void updateInterfaceStrength(const CohesiveFields & fields) override {
-    updateCohesivePoints(*this, fields);
-  }
 };
     
 /* -------------------------------------------------------------------------- */

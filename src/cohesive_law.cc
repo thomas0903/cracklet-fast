@@ -296,25 +296,29 @@ void CohesiveLaw::updateCohesiveLaw() {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
-					 const CrackProfile & nor_opening,
-					 const CrackProfile & shr_opening) {
+					 const CrackProfile & nor_opening_profile,
+					 const CrackProfile & shr_opening_profile) {
 
-  // The fields of the points [begin, end) seen as arrays of their own
-  CohesiveFields fields;
-  fields.n_points = end - begin;
-  fields.nor_op = &nor_opening[0] + begin;
-  fields.shr_op = &shr_opening[0] + begin;
-  fields.nor_str = nor_strength.data() + begin;
-  fields.shr_str = shr_strength.data() + begin;
-  fields.ind_crack = ind_crack.data() + begin;
-  fields.crit_nor_op = crit_nor_opening.data() + begin;
-  fields.crit_shr_op = crit_shr_opening.data() + begin;
-  fields.max_nor_str = max_nor_strength.data() + begin;
-  fields.max_shr_str = max_shr_strength.data() + begin;
-  fields.res_nor_str = res_nor_strength.data() + begin;
-  fields.res_shr_str = res_shr_strength.data() + begin;
-  
-  formulation->updateInterfaceStrength(fields);
+  const CrackProfile * nor_opening = &nor_opening_profile;
+  const CrackProfile * shr_opening = &shr_opening_profile;
+
+  for (UInt i = begin; i < end; ++i) {
+    
+    if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
+      
+      nor_strength[i] = max_nor_strength[i];
+      shr_strength[i] = max_shr_strength[i];
+    }
+    
+    else {
+      formulation->updateStrengthAndIdCrack(nor_strength[i], shr_strength[i],
+					    (*nor_opening)[i], (*shr_opening)[i],
+					    ind_crack[i],
+					    crit_nor_opening[i], crit_shr_opening[i], 
+					    max_nor_strength[i], max_shr_strength[i], 
+					    res_nor_strength[i], res_shr_strength[i]);
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */
