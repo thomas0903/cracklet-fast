@@ -30,7 +30,7 @@ checks of the first audit.
 | Restart files | Same format, readable in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. Byte-identical up to #12; since #16 the values differ from upstream at roundoff level. Short or unwritable files are now errors. |
 | Output files | Same formats for every dumper kind, text and binary. Byte-identical up to #12; since #16 the values differ at roundoff level, while the printed output of the upstream tests is unchanged. On some grid sizes (49 points, 98, 103, ...) a points dumper writes values upstream dropped (#61). |
 | Results | Equal to upstream's up to roundoff (about 1e-12 of the field scale after 20 000 steps), independent of the number of threads, dependent at roundoff level on whether the x86 CPU has AVX2. |
-| Memory and speed | Less memory and time than upstream in every case. Since [#67](https://github.com/thomas0903/cracklet-fast/pull/67) a model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, as homogeneous rate-and-state models always do: about half the memory of `main` and a quarter less time per step, with the same results and files. Cohesive models build their bottom engine at the first time step instead of in `initModel`. |
+| Memory and speed | Less memory and time than upstream in every case. Since [#67](https://github.com/thomas0903/cracklet-fast/pull/67) a model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, as homogeneous rate-and-state models always do: about half the memory of `main` and 15 to 27% less time per step in 3D, with the same results and files. Cohesive models build their bottom engine at the first time step instead of in `initModel`. |
 | Upstream tests | All 28 upstream tests pass against the fork, with upstream's test sources unchanged. |
 | Upstream examples | All compile against the fork except `examples/003_3d_asperity/single_asp_3d.cc` in an OpenMP build, the one source incompatibility we found. Every example that finishes writes identical files with both. |
 
@@ -1197,7 +1197,7 @@ is, bit for bit, the mirror image of the top one (displacements along the
 interface with the opposite sign, the normal displacement the same). The rate
 and state law keeps it so for the whole run, so a homogeneous rate-and-state
 model uses about half the memory of `main` (0.54 at 256x256, 512x512 and
-1024x1024 in 3D) and takes about a quarter less time per step. What a user can observe
+1024x1024 in 3D) and takes 15 to 27% less time per step in 3D. What a user can observe
 besides memory and speed:
 - Models with a cohesive law, and any program whose two sides stop being
   mirror images, get their bottom engine at the first push where they stop,
