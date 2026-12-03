@@ -148,6 +148,73 @@ void CohesiveLaw::restart(bool pausing, UInt nele_2d) {
 }
 
 /* -------------------------------------------------------------------------- */
+// How to extend the cohesive law
+//
+// updateInterfaceConditions updates the strength of the points through the
+// formulation, then their velocities and tractions, calling the contact law at
+// the points where the interface is closed. It takes one of two paths.
+//
+// Fast path: the points are split into blocks, one per thread, and each thread
+// runs updateStrengthOfPoints and then computeVelocitiesOfPoints on its block.
+// updateCohesiveLaw and computeVelocities are not called. It is taken when
+// canUpdatePointsConcurrently is true and the interface has at least the
+// number of points pointLoopThreshold gives for the team.
+// canUpdatePointsConcurrently compares exact types (typeid, so a derived class
+// never counts as built-in):
+//   - CohesiveLaw: the law is exactly CohesiveLaw, the formulation exactly
+//     RegularCohesiveFormulation, RestrengtheningCohesiveFormulation,
+//     DualCohesiveFormulation, MultiCohesiveFormulation or
+//     ExponentialCohesiveFormulation, and the contact law none, CoulombLaw or
+//     RegularizedCoulombLaw (see hasBuiltInContactLaw).
+//   - CohesiveLawViscoelastic: the law is exactly CohesiveLawViscoelastic and
+//     the contact law none or one of those two. The list of formulations does
+//     not apply: this law uses its visco_formulation, which only its
+//     init*Formulation methods set, always to a built-in type, so its
+//     canUpdatePointsConcurrently does not check it.
+// The code on this path reads and writes only the fields of its own point (and
+// its per-point history), so the order of the points does not matter. A new
+// built-in formulation must be added to the typeid list in
+// CohesiveLaw::canUpdatePointsConcurrently; otherwise every law that uses it
+// silently runs on one thread.
+//
+// A new formulation derives from CohesiveFormulation and overrides
+// updateStrengthAndIdCrack, which updates one point. It is called for every
+// point that has opened or is broken; the other points keep their maximum
+// strength. A formulation may also override updateInterfaceStrength, which
+// updates a block of points, to avoid a virtual call per point: the built-in
+// formulations implement it with updateCohesivePoints(*this, fields).
+//
+// Serial path: every other case, including a fast-path law below the
+// threshold. A law, formulation or contact law of a user type, even a derived
+// class that changes nothing, always takes it. It runs on the calling thread:
+// updateCohesiveLaw over all points, then computeVelocities over all points.
+//   - The formulation is called for the points in index order. At point i the
+//     strengths and crack indices of the points before i are of this step,
+//     those of the points after i of the previous step; velocities and
+//     tractions are all of the previous step.
+//   - With no contact law or a built-in one, computeVelocities runs the fused
+//     loop of computeVelocitiesOfPoints in memory order (x index fastest), as
+//     on the fast path: these contact laws read only their own point.
+//   - With a contact law of any other type (a class derived from CoulombLaw
+//     included), computeVelocities makes upstream's two passes: it first sets
+//     the velocities of every point to those of a stuck interface, then visits
+//     the points with the x index in the outer loop and the z index in the
+//     inner loop. At the call for point i the contact law sees
+//       - at every point, the strength of this step;
+//       - at the points already visited, the final velocities, tractions,
+//         frictional strength and crack index of this step;
+//       - at the other points, the stuck velocities of this step, the
+//         tractions and frictional strength they had after their last visit,
+//         and the crack index set by this step's strength update (3 is set
+//         only when a point is visited);
+//       - at point i itself, the final normal velocities and normal traction,
+//         the stuck shear velocities, and the shear tractions, frictional
+//         strength and crack index from before the visit.
+//     If the contact law writes the velocities or the dynamic stresses of a
+//     point not yet visited, the visit computes that point's stuck velocities
+//     again from the stresses, so a written velocity is lost and a written
+//     stress is used (see computeVelocities).
+/* -------------------------------------------------------------------------- */
 void CohesiveLaw::updateInterfaceConditions() {
 
   UInt n_points = n_ele[0]*n_ele[1];
@@ -255,60 +322,65 @@ void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
   fields.res_shr_str = res_shr_strength.data() + begin;
   
   formulation->updateInterfaceStrength(fields);
-  
-  
-  /*
-  CrackProfile * shr_opening = datas[_shear_displacement_jumps];
-  CrackProfile * nor_opening = datas[_normal_displacement_jumps];
-
-  UInt n_ele = max_nor_strength.size();
-  Real aux;
-
-  for (UInt i = 0; i < n_ele; ++i) {     
-
-    if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
-
-      nor_strength[i] = max_nor_strength[i];
-      shr_strength[i] = max_shr_strength[i];
-    }
-    
-    else {
-      
-      aux = sqrt(((*nor_opening)[i]/crit_nor_opening[i])*((*nor_opening)[i]/crit_nor_opening[i])+
-		 ((*shr_opening)[i]/crit_shr_opening[i])*((*shr_opening)[i]/crit_shr_opening[i]));
-      
-      if ((aux>=1)||(nor_strength[i]==res_nor_strength[i])||(shr_strength[i]==res_shr_strength[i])) {
-	
-	bool in_contact = ((nor_strength[i] == res_nor_strength[i])&&(cRacklet::is_negative((*nor_opening)[i])));
-	// the case of contact is handled by the associated ContactLaw
-	
-	if (!in_contact) { 
-	
-	  ind_crack[i] = 2;
-	  nor_strength[i] = res_nor_strength[i];
-	  shr_strength[i] = res_shr_strength[i];
-	}
-      }
-
-      else {
-	ind_crack[i] = 1;
-	nor_strength[i] = max_nor_strength[i] - (max_nor_strength[i]-res_nor_strength[i])*aux;
-	shr_strength[i] = max_shr_strength[i] - (max_shr_strength[i]-res_shr_strength[i])*aux;
-
-      }
-    }
-    
-  }    
-  */
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocities(){
-  computeVelocitiesOfPoints(0, n_ele[0]*n_ele[1]);
+
+  const UInt nx = n_ele[0];
+  const UInt nz = n_ele[1];
+
+  // Without a contact law, or with a built-in one, a point needs only its own
+  // fields: the fused loop sets the stuck velocities of each point just before
+  // it uses them.
+  if (hasBuiltInContactLaw()) {
+    computeVelocitiesOfPoints(0, nx*nz);
+    return;
+  }
+
+  // A contact law written by a user may read the velocities of other points.
+  // Keep upstream's order for it: first the stuck velocities of every point,
+  // then the points one by one, x index in the outer loop. At each call the
+  // contact law then finds, at every other point, the velocities of this time
+  // step: final if the point has been visited, stuck if not.
+  CrackProfile & top_stress = *stresses[0];
+  CrackProfile & bot_stress = *stresses[1];
+  CrackProfile & top_velo = *velocities[0];
+  CrackProfile & bot_velo = *velocities[1];
+  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]);
+  Real normal_correction = 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste);
+
+  for (UInt i = 0; i < nx*nz; ++i) {
+    for (UInt d = 0; d < dim; ++d) {
+      Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
+      if (d == 1)
+        velo *= normal_correction;
+      top_velo[i*dim+d] = velo;
+      bot_velo[i*dim+d] = velo;
+    }
+  }
+
+  // computeVelocitiesOfPoints sets the stuck velocities of the point again
+  // and then computes its final velocities. The stuck velocities are those of
+  // the first pass unless the contact law wrote the velocities or the dynamic
+  // stresses of the point at an earlier call: a written velocity is then
+  // overwritten, and a written stress gives other stuck velocities. Upstream
+  // kept a written velocity in the components where the point stayed stuck.
+  for (UInt ix = 0; ix < nx; ++ix)
+    for (UInt iz = 0; iz < nz; ++iz) {
+      UInt i = ix + iz*nx;
+      computeVelocitiesOfPoints(i, i+1);
+    }
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocitiesOfPoints(UInt begin, UInt end){
+
+  // This loop is repeated, on purpose, in
+  // CohesiveLawViscoelastic::computeVelocitiesOfPoints. The per-point methods it calls
+  // (computeIndepNormalVelocities, computeShearVelocities and those they call)
+  // are non-virtual inline members that each class defines for itself, and
+  // they must stay inlined in the loop. A fix to one copy belongs in the other.
 
   CrackProfile & top_stress = *stresses[0];
   CrackProfile & bot_stress = *stresses[1];

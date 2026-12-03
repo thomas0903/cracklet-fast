@@ -59,9 +59,23 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
   /// Compute the frictionnal strength with the normal compressive stress
-  /// Called at most once per time step for each interface point i in contact.
-  /// The order in which points are visited is not specified: history must be
-  /// stored per point (indexed by i), as RegularizedCoulombLaw does.
+  /// Called for each interface point i in contact, once per call of
+  /// CohesiveLaw::updateInterfaceConditions and once from
+  /// initInterfaceConditions: the call from initInterfaceConditions and the
+  /// call of the first time step both have it = 0.
+  /// A contact law of a user type (any type other than exactly CoulombLaw or
+  /// RegularizedCoulombLaw) is called on one thread, for the points with the x
+  /// index in the outer loop and the z index in the inner loop, as upstream
+  /// did. Before the first call every point holds the strengths and the stuck
+  /// velocities of this step; at the call for point i, the points already
+  /// visited hold their final velocities and tractions of this step. The visit
+  /// of a point computes its stuck velocities again from its stresses: a write
+  /// to the velocities of a point not yet visited is lost, and a write to its
+  /// dynamic stresses changes them. See the comment above
+  /// CohesiveLaw::updateInterfaceConditions for the full list.
+  /// The built-in laws may be called in another order and from several
+  /// threads; they read only their own point.
+  /// Store history per point (indexed by i), as RegularizedCoulombLaw does.
   virtual void computeFricStrength(Real & norm_comp_stress, Real & strength, UInt i, UInt it) = 0;
   /// Method used in restart framework in case of history dependant contact law
   /// pausing=true->generate restart files | pausing=false->restart simulation from existing files
