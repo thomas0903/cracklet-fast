@@ -32,7 +32,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "rate_and_state_law.hh"
-#include "point_threads_internal.hh"
+#include "point_threads.hh"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -50,14 +50,10 @@ constexpr UInt MAX_NEWTON_ITERATIONS = 100000; // Convergence iteration limit
 constexpr UInt MAX_LOCAL_REFINEMENT_DEPTH = 5;
 constexpr UInt MAX_INTERFACE_REFINEMENT_DEPTH = 8;
 
-// When the element loops run on threads: from 1024 elements on a team of two
-// or three threads, from 256 elements on four threads or more, and with 64
-// elements per thread when idle threads sleep. An element costs about 100 ns
-// (Newton iterations), ten times a point of a cohesive law, so threads pay off
-// on much smaller interfaces than in the other point loops. The measurements
-// and how to retune: docs/design/threading.md#thresholds and
-// docs/design/threading.md#measured-rate-and-state-law.
-constexpr cRacklet::ThreadThreshold element_loop_threshold = {1024, 256, 64};
+// Smallest interface on which the element loops run on threads. An element
+// costs about ten times a point of a cohesive law (Newton iterations), so
+// threads pay off on much smaller interfaces than in the other point loops.
+constexpr UInt element_loop_threshold = 256;
 
 // The Newton step on the slip rate, with its sign, limited to a fraction of
 // the slip rate so that an iteration cannot overshoot

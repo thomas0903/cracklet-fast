@@ -79,8 +79,8 @@ protected:
   bool canUpdatePointsConcurrently() const override;
   /** A point of this law costs about 20 times a point of CohesiveLaw
       (Newton iterations of the viscoelastic strength), so its loops pay off
-      on threads from 512 points (docs/design/threading.md) */
-  cRacklet::ThreadThreshold pointLoopThreshold() const override;
+      on threads on smaller interfaces */
+  UInt pointLoopThreshold() const override;
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */
