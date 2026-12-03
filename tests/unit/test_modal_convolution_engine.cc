@@ -666,7 +666,8 @@ std::vector<std::vector<Real>> runZeroed(const ModeSet & modes, const ZeroedSpec
     engine.push(data(generator, modes.size(), p).data());
     outputs.push_back(allOutputs(engine));
     if (flags)
-      flags->push_back({engine.inputIsZero(0), engine.inputIsZero(1), engine.inputIsZero(2)});
+      flags->push_back({engine.inputIsZero(Engine::_uL), engine.inputIsZero(Engine::_u2),
+                        engine.inputIsZero(Engine::_uT)});
   }
   return outputs;
 }
@@ -747,7 +748,7 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartBitwise) {
       Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
       restarted.readRestart(file);
       // u3 is zero in the history until a nonzero sample has been pushed
-      EXPECT_EQ(restarted.inputIsZero(2), pause <= turn_on) << "pause " << pause;
+      EXPECT_EQ(restarted.inputIsZero(Engine::_uT), pause <= turn_on) << "pause " << pause;
       if (pause > 0)
         EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
       for (UInt p = pause; p < pause + nb_continued; ++p) {
@@ -829,10 +830,10 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartScan) {
       }
       Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
       restarted.readRestart(file);
-      EXPECT_EQ(restarted.inputIsZero(2), history.zero_after)
+      EXPECT_EQ(restarted.inputIsZero(Engine::_uT), history.zero_after)
           << history.name << ", " << threads << " threads";
-      EXPECT_FALSE(restarted.inputIsZero(0)) << history.name;
-      EXPECT_FALSE(restarted.inputIsZero(1)) << history.name;
+      EXPECT_FALSE(restarted.inputIsZero(Engine::_uL)) << history.name;
+      EXPECT_FALSE(restarted.inputIsZero(Engine::_u2)) << history.name;
       for (UInt p = pause; p < pause + nb_continued; ++p) {
         restarted.push(spectra[p].data());
         ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))

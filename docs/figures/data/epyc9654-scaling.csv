@@ -1,0 +1,11 @@
+threads,binding,run,fork_wall_s,fork_time_loop_s
+1,none,timed,441.2,326.44
+2,none,timed,258.13,182.81
+4,none,timed,142.43,97.88
+8,none,timed,90.59,60.4
+16,none,timed,55.52,37.23
+32,none,timed,45.02,27.87
+32,close,timed,40.75,24.5
+48,close,timed,37.4,22.94
+64,close,timed,50.7,35.81
+64,close,profiled,33.19,17.72
