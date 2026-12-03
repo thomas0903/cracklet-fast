@@ -122,7 +122,8 @@ private:
   // Write size values read from values with the stride of the dumper
   void writeText(const Real * values, UInt size);
   void writeText(const UInt * values, UInt size);
-  void writeBinary(const char * values, std::size_t value_size, UInt size);
+  void writeBinary(const Real * values, UInt size);
+  void writeBinary(const UInt * values, UInt size);
   
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */

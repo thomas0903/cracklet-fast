@@ -65,8 +65,19 @@ char * formatValue(char * out, Real value) {
   return out + std::snprintf(out, max_value_chars, "%.9e", value);
 }
 
+// Writes value as a stream prints an unsigned integer. A digit loop: for the
+// small numbers of crack ids it is faster than std::to_chars of libstdc++.
 char * formatValue(char * out, UInt value) {
-  return std::to_chars(out, out + max_value_chars, value).ptr;
+
+  char reversed_digits[16];
+  UInt nb_digits = 0;
+  do {
+    reversed_digits[nb_digits++] = (char)('0' + value % 10);
+    value /= 10;
+  } while (value != 0);
+  while (nb_digits > 0)
+    *out++ = reversed_digits[--nb_digits];
+  return out;
 }
 
 // True if stream, set to std::scientific and precision 9, prints numbers as
@@ -86,23 +97,8 @@ bool streamMatchesFormatValue(const std::ostream & stream) {
   return same_format;
 }
 
-// Writes to file the bytes that put(i, position) stores at position, at most
-// max_bytes of them, for i = 0 to size-1
-template<class Put>
-void writeBuffered(std::ofstream & file, UInt size, std::size_t max_bytes, Put put) {
-
-  char buffer[buffer_size];
-  char * end = buffer;
-  for (UInt i = 0; i < size; ++i) {
-    if ((std::size_t)(buffer + buffer_size - end) < max_bytes) {
-      file.write(buffer, end - buffer);
-      end = buffer;
-    }
-    end = put(i, end);
-  }
-  file.write(buffer, end - buffer);
-}
-
+// Writes the values as `file << value << " "` does after file has been set
+// to std::scientific and precision 9
 template<class Value>
 void writeValues(std::ofstream & file, const Value * values, UInt size, UInt stride) {
 
@@ -112,11 +108,37 @@ void writeValues(std::ofstream & file, const Value * values, UInt size, UInt str
       file << values[i*stride] << " ";
     return;
   }
-  writeBuffered(file, size, max_value_chars + 1, [&](UInt i, char * out) {
-    out = formatValue(out, values[i*stride]);
-    *out = ' ';
-    return out + 1;
-  });
+  char buffer[buffer_size];
+  char * end = buffer;
+  for (UInt i = 0; i < size; ++i) {
+    if ((std::size_t)(buffer + buffer_size - end) < max_value_chars + 1) {
+      file.write(buffer, end - buffer);
+      end = buffer;
+    }
+    end = formatValue(end, values[i*stride]);
+    *end++ = ' ';
+  }
+  file.write(buffer, end - buffer);
+}
+
+template<class Value>
+void writeBytes(std::ofstream & file, const Value * values, UInt size, UInt stride) {
+
+  if (stride == 1) {
+    file.write((const char*)values, (std::size_t)size*sizeof(Value));
+    return;
+  }
+  const UInt buffer_length = buffer_size/sizeof(Value);
+  Value buffer[buffer_length];
+  UInt nb_buffered = 0;
+  for (UInt i = 0; i < size; ++i) {
+    buffer[nb_buffered++] = values[i*stride];
+    if (nb_buffered == buffer_length) {
+      file.write((const char*)buffer, sizeof(buffer));
+      nb_buffered = 0;
+    }
+  }
+  file.write((const char*)buffer, nb_buffered*sizeof(Value));
 }
 
 }
@@ -132,16 +154,13 @@ void Dumper::writeText(const UInt * values, UInt size) {
 }
 
 /* -------------------------------------------------------------------------- */
-void Dumper::writeBinary(const char * values, std::size_t value_size, UInt size) {
+void Dumper::writeBinary(const Real * values, UInt size) {
+  writeBytes(file, values, size, stride);
+}
 
-  if (stride == 1) {
-    file.write(values, size*value_size);
-    return;
-  }
-  writeBuffered(file, size, value_size, [&](UInt i, char * out) {
-    std::memcpy(out, values + (std::size_t)(i*stride)*value_size, value_size);
-    return out + value_size;
-  });
+/* -------------------------------------------------------------------------- */
+void Dumper::writeBinary(const UInt * values, UInt size) {
+  writeBytes(file, values, size, stride);
 }
 
 /* -------------------------------------------------------------------------- */
