@@ -38,15 +38,13 @@ CRACKLET_SWEEP_ATTRIBUTES in src/modal_convolution_engine.cc) and sets the
 compile definition that selects them on <target>, and the -fopenmp-simd flag
 on <source>, the file that holds the sweep. On x86-64 ELF systems:
 target_clones for baseline x86-64 and x86-64-v3 if the compiler and the
-linker accept them (GCC 12 and newer, clang), else two versions for the
-baseline and for AVX2 with FMA (GCC 11, which has no dispatcher for
-arch=x86-64-v3), else the baseline only. Elsewhere the sweep is compiled once.
+linker accept them (GCC 12 and newer, clang), else the baseline only.
+Elsewhere the sweep is compiled once.
 The configure output says which versions are built.
 
 The option CRACKLET_SWEEP_VERSIONS=OFF builds the baseline sweep only, which
-gives the same bits on every x86-64 machine. Setting the probe results
-CRACKLET_HAVE_TARGET_CLONES=OFF and CRACKLET_HAVE_SWEEP_AVX2_FMA=OFF has the
-same effect and keeps working.
+gives the same bits on every x86-64 machine. Setting the probe result
+CRACKLET_HAVE_TARGET_CLONES=OFF has the same effect and keeps working.
 #]=]
 
 include(CheckCXXSourceCompiles)
@@ -80,8 +78,8 @@ function(_cracklet_thread_sanitizer_requested target result)
   endif()
 endfunction()
 
-# Each probe compiles and links a small function in the form the sweep uses.
-# The results are cached; the second probe runs only if the first fails.
+# The probe compiles and links a small function in the form the sweep uses.
+# The result is cached.
 function(_cracklet_probe_sweep_versions)
   check_cxx_source_compiles("
 #if !defined(__x86_64__) || !defined(__ELF__)
@@ -91,19 +89,6 @@ __attribute__((target_clones(\"default\", \"arch=x86-64-v3\")))
 double cracklet_probe(const double * x, int n) { double s = 0; for (int i = 0; i < n; ++i) s += x[i]; return s; }
 int main() { double x[4] = {1, 2, 3, 4}; return cracklet_probe(x, 4) == 10. ? 0 : 1; }
 " CRACKLET_HAVE_TARGET_CLONES)
-  if(NOT CRACKLET_HAVE_TARGET_CLONES)
-    check_cxx_source_compiles("
-#if !defined(__x86_64__) || !defined(__ELF__)
-#error only on x86-64 ELF systems
-#endif
-namespace {
-__attribute__((always_inline)) inline double body(const double * x, int n) { double s = 0; for (int i = 0; i < n; ++i) s += x[i]; return s; }
-__attribute__((target(\"default\"))) double cracklet_probe(const double * x, int n) { return body(x, n); }
-__attribute__((target(\"avx2,fma\"))) double cracklet_probe(const double * x, int n) { return body(x, n); }
-}
-int main() { double x[4] = {1, 2, 3, 4}; return cracklet_probe(x, 4) == 10. ? 0 : 1; }
-" CRACKLET_HAVE_SWEEP_AVX2_FMA)
-  endif()
 endfunction()
 
 function(cracklet_configure_sweep_versions target source)
@@ -117,9 +102,6 @@ function(cracklet_configure_sweep_versions target source)
     elseif(CRACKLET_HAVE_TARGET_CLONES)
       target_compile_definitions(${target} PRIVATE CRACKLET_SWEEP_TARGET_CLONES)
       message(STATUS "cRacklet: convolution sweep built for baseline x86-64 and x86-64-v3 (target_clones)")
-    elseif(CRACKLET_HAVE_SWEEP_AVX2_FMA)
-      target_compile_definitions(${target} PRIVATE CRACKLET_SWEEP_AVX2_FMA)
-      message(STATUS "cRacklet: convolution sweep built for baseline x86-64 and AVX2 with FMA (target versions)")
     elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
       message(NOTICE "cRacklet: note: the AVX2 version of the convolution sweep is not built with this compiler or configuration (${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}): the sweep runs the baseline x86-64 code on every machine, about 8% slower at 16 threads and more at one thread.")
     else()
