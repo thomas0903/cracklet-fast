@@ -45,8 +45,9 @@ void PointsDumper::dump() {
 
   for (UInt f = 0; f < nb_fields; ++f) {
     forFieldData(fields[f], [&](const auto & data) {
-      // Number of values per point (ratio = 1/number of elements)
-      UInt size = (UInt)(this->ratio*data.size());
+      // Number of values per point. In integers: (UInt)(ratio*data.size())
+      // is one less on some grid sizes, 49 points for one.
+      UInt size = data.size()/nb_elements;
       staged_size[f] = size;
       staged_offset[f] = staged_values.size();
       staged_is_integer[f] = std::is_integral<std::decay_t<decltype(data[0])>>::value;

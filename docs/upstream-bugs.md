@@ -6,7 +6,7 @@ The numbers are fixed identifiers, shared with [questions-for-maintainers.md](qu
 
 ## Overview
 
-Fifty bugs: seven need your decision, seventeen are left as they are, and twenty-six are fixed in the fork. Kinds: wrong results or output, results that vary with the thread count, a crash or undefined behaviour (UB), a run that stops with an error, a weak or flaky test, build or tooling, and minor.
+Fifty bugs: seven need your decision, thirteen are left as they are, and thirty are fixed in the fork. Kinds: wrong results or output, results that vary with the thread count, a crash or undefined behaviour (UB), a run that stops with an error, a weak or flaky test, build or tooling, and minor.
 
 ### Not fixed: the fix changes behaviour and needs your decision
 
@@ -25,12 +25,9 @@ Fifty bugs: seven need your decision, seventeen are left as they are, and twenty
 | # | Bug | What goes wrong | Kind |
 |---|---|---|---|
 | [22](#22-32-bit-mode-offsets) | Mode offsets of `SpectralConvolutionManager` | 32-bit offsets wrap past $2^{32}$ history entries | crash or UB |
-| [31](#31-setters-do-not-check-the-size-of-their-vectors) | Setters | A short vector is read past its end | crash or UB |
 | [32](#32-a-cohesive-law-updated-before-the-first-displacement-update) | Cohesive law updated too early | Reads an empty field | crash or UB |
 | [33](#33-dumpkernel-past-the-file-and-the-computers-restart-file) | `dumpKernel`, computers' restart file | Reads past the kernel samples; a restart file is not checked | crash or UB |
-| [36](#36-a-points-dumper-loses-values-on-some-grid-sizes) | Points dumper | On some grid sizes (49, 98, 103 points, ...) it writes wrong or missing values | wrong output |
 | [39](#39-crackprofile-transforms-without-a-matching-buffer) | `CrackProfile` transforms | Two calls write outside the spectrum buffer | crash or UB |
-| [40](#smaller-defects) | Python `CrackProfile.__call__` | A negative index reads outside the profile | crash or UB |
 | [41](#41-the-test-driver-ignores-white-space) | Test driver, `diff -w` | Output that differs only in white space passes, such as `1.5 2` against `1.52` | weak test |
 | [42](#smaller-defects) | Test driver, other | Python tests use the first `python3` on the path; a path with spaces breaks every test | build or tooling |
 | [43](#smaller-defects) | Build-tree package files | A useless registry entry; a misplaced targets file in a subproject build | build or tooling |
@@ -40,7 +37,6 @@ Fifty bugs: seven need your decision, seventeen are left as they are, and twenty
 | [47](#smaller-defects) | `bimaterial.py` | Passes an array the binding rejects | run stops |
 | [48](#smaller-defects) | `insertCircularGaussianPerturbation` | Its default argument is in the `.cc` file only | minor |
 | [49](#smaller-defects) | `DataRegister::getParameter` | Returns an uninitialised value on its error path | minor |
-| [50](#smaller-defects) | pybind11 download project | Declares CMake 3.1, which CMake 4 rejects | build or tooling |
 
 ### Fixed in the fork
 
@@ -59,6 +55,7 @@ Fifty bugs: seven need your decision, seventeen are left as they are, and twenty
 | [23](#23-division-by-zero-for-very-short-cut-offs) | Very short cut-offs | Division by zero, or an allocation of $2^{32}$ entries per mode | crash | [#16](https://github.com/thomas0903/cracklet-fast/pull/16) |
 | [25](#25-missing-include-guard) | Include guard | `spectral_convolution_manager.hh` cannot be included twice | build or tooling | [#32](https://github.com/thomas0903/cracklet-fast/pull/32) |
 | [26](#26-datadumperdump-with-an-unknown-name) | `DataDumper::dump` with an unknown name | Segmentation fault | crash | [#9](https://github.com/thomas0903/cracklet-fast/pull/9) |
+| [31](#31-setters-do-not-check-the-size-of-their-vectors) | Setters | A short vector is read past its end | crash or UB | [#61](https://github.com/thomas0903/cracklet-fast/pull/61) |
 | [34a](#34a-destroying-a-model-before-initmodel-crashes) | Model destroyed before `initModel` | Crash, from C++ and Python | crash | [#41](https://github.com/thomas0903/cracklet-fast/pull/41) |
 | [34b](#34b-the-history-length-conversion-is-undefined-for-some-inputs) | History length conversion | Undefined for very long cuts, NaN and negative quotients | crash or UB | [#43](https://github.com/thomas0903/cracklet-fast/pull/43) |
 | [34c](#34c-a-cut-off-beyond-the-kernel-files-reads-past-them) | Cut-off beyond the kernel files | Reads past the kernel samples | crash or UB | [#44](https://github.com/thomas0903/cracklet-fast/pull/44) |
@@ -70,8 +67,11 @@ Fifty bugs: seven need your decision, seventeen are left as they are, and twenty
 | [34i](#34i-a-memcpy-of-lim_velocity-onto-itself) | `initPowerLawFormulation` | `memcpy` onto itself | crash or UB | [#32](https://github.com/thomas0903/cracklet-fast/pull/32) |
 | [34j](#34j-build-system) | Build system | Five configure and flag problems | build or tooling | [#42](https://github.com/thomas0903/cracklet-fast/pull/42) |
 | [34k](#34k-release-information-credentials-and-staleness) | Release information | Credentials compiled into the library and written to every output folder; stale | build or tooling | [#42](https://github.com/thomas0903/cracklet-fast/pull/42) |
+| [36](#36-a-points-dumper-loses-values-on-some-grid-sizes) | Points dumper | On some grid sizes (49, 98, 103 points, ...) it writes wrong or missing values | wrong output | [#61](https://github.com/thomas0903/cracklet-fast/pull/61) |
 | [37](#37-convolution-restart-files-are-not-checked) | Convolution restart files | A short or wrong file is read without a message | wrong results | [#16](https://github.com/thomas0903/cracklet-fast/pull/16) |
 | [38](#38-crackprofile-and-its-fft-set-up) | `CrackProfile` FFT set-up | Copies share it, a second `initFFT` leaks it, destruction does not free it | crash or UB | [#15](https://github.com/thomas0903/cracklet-fast/pull/15), [#49](https://github.com/thomas0903/cracklet-fast/pull/49) |
+| [40](#40-python-crackprofile__call__-with-a-negative-index) | Python `CrackProfile.__call__` | A negative index reads outside the profile | crash or UB | [#61](https://github.com/thomas0903/cracklet-fast/pull/61) |
+| [50](#50-the-pybind11-download-project-declares-cmake-31) | pybind11 download project | Declares CMake 3.1, which CMake 4 rejects | build or tooling | [#61](https://github.com/thomas0903/cracklet-fast/pull/61) |
 
 ## Not fixed: the fix needs your decision
 
@@ -161,16 +161,6 @@ Fork: the new engine and kernel table use 64-bit offsets throughout; the legacy 
 
 Fix: make `mod_cut` and `k_start` `Idx`. Only users of `SpectralConvolutionManager` itself would hit the bug.
 
-### 31. Setters do not check the size of their vectors
-
-Where: `SpectralModel::setLoadingShape` ([`src/spectral_model.cc:348`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/spectral_model.cc#L348)), `setLoadingFromVector` (`:379`), `perturbLoadingFromVector` (`:393`), `setDisplacements` (`:457`), `setVelocities` (`:469`); `RateAndStateLaw::setVelocityPredictor` ([`src/rate_and_state_law.cc:96`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/rate_and_state_law.cc#L96)) and `perturbState(std::vector<Real>)` (`:563`).
-
-Observed: each reads its vector at every index the model needs without checking the vector's size (`setLoadingShape` stores it, and the next load update reads it), so a short list passed from Python or C++ is read past its end. Found by reading the code; not run.
-
-Fork: unchanged. `RateAndStateLaw::setV0`, which also wrote past its array, checks its argument since [#46](https://github.com/thomas0903/cracklet-fast/pull/46) ([34f](#34f-setv0-writes-past-v_0)).
-
-Fix: a size check with a message in each setter.
-
 ### 32. A cohesive law updated before the first displacement update
 
 Where: the strength update of `CohesiveLaw` (upstream [`src/cohesive_law.cc`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law.cc), `updateCohesiveLaw`; in the fork `CohesiveLaw::updateStrengthOfPoints`).
@@ -190,16 +180,6 @@ Observed: `dumpKernel(filename, from, to, nb_points)` evaluates the kernel at th
 Fork: unchanged. Since [#44](https://github.com/thomas0903/cracklet-fast/pull/44) the kernel table checks at set-up that the files cover every history, and the other field restart files stop on a failed write or a short read ([34c](#34c-a-cut-off-beyond-the-kernel-files-reads-past-them), [34e](#34e-field-restart-files-are-not-checked)).
 
 Fix: the same checks would fit both.
-
-### 36. A points dumper loses values on some grid sizes
-
-Where: [`src/data_dumper.hh:153`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/data_dumper.hh#L153) and [`src/data_dumper_inline_impl.hh:122`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/data_dumper_inline_impl.hh#L122).
-
-Observed: a `PointsDumper` finds the number of values per point as `(UInt)(ratio*data.size())` with `ratio = 1.0/n` for n interface points. For some n the product rounds to just below the exact count and the conversion truncates it: below 200 points, 49, 98, 103, 107, 196 and 197 lose a component of a three-component field, and these and 161 and 187 drop a scalar field altogether. The dumper then writes too few values per point, read with the wrong stride. With the fork, whose line is upstream's, a 2D model of 49 points dumping `{_top_velocities, _id_crack}` at two points wrote 4 values per line instead of 8; 48 and 50 points wrote 8. Powers of two are not affected.
-
-Fork: unchanged. Found at the end of the second phase.
-
-Fix: keep n and divide in integers, `data.size() / n`.
 
 ### 39. `CrackProfile` transforms without a matching buffer
 
@@ -227,7 +207,6 @@ Found on the way and left as they are in upstream and in the fork.
 
 | # | Where | Observed |
 |---|---|---|
-| 40 | [`python/py_crack_profile.cc:41`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/python/py_crack_profile.cc#L41) | `CrackProfile.__call__(int i)` passes a negative index on to `operator[]`, which takes it as a huge unsigned index. |
 | 42 | [`cmake/diff.sh`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/cmake/diff.sh) | Python tests run through their `#!/usr/bin/env python3` line, so with two Pythons on a machine they can import a module built for another interpreter or miss pytest. The variables are unquoted, so a build path with spaces breaks every C++ test. An unknown option calls `show_help`, which is not defined. |
 | 43 | [`src/CMakeLists.txt:149-151`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/CMakeLists.txt#L149-151) | `export(PACKAGE cRacklet)` registers `<build>/src`, which holds no `cRackletConfig.cmake`, so every configure adds a registry entry that never helps `find_package`. The build-tree targets file goes to `CMAKE_BINARY_DIR`, while `cRackletConfig.cmake` looks for it next to itself in `PROJECT_BINARY_DIR`; in a build that adds cRacklet as a subproject the two differ. |
 | 44 | Python, jump fields | A NumPy view of a jump field taken before the first time step crashes the interpreter (the field has no shape yet). |
@@ -236,7 +215,6 @@ Found on the way and left as they are in upstream and in the fork.
 | 47 | [`examples/python/002-bimaterial/bimaterial.py:118`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/examples/python/002-bimaterial/bimaterial.py#L118) | Passes a NumPy integer array to `initPointsDumper`, which the binding rejects. |
 | 48 | [`src/rate_and_state_law.cc:690`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/rate_and_state_law.cc#L690) | `insertCircularGaussianPerturbation` has its default `rel_locs = {0.5, 0.5}` in the `.cc` file only, so C++ callers must pass it. |
 | 49 | [`src/data_register_inline_impl.hh:65`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/data_register_inline_impl.hh#L65) | `getParameter` returns `val` uninitialised on the error path (after `cRacklet::error`, which ends the process). |
-| 50 | [`cmake/cRackletTools.cmake:107`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/cmake/cRackletTools.cmake#L107) | Writes `cmake_minimum_required(VERSION 3.1)` into the pybind11 download project, which CMake 4 rejects. |
 
 ## Fixed in the fork
 
@@ -356,6 +334,14 @@ Observed: a name no dumper writes to inserts a null dumper into the map and the 
 
 Fork: stops with `No dumper writing to <name>` ([#9](https://github.com/thomas0903/cracklet-fast/pull/9); `DataDumper::dump`). The process still ends, as with every `cRacklet::error`.
 
+### 31. Setters do not check the size of their vectors
+
+Where: `SpectralModel::setLoadingShape` ([`src/spectral_model.cc:348`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/spectral_model.cc#L348)), `setLoadingFromVector` (`:379`), `perturbLoadingFromVector` (`:393`), `setDisplacements` (`:457`), `setVelocities` (`:469`); `RateAndStateLaw::setVelocityPredictor` ([`src/rate_and_state_law.cc:96`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/rate_and_state_law.cc#L96)) and `perturbState(std::vector<Real>)` (`:563`).
+
+Observed: each reads its vector at every index the model needs without checking the vector's size (`setLoadingShape` stores it, and the next load update reads it), so a short list passed from Python or C++ is read past its end. Found by reading the code; before the fix, every setter took the short vectors of its new test without a message.
+
+Fork: each setter stops with a message that names it, the size needed and the size given, when the vector is too short: three values per element for the loads, displacements and velocities, one per element for the loading shape and the state perturbation, and one per component for the velocity predictor ([#61](https://github.com/thomas0903/cracklet-fast/pull/61), commit [9b87984](https://github.com/thomas0903/cracklet-fast/commit/9b87984); `checkVectorSize` in `spectral_model.cc`). A longer vector is accepted, as upstream did, and `setLoadingShape` takes any size before `initModel`, which pads the shape with ones. The same applies from Python. `RateAndStateLaw::setV0`, which also wrote past its array, has checked its argument since [#46](https://github.com/thomas0903/cracklet-fast/pull/46) ([34f](#34f-setv0-writes-past-v_0)).
+
 ### 34a. Destroying a model before `initModel` crashes
 
 Where: `SpectralModel::~SpectralModel` ([`src/spectral_model_inline_impl.hh:306`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/spectral_model_inline_impl.hh#L306)).
@@ -449,6 +435,14 @@ Observed: a remote URL with a user name and token was compiled into the library 
 
 Fork: credentials removed; regenerated at each build; no git information outside a checkout of cRacklet ([#42](https://github.com/thomas0903/cracklet-fast/pull/42), commits [0c075ea](https://github.com/thomas0903/cracklet-fast/commit/0c075ea), [3ea7943](https://github.com/thomas0903/cracklet-fast/commit/3ea7943), [e8b444e](https://github.com/thomas0903/cracklet-fast/commit/e8b444e)). The names and email addresses of the last commit are still written, as upstream does.
 
+### 36. A points dumper loses values on some grid sizes
+
+Where: [`src/data_dumper.hh:153`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/data_dumper.hh#L153) and [`src/data_dumper_inline_impl.hh:122`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/data_dumper_inline_impl.hh#L122).
+
+Observed: a `PointsDumper` finds the number of values per point as `(UInt)(ratio*data.size())` with `ratio = 1.0/n` for n interface points. For some n the product rounds to just below the exact count and the conversion truncates it: below 200 points, 49, 98, 103, 107, 196 and 197 lose a component of a three-component field, and these and 161 and 187 drop a scalar field altogether. The dumper then writes too few values per point, read with the wrong stride. With the fork, whose line is upstream's, a 2D model of 49 points dumping `{_top_velocities, _id_crack}` at two points wrote 4 values per line instead of 8; 48 and 50 points wrote 8. Powers of two are not affected.
+
+Fork: the dumper keeps n and divides in integers, `data.size()/n` ([#61](https://github.com/thomas0903/cracklet-fast/pull/61), commit [c45f404](https://github.com/thomas0903/cracklet-fast/commit/c45f404); `PointsDumper::dump`). On the affected grid sizes a points dumper now writes every value of every field; on every other grid size its files hold the same bytes as before. A test covers 1 to 260 points and a few larger grids.
+
 ### 37. Convolution restart files are not checked
 
 Where: `SpectralConvolutionManager::restart` ([`src/spectral_convolution_manager.cc:186-210`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/spectral_convolution_manager.cc#L186-210)).
@@ -464,3 +458,19 @@ Where: [`src/crack_profile.hh:55`](https://gitlab.com/cracklet/cracklet/-/blob/6
 Observed: the spectrum buffer and plan are raw resources with no owner. The implicit copy of a profile shares them, and `finalizeFFT` does not reset the pointer, so finalizing two copies, or one profile twice, frees them twice. A second `initFFT` leaks the first set-up, and a profile destroyed without `finalizeFFT` leaks its own. `SpectralModel` finalizes its four profiles once, so only other users of `CrackProfile` meet this.
 
 Fork: a copy gets no set-up, a move takes it, an assignment releases the target's, and `finalizeFFT` can be called twice ([#15](https://github.com/thomas0903/cracklet-fast/pull/15)). Since [#49](https://github.com/thomas0903/cracklet-fast/pull/49) the destructor releases the set-up (commit [d930b77](https://github.com/thomas0903/cracklet-fast/commit/d930b77)) and `initFFT` replaces one without cleaning up FFTW (commit [7a46d1c](https://github.com/thomas0903/cracklet-fast/commit/7a46d1c)).
+
+### 40. Python `CrackProfile.__call__` with a negative index
+
+Where: [`python/py_crack_profile.cc:41`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/python/py_crack_profile.cc#L41).
+
+Observed: `CrackProfile.__call__(int i)` passes a negative index on to `operator[]`, which takes it as a huge unsigned index and reads far outside the profile. An index at or past the end reads past it too.
+
+Fork: an index outside `[0, size)` raises `IndexError` ([#61](https://github.com/thomas0903/cracklet-fast/pull/61), commit [c08e09b](https://github.com/thomas0903/cracklet-fast/commit/c08e09b)). A negative index raises as well, instead of counting from the end as Python lists do: no program can rely on what it did before, the array overload of `__call__` and `operator[]` take unsigned indices only, and on a periodic interface an index of -1 that wrapped to the last point would hide an off-by-one error.
+
+### 50. The pybind11 download project declares CMake 3.1
+
+Where: [`cmake/cRackletTools.cmake:107`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/cmake/cRackletTools.cmake#L107), `download_external_project`.
+
+Observed: the `CMakeLists.txt` written for the project that downloads pybind11 declares `cmake_minimum_required(VERSION 3.1)`. CMake 4 rejects any minimum below 3.5, so with CMake 4 and no installed pybind11 the Python interface cannot be configured ("Compatibility with CMake < 3.5 has been removed from CMake").
+
+Fork: the download project declares 3.11, the minimum the project itself declares ([#61](https://github.com/thomas0903/cracklet-fast/pull/61), commit [d2abf47](https://github.com/thomas0903/cracklet-fast/commit/d2abf47)). Checked with CMake 4.1 and pybind11 hidden from `find_package`: the download and the build of the Python module succeed.

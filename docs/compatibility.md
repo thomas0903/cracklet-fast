@@ -26,9 +26,9 @@ checks of the first audit.
 | C++ ABI | Not compatible. Nine classes changed size, `CohesiveFormulation` and the cohesive laws have new virtual functions, and a few exported symbols changed. Code compiled against upstream must be recompiled. |
 | Installed package | One more installed header (`point_threads.hh`). The CMake package carries OpenMP as a dependency and as compile flags for downstream targets. |
 | Build | A configure without a build type builds Release; user flags are kept; the release information holds no credentials and follows new commits. |
-| Python module | Identical: every class, method signature, default argument, property and enum value. NumPy views of registered fields behave the same. |
+| Python module | Identical: every class, method signature, default argument, property and enum value. NumPy views of registered fields behave the same. `CrackProfile.__call__` raises `IndexError` outside the profile (#61). |
 | Restart files | Same format, readable in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. Byte-identical up to #12; since #16 the values differ from upstream at roundoff level. Short or unwritable files are now errors. |
-| Output files | Same formats for every dumper kind, text and binary. Byte-identical up to #12; since #16 the values differ at roundoff level, while the printed output of the upstream tests is unchanged. |
+| Output files | Same formats for every dumper kind, text and binary. Byte-identical up to #12; since #16 the values differ at roundoff level, while the printed output of the upstream tests is unchanged. On some grid sizes (49 points, 98, 103, ...) a points dumper writes values upstream dropped (#61). |
 | Results | Equal to upstream's up to roundoff (about 1e-12 of the field scale after 20 000 steps), independent of the number of threads, dependent at roundoff level on whether the x86 CPU has AVX2. |
 | Upstream tests | All 28 upstream tests pass against the fork, with upstream's test sources unchanged. |
 | Upstream examples | All compile against the fork except `examples/003_3d_asperity/single_asp_3d.cc` in an OpenMP build, the one source incompatibility we found. Every example that finishes writes identical files with both. |
@@ -237,7 +237,10 @@ The compile interface is the source of the one incompatibility below.
   3.10, which drops a source property cRacklet uses without a word). The unit
   tests take an installed GoogleTest, or download its release archive once
   with a hash check, and stop with a message that names the alternatives
-  when neither works (#42; upstream cloned it at every configure).
+  when neither works (#42; upstream cloned it at every configure). The
+  project that downloads pybind11 when none is installed declares 3.11 too
+  (#61; upstream declared 3.1, which CMake 4 rejects, so the Python interface
+  did not configure with CMake 4 and no installed pybind11).
 - Release information in `Simulation_Summary.cra` (#3, #42). Commit messages
   with double quotes build. The remote URL has no user name or password. The
   information is regenerated at every build, so it names the current commit
@@ -325,6 +328,12 @@ segmentation fault. As in upstream, any error of the library ends the
 interpreter, because `cRacklet::error` terminates the process (question 28 in
 [questions-for-maintainers.md](questions-for-maintainers.md)).
 
+Since #61 `CrackProfile.__call__(i)` raises `IndexError` when `i` is outside
+`[0, size)`, negative indices included. Upstream read outside the profile and
+returned whatever was there, or crashed. Indices in range return the same
+values. The setters that take a list (see "Inputs that now stop with an
+error") end the interpreter with a message when the list is too short.
+
 ## Restart and output files
 
 Restart files keep upstream's names, formats and layout and load in both
@@ -404,6 +413,16 @@ Output files: every dumper writes the same format with the same characters
 upstream's dumper code, #10). Binary files are flushed after every dump, like
 text files, so a file read while the simulation runs holds only complete
 dumps.
+
+Since #61 a points dumper writes every value of every field at each point on
+any grid. Upstream counted the values per point with a floating-point
+product that truncates to one less on some numbers of points (below 200: 49,
+98, 103, 107, 161, 187, 196 and 197), so it left scalar fields out and, on
+all of these but 161 and 187, dropped a component of each vector field and
+read the rest with the wrong stride. On
+those grid sizes the files now differ from upstream's: each line holds the
+values the format promises. On every other grid size, powers of two
+included, the files are byte-identical to those of `main` before #61.
 
 ## Results
 
@@ -522,6 +541,7 @@ in upstream, ends the process (question 28):
 | A restart file of the wrong size, or one that cannot be written | see "Restart and output files" | #16, #44 |
 | `RateAndStateLaw::setV0` with other than two values (upstream: out-of-bounds read or write) | `setV0 takes the two shear components (x, z) of the steady-state velocity, but got a vector of size N` | #46 |
 | `CrackProfile::stridedFFT` or `backwardFFT()` before `initFFT` | `CrackProfile::... called before initFFT(...)` | #6, #18 |
+| A vector shorter than what the setter reads, given to `SpectralModel::setLoadingShape` (after `initModel`), `setLoadingFromVector`, `perturbLoadingFromVector`, `setDisplacements`, `setVelocities`, `RateAndStateLaw::setVelocityPredictor` or `perturbState(std::vector<Real>)`, from C++ or Python (upstream: read past the end of the vector). A longer vector is accepted as before. | `<Class>::<setter> needs a vector of at least N values (...), but got a vector of size M` | #61 |
 
 With the shipped kernel files (last sample at tau = 100) the kernel check
 affects only runs with a cut-off time above 100 whose number of time steps
@@ -543,7 +563,9 @@ lists every upstream bug found, fixed or not, with the commit of each fix.
 | A model with two materials whose bottom Poisson ratio prints fewer digits than the top one (top 0.35, bottom 0.05) | asked for the bottom kernel files of a wrong ratio (`nu_.55_h11b.dat`) and stopped | reads the files of its own ratio (`nu_.5_h11b.dat`); every other model reads the same files in the same order with the same output | #50 |
 | `CohesiveLawViscoelastic::initPowerLawFormulation` | a `memcpy` of `lim_velocity` onto itself, undefined behaviour without effect | removed | #32 |
 | `spectral_convolution_manager.hh` included twice | compile error | include guard | #32 |
-| Build system | see "Build system" | | #3, #5, #42 |
+| A points dumper on 49, 98, 103, 107, 161, 187, 196 or 197 points (below 200) | left scalar fields out and, on all but 161 and 187, a component of vector fields | writes every value; other grid sizes unchanged | #61 |
+| Python `CrackProfile.__call__(i)` with `i` outside `[0, size)` | read outside the profile | `IndexError` | #61 |
+| Build system | see "Build system" | | #3, #5, #42, #61 |
 
 ## Upstream tests and examples
 
@@ -1096,6 +1118,20 @@ are bitwise those of `main`, and the error messages are unchanged word for
 word. The protected statics `element_loop_threshold`,
 `min_elements_for_threads` and `min_elements_for_small_teams` of #23 (never
 in upstream) are constants in `rate_and_state_law.cc`.
+
+#61 Four upstream bug fixes. Results, restart files and the output of every
+test and benchmark case are bitwise those of `main`. A points dumper on some
+grid sizes (49, 98, 103, 107, 161, 187, 196 and 197 below 200 points) writes
+the values upstream dropped; on every other grid size its files are
+unchanged. The setters `SpectralModel::setLoadingShape`,
+`setLoadingFromVector`, `perturbLoadingFromVector`, `setDisplacements`,
+`setVelocities`, `RateAndStateLaw::setVelocityPredictor` and
+`perturbState(std::vector<Real>)` stop with a message when their vector is
+too short, from C++ and from Python; a vector of the right size or longer
+sets the same values as before, and `setLoadingShape` takes any size before
+`initModel`. Python `CrackProfile.__call__` raises `IndexError` for an index
+outside the profile, negative ones included. The Python interface configures
+with CMake 4 when pybind11 has to be downloaded.
 
 #62 History of the normal displacement only where it is needed. The engine
 stores the history of u2 of a mode only from the first value other than +0

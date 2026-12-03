@@ -114,6 +114,15 @@ void RateAndStateLaw::initRegularizedWeakeningFormulation(Real v0) {
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::setVelocityPredictor(std::vector<Real> v_0_pred) {
 
+  // One value per component, the same for every element
+  if (v_0_pred.size() < dim) {
+    std::stringstream err;
+    err << "RateAndStateLaw::setVelocityPredictor needs a vector of at least "
+        << dim << " values (one per component), but got a vector of size "
+        << v_0_pred.size();
+    cRacklet::error(err);
+  }
+
   for (UInt h = 0; h < n_ele[0]; ++h) {
     for (UInt j = 0; j < n_ele[1]; ++j) {
       for (UInt dir = 0; dir < dim; ++dir) {
@@ -331,6 +340,7 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
   Real residual_convergence = 1.0;
   Real velocity_step = 0.0;
   UInt newton_iteration_count = 0;
+  const Real state_log = formulation->stateLog(state, element.phi_star);
 
   // Newton iterations on the slip rate, at a fixed state. They stop as soon as
   // either the relative step or the residual is below the tolerance.
@@ -339,8 +349,9 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
 
     slip_rate += velocity_step;
 
-    cf[i] = (*formulation)(slip_rate, state, element.a, element.b, element.D,
-                           element.f_0, element.v_star, element.phi_star);
+    cf[i] = formulation->frictionAtStateLog(slip_rate, state_log, element.a,
+                                            element.b, element.f_0,
+                                            element.v_star);
     // Shear stress minus frictional strength minus radiation damping, divided
     // by sigma_0: zero at the solution
     const Real stress_residual =
@@ -360,9 +371,8 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
     // Minus the derivative of the residual with respect to the slip rate
     const Real jacobian =
         newton.impedance_jacobian +
-        formulation->getTangent(slip_rate, state, element.a, element.b,
-                                element.D, element.f_0, element.v_star,
-                                element.phi_star);
+        formulation->tangentAtStateLog(slip_rate, state_log, element.a,
+                                       element.b, element.f_0, element.v_star);
     velocity_step = limitNewtonStep(stress_residual / jacobian, slip_rate);
 
     velocity_convergence = velocity_step / slip_rate;
@@ -416,8 +426,8 @@ inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
 
     ElementUpdate outcome = ElementUpdate::converged;
     for (UInt t = 0; t < nb_t_stp && outcome == ElementUpdate::converged; ++t)
-      outcome = solveSubStep<report>(i, element, newton, sub_delta_t, state,
-                                     slip_rate);
+      outcome = solveSubStep<report, Real>(i, element, newton, sub_delta_t,
+                                           state, slip_rate);
 
     if (outcome == ElementUpdate::converged)
       return slip_rate;
@@ -425,8 +435,8 @@ inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
       needs_report = true;
       return 0.;
     }
-    // With report, a solver failure has raised an error: the state went
-    // negative
+    // With report, solveSubStep raises an error on a solver failure, so the
+    // outcome here is negative_state
     nb_t_stp *= 2;
     if (nb_t_stp > (1U << MAX_LOCAL_REFINEMENT_DEPTH)) {
       cRacklet::error("Too many internal sub time steps required to "
@@ -473,10 +483,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
   UInt nb_t_stp = 1;
   Real sub_delta_t = delta_t;
   const NewtonConstants newton = {accoust / (2 * sigma_0), 2 * sigma_0};
-  // Lowest index of an element that failed in the current pass, n_ele if none
-  UInt first_failed_element = n_ele;
-  bool pass_succeeded = false;
-  // The same for the block of each thread
+  // Lowest index of an element that failed in the current pass, in the block
+  // of each thread, n_ele if none
   std::vector<UInt> first_failed_in_blocks(cRacklet::internal::maxTeamSize(), n_ele);
 
 #if defined (_OPENMP)
@@ -490,10 +498,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
     UInt begin, end;
     cRacklet::internal::pointBlockOfThisThread(n_ele, begin, end);
 
-    while (!pass_succeeded) {
+    while (true) {
 
-      // Each thread finds the lowest failed element of its own block; one
-      // thread takes the lowest of all below.
       UInt first_failed_in_block = n_ele;
       for (UInt element_idx = begin; element_idx < end; ++element_idx) {
         long double failed_state = 0.;
@@ -509,40 +515,44 @@ void RateAndStateLaw::updateInterfaceConditions() {
       first_failed_in_blocks[cRacklet::internal::threadNumber()] = first_failed_in_block;
 #if defined (_OPENMP)
 #pragma omp barrier
+#endif
+      // Every thread finds the same lowest failed element of all blocks, so
+      // either all threads leave the loop or all reach the single construct
+      UInt first_failed_element = n_ele;
+      for (UInt thread = 0; thread < cRacklet::internal::teamSize(); ++thread)
+        first_failed_element = std::min(first_failed_element, first_failed_in_blocks[thread]);
+      if (first_failed_element == n_ele)
+        break;
+
+#if defined (_OPENMP)
 #pragma omp single
 #endif
       {
-        for (UInt thread = 0; thread < cRacklet::internal::teamSize(); ++thread)
-          first_failed_element = std::min(first_failed_element, first_failed_in_blocks[thread]);
-        if (first_failed_element == n_ele) {
-          pass_succeeded = true;
-        } else {
-          // Raises the error of the serial loop for a solver failure
-          long double failed_state = 0.;
-          Real failed_slip_rate = 0.;
-          updateElement<true>(first_failed_element, nb_t_stp, sub_delta_t,
-                              newton, failed_state, failed_slip_rate);
+        // Raises the error of the serial loop for a solver failure
+        long double failed_state = 0.;
+        Real failed_slip_rate = 0.;
+        updateElement<true>(first_failed_element, nb_t_stp, sub_delta_t,
+                            newton, failed_state, failed_slip_rate);
 
-          nb_t_stp *= 2;
-          sub_delta_t = delta_t / (Real)(nb_t_stp);
-          std::cerr << "WARNING ! Negative state variable (phi) detected! "
-                    << "Element " << first_failed_element
-                    << ": phi=" << failed_state
-                    << " slip_rate=" << failed_slip_rate << std::endl;
-          std::cerr << "Internal time-step refinement triggered for the whole "
-                       "interface. New nb_t_stp="
-                    << nb_t_stp << " (may cause instabilities)" << std::endl;
+        nb_t_stp *= 2;
+        sub_delta_t = delta_t / (Real)(nb_t_stp);
+        std::cerr << "WARNING ! Negative state variable (phi) detected! "
+                  << "Element " << first_failed_element
+                  << ": phi=" << failed_state
+                  << " slip_rate=" << failed_slip_rate << std::endl;
+        std::cerr << "Internal time-step refinement triggered for the whole "
+                     "interface. New nb_t_stp="
+                  << nb_t_stp << " (may cause instabilities)" << std::endl;
 
-          // Check internal time-step refinement depth limit
-          if (nb_t_stp > (1U << MAX_INTERFACE_REFINEMENT_DEPTH)) { // 1U << 8 = 256
-            cRacklet::error("Internal time-step refinement limit exceeded (>2^8)! "
-                            "Time-stepping cannot converge. Aborting simulation.");
-          }
-          first_failed_element = n_ele;
+        // Check internal time-step refinement depth limit
+        if (nb_t_stp > (1U << MAX_INTERFACE_REFINEMENT_DEPTH)) { // 1U << 8 = 256
+          cRacklet::error("Internal time-step refinement limit exceeded (>2^8)! "
+                          "Time-stepping cannot converge. Aborting simulation.");
         }
       }
-      // The barrier at the end of the single construct makes pass_succeeded,
-      // nb_t_stp and first_failed_element visible to every thread.
+      // The barrier at the end of the single construct makes nb_t_stp and
+      // sub_delta_t visible to every thread, and no thread writes
+      // first_failed_in_blocks again before every thread has read it.
     }
 
     for (UInt element_idx = begin; element_idx < end; ++element_idx)
@@ -568,8 +578,9 @@ RateAndStateLaw::updateElement(UInt element_idx, UInt nb_t_stp,
 
   for (UInt sub_timestep = 0; sub_timestep < nb_t_stp; ++sub_timestep) {
     const ElementUpdate outcome =
-        solveSubStep<report>(element_idx, element, newton, sub_delta_t,
-                             updated_state_variable, slip_rate);
+        solveSubStep<report, long double>(element_idx, element, newton,
+                                          sub_delta_t, updated_state_variable,
+                                          slip_rate);
     if (outcome == ElementUpdate::negative_state) {
       failed_state = updated_state_variable;
       failed_slip_rate = slip_rate;
@@ -623,6 +634,14 @@ void RateAndStateLaw::perturbState(Real epsilon, Real k) {
 void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
 
   UInt n_ele = D.size();
+
+  if (perturbation.size() < n_ele) {
+    std::stringstream err;
+    err << "RateAndStateLaw::perturbState needs a vector of at least " << n_ele
+        << " values (one per element), but got a vector of size "
+        << perturbation.size();
+    cRacklet::error(err);
+  }
 
   for (UInt i = 0; i < n_ele; ++i) {
     phi[i] += perturbation[i];
