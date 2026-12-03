@@ -34,6 +34,13 @@ endif()
 # cRacklet compiles with; CRACKLET_CXX_FLAGS_<CONFIG> records that, below.
 # The release flags below replace CMake's default; the flags appended with
 # _cracklet_append_cxx_flag are added to any value.
+#
+# Edge cases, as they are:
+# - A release value given by the user that is exactly CMake's default
+#   counts as not given, and gets cRacklet's flags.
+# - A toolchain file's CMAKE_CXX_FLAGS_RELEASE_INIT is what CMake's default
+#   is compared with, so it is replaced by cRacklet's flags, as before.
+# - A user value with -fmath-errno keeps it: -fno-math-errno is not added.
 macro(_cracklet_append_cxx_flag config flag)
   if(NOT " ${CMAKE_CXX_FLAGS_${config}} " MATCHES " ${flag} ")
     string(STRIP "${CMAKE_CXX_FLAGS_${config}} ${flag}" CMAKE_CXX_FLAGS_${config})
@@ -53,7 +60,9 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # contain them cannot be vectorized and repeated calls cannot be merged.
   # cRacklet never reads errno, and the flag changes no computed value
   # (Apple Clang already defaults to it).
-  _cracklet_append_cxx_flag(RELEASE -fno-math-errno)
+  if(NOT " ${CMAKE_CXX_FLAGS_RELEASE} " MATCHES " -fmath-errno ")
+    _cracklet_append_cxx_flag(RELEASE -fno-math-errno)
+  endif()
 endif()
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
   _cracklet_append_cxx_flag(DEBUG -ggdb3)
