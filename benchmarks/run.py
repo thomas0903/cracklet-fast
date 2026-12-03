@@ -370,6 +370,15 @@ def cracklet_library(executable, cwd, environ=None):
             "overridden_by_environment": linked is not None and sha256(linked) != loaded_sha256}
 
 
+def cxx_flags(cache, build_type):
+    """C++ flags of a build type from a CMake cache. cRacklet records the flags
+    its targets use in CRACKLET_CXX_FLAGS_<CONFIG>: its CMAKE_CXX_FLAGS_<CONFIG>
+    keeps the value the user gave. Upstream's builds have only the latter."""
+    config = build_type.upper()
+    per_config = cache.get(f"CRACKLET_CXX_FLAGS_{config}", cache.get(f"CMAKE_CXX_FLAGS_{config}", ""))
+    return " ".join(filter(None, [cache.get("CMAKE_CXX_FLAGS", ""), per_config])).strip()
+
+
 def build_info(case_dir):
     """Compiler, flags and source commit of the cRacklet library the cases link to."""
     info = {"case_dir": case_dir.name}
@@ -390,13 +399,9 @@ def build_info(case_dir):
         "compiler": Path(compiler).name if compiler else None,
         "compiler_version": version.splitlines()[0] if version else None,
         "build_type": build_type,
-        "cxx_flags": " ".join(filter(None, [
-            lib_cache.get("CMAKE_CXX_FLAGS", ""),
-            lib_cache.get(f"CMAKE_CXX_FLAGS_{build_type.upper()}", "")])).strip(),
+        "cxx_flags": cxx_flags(lib_cache, build_type),
         "multi_threaded": lib_cache.get("CRACKLET_MULTI_THREADED") in ("ON", "TRUE", "1"),
-        "benchmark_cxx_flags": " ".join(filter(None, [
-            bench_cache.get("CMAKE_CXX_FLAGS", ""),
-            bench_cache.get(f"CMAKE_CXX_FLAGS_{bench_cache.get('CMAKE_BUILD_TYPE', '').upper()}", "")])).strip(),
+        "benchmark_cxx_flags": cxx_flags(bench_cache, bench_cache.get("CMAKE_BUILD_TYPE", "")),
         "cracklet_source": git_info(lib_cache.get("cRacklet_SOURCE_DIR")),
         "libraries": library_versions(case_dir / "bench_asperity_3d"),
         "cracklet_library": cracklet_library(case_dir / "bench_asperity_3d", case_dir),

@@ -50,13 +50,16 @@ You can compile cRacklet using cMake:
     ccmake .. or cmake ..
     make
 
-For simulations, build in release mode (`-DCMAKE_BUILD_TYPE=Release`) and
-turn on OpenMP with `-DCRACKLET_MULTI_THREADED=ON`. The release flags are
+A new build directory configured without `CMAKE_BUILD_TYPE` builds in
+release mode (with Make or Ninja; `-DCMAKE_BUILD_TYPE=Debug` for a debug
+build). For simulations, also turn on OpenMP with
+`-DCRACKLET_MULTI_THREADED=ON`. The release flags are
 `-O3 -DNDEBUG -DAKANTU_NDEBUG`, plus `-fno-math-errno` with GCC and Clang:
 cRacklet never reads `errno`, and without this flag the compiler has to keep
 `std::sqrt`, `std::exp` and the other math functions able to set it, which
 prevents the vectorization of loops that call them. The flag changes no
-result.
+result. Release flags given in `CMAKE_CXX_FLAGS_RELEASE` are used instead of
+cRacklet's, with `-fno-math-errno` added.
 
 With OpenMP, the FFTs of 3D grids of at least 2^16 points (512x128), of any
 size, run on all threads as 1D transforms over fixed blocks of rows and of
