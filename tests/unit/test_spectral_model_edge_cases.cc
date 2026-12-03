@@ -67,8 +67,8 @@ std::vector<Real> dynamicStresses() {
 enum class Nested {
   unchanged,   // as the program started
   one_thread,  // asks for one thread
-  two_threads, // asks for two threads, gets one (one active level)
-  two_levels   // asks for two threads, gets two (two active levels)
+  two_threads, // asks for two threads, allows one active level: gets one
+  two_levels   // asks for two threads, allows two active levels: gets two
 };
 
 // Threads of the team that calls computeStress, and of a region that the
@@ -92,6 +92,8 @@ Teams computeStressInTeam(SpectralModel &model, int team_size, Nested nested) {
         omp_set_num_threads(1);
       if (nested == Nested::two_threads || nested == Nested::two_levels)
         omp_set_num_threads(2);
+      if (nested == Nested::two_threads)
+        omp_set_max_active_levels(1);
       if (nested == Nested::two_levels)
         omp_set_max_active_levels(2);
 #pragma omp parallel
@@ -166,7 +168,8 @@ Failures checkOneNestedThread() {
 }
 
 // 65x128 modes: the spectrum loop opens a nested region, which gets one
-// thread, whatever OMP_NUM_THREADS says
+// thread because the calling thread allows one active level, whatever
+// OMP_NUM_THREADS and OMP_MAX_ACTIVE_LEVELS say
 Failures checkNestedRegion() {
   return compareStressInTeam(128, 128, 2, Nested::two_threads, "stress_in_team_nested");
 }

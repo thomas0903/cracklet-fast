@@ -61,13 +61,20 @@ constexpr std::size_t nu_offset = 4 + 8 + 4 + 8 + 8;
 
 // Copies the kernel files of nu = 0.35, shipped with the repository and found
 // in the working directory of the tests, into dir under the name of the files
-// of the given digits ("5" for nu = 0.05) and side, with nu set in the header
-void writeKernelFiles(const fs::path &dir, const std::string &digits, Real nu,
-                      bool bottom) {
+// of the given digits ("5" for nu = 0.05) and side, with nu set in the header.
+// A source file that is missing or too short is a failure.
+void writeKernelFiles(Failures &failures, const fs::path &dir, const std::string &digits,
+                      Real nu, bool bottom) {
   for (const std::string &kernel : kernel_names) {
-    std::ifstream in("nu_.35_" + kernel + ".dat", std::ios::binary);
+    const std::string source = "nu_.35_" + kernel + ".dat";
+    std::ifstream in(source, std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(in)),
                             std::istreambuf_iterator<char>());
+    if (bytes.size() <= nu_offset + sizeof(Real)) {
+      failures.push_back("kernel file " + source + " is missing or too short (" +
+                         std::to_string(bytes.size()) + " bytes)");
+      return;
+    }
     std::memcpy(bytes.data() + nu_offset, &nu, sizeof(Real));
     const std::string name = "nu_." + digits + "_" + kernel + (bottom ? "b" : "") + ".dat";
     std::ofstream out(dir / name, std::ios::binary);
@@ -84,8 +91,10 @@ Failures checkKernelFiles(Real nu_top, const std::string &top_digits, Real nu_bo
   Failures failures;
   fs::remove_all(dir);
   fs::create_directories(dir);
-  writeKernelFiles(dir, top_digits, nu_top, false);
-  writeKernelFiles(dir, bot_digits, nu_bot, true);
+  writeKernelFiles(failures, dir, top_digits, nu_top, false);
+  writeKernelFiles(failures, dir, bot_digits, nu_bot, true);
+  if (!failures.empty())
+    return failures;
   fs::current_path(dir);
 
   std::ostringstream printed;
