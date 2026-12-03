@@ -58,6 +58,14 @@ constexpr UInt MAX_INTERFACE_REFINEMENT_DEPTH = 8;
 // and how to retune: docs/design/threading.md#thresholds and
 // docs/design/threading.md#measured-rate-and-state-law.
 constexpr cRacklet::ThreadThreshold element_loop_threshold = {1024, 256, 64};
+
+// The Newton step on the slip rate, with its sign, limited to a fraction of
+// the slip rate so that an iteration cannot overshoot
+inline Real limitNewtonStep(Real step, Real slip_rate) {
+  if (step > 0)
+    return std::min(std::abs(step), NEWTON_STEP_FRACTION * std::abs(slip_rate));
+  return -std::min(std::abs(step), NEWTON_STEP_FRACTION * std::abs(slip_rate));
+}
 } // namespace
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::initStateEvolution() {
@@ -358,13 +366,7 @@ inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
         K = impedance_jacobian +
             formulation->getTangent(rate, new_phi, a_i, b_i, D_i, f_0_i,
                                     v_star_i, phi_star_i);
-        delta_v = delta_cf / K;
-        if ((delta_v > 0))
-          delta_v = std::min(std::abs(delta_v),
-                             NEWTON_STEP_FRACTION * std::abs(rate));
-        else
-          delta_v = -std::min(std::abs(delta_v),
-                              NEWTON_STEP_FRACTION * std::abs(rate));
+        delta_v = limitNewtonStep(delta_cf / K, rate);
         converg_v = delta_v / rate;
         converg_cf = delta_cf;
         n += 1;
@@ -612,16 +614,8 @@ RateAndStateLaw::updateElement(UInt element_idx, UInt nb_t_stp,
           formulation->getTangent(slip_rate, updated_state_variable, a_e,
                                   b_e, D_e, f_0_e, v_star_e, phi_star_e);
 
-      // Newton step with damping to prevent overshooting
-      velocity_step = friction_residual / friction_jacobian;
-      if ((velocity_step > 0))
-        velocity_step =
-            std::min(std::abs(velocity_step),
-                     NEWTON_STEP_FRACTION * std::abs(slip_rate));
-      else
-        velocity_step =
-            -std::min(std::abs(velocity_step),
-                      NEWTON_STEP_FRACTION * std::abs(slip_rate));
+      velocity_step = limitNewtonStep(friction_residual / friction_jacobian,
+                                      slip_rate);
 
       velocity_convergence = velocity_step / slip_rate;
       friction_convergence = friction_residual;
