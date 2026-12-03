@@ -58,7 +58,7 @@ The 2D cases reach 10x at one and two threads, except `viscoelastic_2d`, and fal
 
 The other results, each with its section below:
 
-- Memory: the fork needs about a quarter less than upstream on the production cases and less in every case except `bimaterial_2d`, which needs 2% more. At 4096x4096 both codes still need the 64-core request on the maintainers' nodes ([Memory](#memory-and-the-core-request-at-4096x4096)).
+- Memory: the fork needs about a quarter less than upstream on the slip-weakening production case, about 45% less on the rate-and-state one, and less in every case except `bimaterial_2d`, which needs 2% more. At 4096x4096 the rate-and-state case fits the 32-core request on the maintainers' nodes; the slip-weakening case still needs the 64-core one ([Memory](#memory-and-the-core-request-at-4096x4096)).
 - Other machines: on a 4-core Intel Ice Lake machine every measured row stayed above 10x ([Intel Ice Lake](#intel-ice-lake)). On one socket of a 96-core AMD server the fork stayed 11x to 12x faster at 16, 32 and 64 threads ([16 to 64 threads](#16-to-64-threads-on-a-96-core-server)).
 - Correctness: every field of every case stays within the tolerance of 1e-9 of the field maximum; the largest difference is about 4e-12, after 20 000 steps. Results do not depend on the thread count ([Method](#correctness-tolerances-and-measured-differences)).
 - Not measured: a two-socket node, a 4096x4096 grid and a long run on fragmented memory ([What is not measured](#what-is-not-measured)).
@@ -76,7 +76,7 @@ The owner's targets: at least 10x shorter end-to-end wall time than upstream at 
 | 10x, 2D, 1 and 2 threads | Met by four of the five 2D cases. Missed by `viscoelastic_2d` (9.6x and 8.8x): its viscoelastic law is only 1.4x faster than upstream's (#24). | final run |
 | 10x, 2D, 4 to 16 threads | Missed in 14 of 15 rows (6.5x to 9.6x); `bimaterial_2d` reaches 10.0x at 16 threads. The project stopped there ([why](#the-2d-cases-above-four-threads)). | final run |
 | never slower | Met: every case faster than upstream at every thread count, the smallest factor 6.5x (`mode2_rate_state_2d` at 16 threads). | final run |
-| memory at or below upstream | Met in every case except `bimaterial_2d` (2% more). The production cases need a quarter less, which is not enough to lower the core request at 4096x4096. | final run, #26 |
+| memory at or below upstream | Met in every case except `bimaterial_2d` (2% more). The slip-weakening production case needs a quarter less, not enough to lower the core request at 4096x4096; the rate-and-state case needs about 45% less since #62, which lowers it from 64 to 32 cores. | final run, #26, #62 |
 | same results | Met: every field and observable within the tolerances at every thread count, crack states identical, results independent of the thread count. They depend on the x86 instruction set at roundoff level, which upstream's did not. | final run, #26 |
 | 32 and 64 threads on two sockets | Not measured. `benchmarks/cluster/bench_node.sh` measures it on one of the maintainers' nodes. | [What is not measured](#what-is-not-measured) |
 
@@ -190,16 +190,16 @@ The advice is in [compatibility.md](compatibility.md#environment-variables-and-r
   <img alt="Peak memory of the fork divided by upstream's for every case at its largest grid: 0.71 to 0.88, except bimaterial_2d at 1.02" src="figures/memory-ratio-light.svg">
 </picture>
 
-The fork uses less memory than upstream in every case except `bimaterial_2d`, where it uses 2% more for a reason not investigated. Its history is the same size as upstream's; the savings come from the kernel table, which is shared between modes and between the two sides of a homogeneous model ([design/convolution-engine.md](design/convolution-engine.md#memory)).
+The fork uses less memory than upstream in every case except `bimaterial_2d`, where it uses 2% more for a reason not investigated. Its history is the same size as upstream's, except that since #62 the history of the normal displacement takes memory only in the modes where that displacement is not exactly zero, which with the rate and state law is none of them; the other savings come from the kernel table, which is shared between modes and between the two sides of a homogeneous model ([design/convolution-engine.md](design/convolution-engine.md#memory)). The figure shows the fork before #62; since then `mode2_rate_state_3d` needs 0.55 of upstream's memory and `asperity_3d` 0.67 (256x256 and 256x64).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/memory-4096-dark.svg">
   <img alt="Peak memory at 4096x4096 extrapolated from 1024x1024: about 380 GB for upstream and 280 GB for the fork, against 112, 224 and 448 GB for requests of 16, 32 and 64 cores" src="figures/memory-4096-light.svg">
 </picture>
 
-Peak memory per grid point is nearly constant at fixed tcut and beta, so the memory of a 4096x4096 run can be extrapolated from the measured 1024x1024 runs. Neither code fits the 32-core request there; the fork would need about a fifth less memory to fit it. A 4096x4096 run therefore takes the 64-core request with either code, and the fork leaves more of it unused ([table](benchmark-tables.md#memory-per-grid-point-and-at-4096x4096)).
+Peak memory per grid point is nearly constant at fixed tcut and beta, so the memory of a 4096x4096 run can be extrapolated from the measured 1024x1024 runs. The figure shows the fork before #62, the same for both production laws. Upstream does not fit the 32-core request there, and neither does the fork with the slip-weakening law, which would need about a fifth less memory: that case takes the 64-core request with either code, and the fork leaves more of it unused ([table](benchmark-tables.md#memory-per-grid-point-and-at-4096x4096)). With the rate and state law the fork needs 12.1 KiB per point at 1024x1024 since #62, about 208 GB at 4096x4096, which fits the 32-core request (224 GB).
 
-Most of the memory is the convolution history, which holds the same values as upstream's ([where the memory goes](design/convolution-engine.md#memory)). A prototype that stores the history of the normal displacement only for the modes where it is not zero brought the rate-and-state case under the 32-core request with the same results, but made the cases with a nonzero normal displacement 4 to 8% slower at 1 to 4 threads, so it was not merged. The slip-weakening case cannot get under that request by any exact change of storage: its history alone is larger.
+Most of the memory is the convolution history, which holds the same values as upstream's ([where the memory goes](design/convolution-engine.md#memory)). Leaving out the history of the normal displacement where it stays zero costs the cases with a nonzero normal displacement up to 4% at 1 to 4 threads on the benchmark machine ([the trade](design/convolution-engine.md#the-history-of-the-normal-displacement)). The slip-weakening case cannot get under the 32-core request by any exact change of storage: its history alone is larger.
 
 ## The 2D cases above four threads
 

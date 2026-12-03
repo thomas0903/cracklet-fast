@@ -364,6 +364,11 @@ without its date and git block). Run on 3 December 2026 for `main` at
   restart and output files.
 - Against `main` as it was after #43, before the restart and FFT changes of
   #44, #46, #49 and #50, every comparison is bitwise equal.
+- #62 against the `main` it started from (`9a7555a`), in both directions:
+  every comparison is bitwise equal, after 16, 33 and 60 steps, and also with
+  the driver's grid raised to 256 points in 2D and 256 x 64 in 3D, where the
+  engines keep block buffers and the rate and state history holds the signs
+  of zero values of u2.
 - Before #16 (at #10 and #12) all 1445 comparisons against upstream were
   bitwise equal at 1 and 2 threads; the case `cohesive_2d_to_3d` then read a
   file of a 3D model, which #17 corrected (see #17 below).
@@ -1091,6 +1096,21 @@ are bitwise those of `main`, and the error messages are unchanged word for
 word. The protected statics `element_loop_threshold`,
 `min_elements_for_threads` and `min_elements_for_small_teams` of #23 (never
 in upstream) are constants in `rate_and_state_law.cc`.
+
+#62 History of the normal displacement only where it is needed. The engine
+stores the history of u2 of a mode only from the first value other than +0
+(bit for bit) that the mode receives. Results, restart files and output files
+are bitwise those of `main`, and restart files load and are written back byte
+for byte in both directions, with upstream and with earlier versions of the
+fork, signs of zero included. Memory: with the rate and state law u2 stays
+zero, and its history, a third of the total, takes no memory; peak memory of
+`mode2_rate_state_3d` drops by about a quarter (1076 to 799 MiB at 256x256,
+16872 to 12407 MiB at 1024x1024), and a 4096x4096 rate and state run needs
+about 208 GB instead of about 283 GB. Runs whose u2 is not zero need the same
+memory. The blank estimate of `initModel(beta, true)` still counts every
+history in full. Speed: runs whose u2 is not zero take up to 4% longer at 1
+to 4 threads on the benchmark machine
+([design/convolution-engine.md](design/convolution-engine.md#the-history-of-the-normal-displacement)).
 
 #26, #28 and #45 Benchmarks only (`benchmarks/`). No effect on the library.
 
