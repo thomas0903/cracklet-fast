@@ -38,6 +38,7 @@ import subprocess
 import sys
 import threading
 import time
+import typing
 from pathlib import Path
 
 CASES = [
@@ -433,11 +434,22 @@ def steal_jiffies():
         return None
 
 
-def measure(cmd, cwd, env, log_path, timeout):
-    """Run cmd once; wall time from start to exit, peak RSS and CPU time from os.wait4."""
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def measure(cmd, cwd, env, log_path, timeout, sampler=None, sample_every=0):
+    """Run cmd once; wall time from start to exit, peak RSS and CPU time from os.wait4.
+
+    With a sampler, sampler(pid) is called every sample_every seconds while the
+    run lasts, and the values it returns other than None come back in
+    "samples", each with the time since the start (many_threads/pair_run.py
+    records memory per NUMA node this way).
+    """
+    samples = []
     with open(log_path, "wb") as log:
         load = os.getloadavg()[0]
-        started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        started = utc_now()
         steal_before = steal_jiffies()
         start_affinity()
         start = time.perf_counter()
@@ -445,20 +457,34 @@ def measure(cmd, cwd, env, log_path, timeout):
         timer = threading.Timer(timeout, proc.kill) if timeout else None
         if timer:
             timer.start()
+        stop_sampling = threading.Event()
+
+        def sample():
+            while not stop_sampling.wait(sample_every):
+                value = sampler(proc.pid)
+                if value is not None:
+                    samples.append({"t_s": round(time.perf_counter() - start, 1), "value": value})
+
+        sampling = threading.Thread(target=sample, daemon=True) if sampler else None
+        if sampling:
+            sampling.start()
         _, status, rusage = os.wait4(proc.pid, 0)
         wall = time.perf_counter() - start
         steal_after = steal_jiffies()
         if timer:
             timer.cancel()
-    proc.returncode = os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status)
+        if sampling:
+            stop_sampling.set()
+            sampling.join()
+    returncode = os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status)
     # ru_maxrss is in KiB on Linux and in bytes on macOS.
     rss_bytes = rusage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-    return {
+    rec = {
         "wall_s": wall,
         "max_rss_mib": rss_bytes / 2**20,
         "user_s": rusage.ru_utime,
         "sys_s": rusage.ru_stime,
-        "returncode": proc.returncode,
+        "returncode": returncode,
         "loadavg_1min_before": load,
         "started_utc": started,
         # Machine-wide CPU seconds stolen by the hypervisor during the run.
@@ -467,6 +493,21 @@ def measure(cmd, cwd, env, log_path, timeout):
         # The OpenMP and cRacklet environment as the case saw it (inside any prefix command).
         "env": {k: v for k, v in env.items() if k.startswith(OPENMP_ENV_PREFIXES + (CRACKLET_ENV_PREFIX,))},
     }
+    if sampler:
+        rec["samples"] = samples
+    return rec
+
+
+def parse_bench_phases(log_path):
+    """The phase times of the last "[bench] setup_s=... solve_s=..." line in a case's log, as a dict."""
+    if not Path(log_path).exists():
+        return {}
+    lines = BENCH_LINE.findall(Path(log_path).read_text(errors="replace"))
+    phases = {}
+    for item in (lines[-1].split() if lines else []):
+        key, _, value = item.partition("=")
+        phases[key] = float(value)
+    return phases
 
 
 def run_process(cmd, cwd, threads, log_path, timeout, prefix):
@@ -496,12 +537,7 @@ def run_process(cmd, cwd, threads, log_path, timeout, prefix):
         print(f"run.py: warning: CPU time check {rec['cpu_check']}: {Path(cmd[0]).name} used "
               f"{rec['user_s'] + rec['sys_s']:.1f} s CPU in {rec['wall_s']:.1f} s with {threads} thread(s)",
               flush=True)
-    rec["phases"] = {}
-    if Path(log_path).exists():
-        match = BENCH_LINE.findall(Path(log_path).read_text(errors="replace"))
-        for item in (match[-1].split() if match else []):
-            key, _, value = item.partition("=")
-            rec["phases"][key] = float(value)
+    rec["phases"] = parse_bench_phases(log_path)
     return rec
 
 
@@ -516,6 +552,25 @@ def measure_main(argv):
 # --------------------------------------------------------------------------
 # Matrix
 # --------------------------------------------------------------------------
+class Config(typing.NamedTuple):
+    """One case at one size: the timing repetitions per thread count, and the
+    thread counts that get a field dump run."""
+    case: str
+    nx: int
+    nz: int
+    steps: int
+    reps: dict
+    dump_threads: list
+
+    @property
+    def size(self):
+        return size_label(self.nx, self.nz, self.steps)
+
+    @property
+    def threads(self):
+        return list(self.reps)
+
+
 def locate_cases(build):
     for d in (build / "benchmarks" / "cases", build / "cases", build):
         if (d / "bench_asperity_3d").exists():
@@ -611,7 +666,7 @@ def summarise(runs):
     return summary
 
 
-def main():
+def parse_arguments():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--build", required=True, type=Path,
                    help="build directory holding the case executables (in-tree or standalone build)")
@@ -642,54 +697,66 @@ def main():
                         "failures stay in the results")
     p.add_argument("--dry-run", action="store_true", help="print the matrix and exit")
     args = p.parse_args()
+    args.reps_top = max(args.reps, args.reps_top)
+    return args
 
+
+def build_matrix(args):
+    """The tier name, the thread counts and the configurations the command line asks for."""
     if args.grid:
         if args.cases == "all":
             sys.exit("run.py: --grid needs --cases")
         nx, nz, steps = parse_int_list(args.grid)
-        args.tier = "custom"
-        tier = {c: [(nx, nz, steps)] for c in args.cases.split(",")}
+        tier_name, tier = "custom", {c: [(nx, nz, steps)] for c in args.cases.split(",")}
     else:
-        tier = TIERS[args.tier]
+        tier_name, tier = args.tier, TIERS[args.tier]
     cases = [c for c in CASES if c in tier] if args.cases == "all" else args.cases.split(",")
     unknown = [c for c in cases if c not in tier or c not in CASES]
     if unknown:
-        sys.exit(f"run.py: cases not in tier {args.tier}: {', '.join(unknown)}")
+        sys.exit(f"run.py: cases not in tier {tier_name}: {', '.join(unknown)}")
     cpus = usable_cpus()
-    threads = parse_int_list(args.threads) if args.threads else [t for t in DEFAULT_THREADS if t <= cpus]
-    configs = []  # (case, nx, nz, steps, thread counts, dump thread counts)
-    for c in cases:
-        for nx, nz, steps, *only in tier[c]:
-            ts = [t for t in only[0] if t <= cpus and (not args.threads or t in threads)] if only else threads
-            if ts:
-                configs.append((c, nx, nz, steps, ts, select_dump_threads(args.dump_threads, ts)))
+    # A thread count given twice (--threads 1,1,4) runs once; the order is kept.
+    threads = (list(dict.fromkeys(parse_int_list(args.threads))) if args.threads
+               else [t for t in DEFAULT_THREADS if t <= cpus])
+    configs = []
+    for case in cases:
+        for nx, nz, steps, *only in tier[case]:
+            run_threads = ([t for t in only[0] if t <= cpus and (not args.threads or t in threads)]
+                           if only else threads)
+            if run_threads:
+                reps = {t: args.reps_top if t == max(run_threads) else args.reps for t in run_threads}
+                configs.append(Config(case, nx, nz, steps, reps,
+                                      select_dump_threads(args.dump_threads, run_threads)))
+    return tier_name, threads, configs
 
-    reps_top = max(args.reps, args.reps_top)
 
-    def reps_at(t, ts):
-        return reps_top if t == max(ts) else args.reps
+def print_matrix(tier_name, configs, args):
+    nb_runs = sum(sum(c.reps.values()) + len(c.dump_threads) for c in configs)
+    print(f"tier {tier_name}: {len(configs)} case sizes, {args.reps} reps ({args.reps_top} at the highest "
+          f"thread count), {nb_runs} runs")
+    for c in configs:
+        print(f"  {c.case:22s} {c.size:16s} threads {c.threads}, dumps at {c.dump_threads or 'none'}")
 
-    n_runs = sum(sum(reps_at(t, ts) for t in ts) + len(ds) for *_, ts, ds in configs)
-    print(f"tier {args.tier}: {len(configs)} case sizes, {args.reps} reps ({reps_top} at the highest "
-          f"thread count), {n_runs} runs")
-    for c, nx, nz, steps, ts, ds in configs:
-        print(f"  {c:22s} {size_label(nx, nz, steps):16s} threads {ts}, dumps at {ds or 'none'}")
-    if args.dry_run:
-        return 0
 
-    case_dir = locate_cases(args.build.resolve())
-    out = args.out.resolve()
+# --------------------------------------------------------------------------
+# Result set
+# --------------------------------------------------------------------------
+def open_output(out, resume):
+    """Create the output directory; return the results.json of an earlier session when resuming."""
     previous = None
-    if args.resume and (out / "results.json").exists():
+    if resume and (out / "results.json").exists():
         previous = json.loads((out / "results.json").read_text())
     elif out.exists() and any(out.iterdir()):
         sys.exit(f"run.py: {out} exists and is not empty (use --resume to continue it)")
-    work, logs = out / "work", out / "logs"
-    for d in (work, logs):
+    for d in (out / "work", out / "logs"):
         d.mkdir(parents=True, exist_ok=True)
+    return previous
 
-    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-    session = {
+
+def new_session(args, threads, case_dir):
+    """Machine, build, harness and settings of this invocation of run.py."""
+    now = utc_now()
+    return {
         "session": args.session or f"session-{now}",
         "started_utc": now,
         "ended_utc": now,
@@ -697,113 +764,156 @@ def main():
         "build": build_info(case_dir),
         "harness": git_info(Path(__file__).resolve().parent),
         "settings": {
-            "threads": threads, "reps": args.reps, "reps_top": reps_top, "dump_threads": args.dump_threads,
+            "threads": threads, "reps": args.reps, "reps_top": args.reps_top,
+            "dump_threads": args.dump_threads,
             "exclusive_prefix": bool(args.exclusive_prefix), "shared_prefix": bool(args.shared_prefix),
             "omp_env": {k: v for k, v in os.environ.items() if k.startswith(OPENMP_ENV_PREFIXES)
                         and k != "OMP_NUM_THREADS"},
             "cracklet_env": {k: v for k, v in os.environ.items() if k.startswith(CRACKLET_ENV_PREFIX)},
         },
     }
+
+
+def new_results(label, tier_name, session):
     # The top-level machine, build, harness and settings are those of the first
     # session; every session keeps its own copy in "sessions".
-    results = {"schema": 2, "label": args.label, "tier": args.tier, "created_utc": now,
-               **{k: session[k] for k in ("machine", "build", "harness", "settings")},
-               "sessions": [session], "runs": [], "summary": [], "dumps": []}
-    if previous:
-        if previous.get("tier") != args.tier:
-            sys.exit(f"run.py: refusing to resume, {out} holds tier {previous.get('tier')!r}, "
-                     f"this command runs tier {args.tier!r}")
-        first = previous.get("sessions", [previous])[0]
-        changed = [f"{section} {key}: was {first[section].get(key)!r}, now {session[section].get(key)!r}"
-                   for section, keys in RESUME_KEYS.items() for key in keys
-                   if key in first.get(section, {}) and key in session[section]
-                   and first[section][key] != session[section][key]]
-        if changed:
-            sys.exit("run.py: refusing to resume, the build or machine changed since the first session:\n  "
-                     + "\n  ".join(changed))
-        for key in ("label", "created_utc", "machine", "build", "harness", "settings"):
-            results[key] = previous.get(key, results[key])
-        results["settings"]["reps"] = max(args.reps, results["settings"].get("reps", 0))
-        results["settings"]["reps_top"] = max(reps_top, results["settings"].get("reps_top", 0))
-        results["sessions"] = previous.get("sessions") or [{
-            "session": f"session-{previous.get('created_utc')}", "started_utc": previous.get("created_utc"),
-            "ended_utc": previous.get("resumed_utc"), "machine": previous["machine"],
-            "build": previous["build"], "harness": previous.get("harness"), "settings": previous["settings"]}]
-        results["sessions"].append(session)
-        # A failed run stays on record, so that the summary and compare.py
-        # still count it; its repetition or dump is run again below.
-        results["runs"] = previous["runs"]
-        results["dumps"] = previous["dumps"]
-    earlier_failures = sum(r["returncode"] != 0 for r in results["runs"] + results["dumps"])
-    done_runs = {(r["case"], r["size"], r["threads"], r["rep"]) for r in results["runs"] if r["returncode"] == 0}
+    return {"schema": 2, "label": label, "tier": tier_name, "created_utc": session["started_utc"],
+            **{k: session[k] for k in ("machine", "build", "harness", "settings")},
+            "sessions": [session], "runs": [], "summary": [], "dumps": []}
+
+
+def resume_results(results, previous, session, args, out):
+    """Continue the result set of earlier sessions; exit when the tier, build or machine changed."""
+    if previous.get("tier") != results["tier"]:
+        sys.exit(f"run.py: refusing to resume, {out} holds tier {previous.get('tier')!r}, "
+                 f"this command runs tier {results['tier']!r}")
+    first = previous.get("sessions", [previous])[0]
+    changed = [f"{section} {key}: was {first[section].get(key)!r}, now {session[section].get(key)!r}"
+               for section, keys in RESUME_KEYS.items() for key in keys
+               if key in first.get(section, {}) and key in session[section]
+               and first[section][key] != session[section][key]]
+    if changed:
+        sys.exit("run.py: refusing to resume, the build or machine changed since the first session:\n  "
+                 + "\n  ".join(changed))
+    for key in ("label", "created_utc", "machine", "build", "harness", "settings"):
+        results[key] = previous.get(key, results[key])
+    results["settings"]["reps"] = max(args.reps, results["settings"].get("reps", 0))
+    results["settings"]["reps_top"] = max(args.reps_top, results["settings"].get("reps_top", 0))
+    results["sessions"] = previous.get("sessions") or [{
+        "session": f"session-{previous.get('created_utc')}", "started_utc": previous.get("created_utc"),
+        "ended_utc": previous.get("resumed_utc"), "machine": previous["machine"],
+        "build": previous["build"], "harness": previous.get("harness"), "settings": previous["settings"]}]
+    results["sessions"].append(session)
+    # A failed run stays on record, so that the summary and compare.py still
+    # count it; run_matrix runs its repetition or dump again.
+    results["runs"] = previous["runs"]
+    results["dumps"] = previous["dumps"]
+
+
+def write_results(out, results, session):
+    """Write results.json (replacing it in one step) and summary.md."""
+    session["ended_utc"] = utc_now()
+    results["summary"] = summarise(results["runs"])
+    tmp = out / "results.json.tmp"
+    tmp.write_text(json.dumps(results, indent=1) + "\n")
+    tmp.replace(out / "results.json")
+    (out / "summary.md").write_text(markdown_summary(results))
+
+
+# --------------------------------------------------------------------------
+# Running the matrix
+# --------------------------------------------------------------------------
+def run_case(config, threads, tag, dump, case_dir, out, args):
+    """Run one case once, a timing repetition or a dump run; return its record and run directory."""
+    name = f"{config.case}-{config.size}-t{threads}-{tag}"
+    run_dir = out / "work" / name
+    shutil.rmtree(run_dir, ignore_errors=True)
+    run_dir.mkdir()
+    executable = case_dir / f"bench_{CASE_EXECUTABLE.get(config.case, config.case)}"
+    cmd = [str(executable), "--nx", str(config.nx), "--steps", str(config.steps), "--out", str(run_dir)]
+    if config.nz > 1:
+        cmd += ["--nz", str(config.nz)]
+    cmd += CASE_ARGS.get(config.case, [])
+    if dump:
+        cmd.append("--dump")
+    log = out / "logs" / f"{name}.log"
+    prefix = args.shared_prefix if dump else args.exclusive_prefix
+    rec = run_process(cmd, case_dir, threads, log, args.timeout, prefix)
+    rec.update({"case": config.case, "size": config.size, "nx": config.nx, "nz": config.nz,
+                "steps": config.steps, "threads": threads})
+    status = "ok" if rec["returncode"] == 0 else f"FAILED rc={rec['returncode']}, see {log.name}"
+    print(f"  {config.case:22s} {rec['size']:16s} t={threads:<3d} {tag:6s} {rec['wall_s']:9.2f} s "
+          f"{rec['max_rss_mib']:9.1f} MiB  {status}", flush=True)
+    return rec, run_dir
+
+
+def keep_dump(rec, run_dir, out):
+    """Move the fields, observables and output files of a dump run to dumps/<case>/<size>/t<N>/."""
+    dest = out / "dumps" / rec["case"] / rec["size"] / f"t{rec['threads']}"
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    for name in ("fields", "observables.txt", "case.json"):
+        if (run_dir / name).exists():
+            shutil.move(str(run_dir / name), str(dest / name))
+    dtypes = {f.name: dtype for pattern, dtype in CASE_OUTPUTS.get(rec["case"], {}).items()
+              for f in run_dir.glob(pattern)}
+    if dtypes:
+        (dest / "outputs").mkdir()
+        for name in dtypes:
+            shutil.move(str(run_dir / name), str(dest / "outputs" / name))
+        (dest / "outputs" / "dtypes.json").write_text(json.dumps(dtypes, indent=1) + "\n")
+    shutil.rmtree(run_dir)
+    rec["dir"] = str(dest.relative_to(out))
+
+
+def run_matrix(configs, results, session, case_dir, out, args):
+    """Run every dump and timing repetition that has no successful run in results yet."""
     done_dumps = {(d["case"], d["size"], d["threads"]) for d in results["dumps"] if d["returncode"] == 0}
-
-    def write_results():
-        session["ended_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-        results["summary"] = summarise(results["runs"])
-        tmp = out / "results.json.tmp"
-        tmp.write_text(json.dumps(results, indent=1) + "\n")
-        tmp.replace(out / "results.json")
-        (out / "summary.md").write_text(markdown_summary(results))
-
-    def execute(case, nx, nz, steps, t, tag, dump):
-        run_dir = work / f"{case}-{size_label(nx, nz, steps)}-t{t}-{tag}"
-        shutil.rmtree(run_dir, ignore_errors=True)
-        run_dir.mkdir()
-        executable = case_dir / f"bench_{CASE_EXECUTABLE.get(case, case)}"
-        cmd = [str(executable), "--nx", str(nx), "--steps", str(steps), "--out", str(run_dir)]
-        if nz > 1:
-            cmd += ["--nz", str(nz)]
-        cmd += CASE_ARGS.get(case, [])
-        if dump:
-            cmd.append("--dump")
-        log = logs / f"{case}-{size_label(nx, nz, steps)}-t{t}-{tag}.log"
-        prefix = args.shared_prefix if dump else args.exclusive_prefix
-        rec = run_process(cmd, case_dir, t, log, args.timeout, prefix)
-        rec.update({"case": case, "size": size_label(nx, nz, steps), "nx": nx, "nz": nz,
-                    "steps": steps, "threads": t})
-        status = "ok" if rec["returncode"] == 0 else f"FAILED rc={rec['returncode']}, see {log.name}"
-        print(f"  {case:22s} {rec['size']:16s} t={t:<3d} {tag:6s} {rec['wall_s']:9.2f} s "
-              f"{rec['max_rss_mib']:9.1f} MiB  {status}", flush=True)
-        return rec, run_dir
+    done_runs = {(r["case"], r["size"], r["threads"], r["rep"]) for r in results["runs"] if r["returncode"] == 0}
 
     # Field dumps first: they also check that every case runs before the timing.
-    for case, nx, nz, steps, _, dump_threads in configs:
-        for t in dump_threads:
-            if (case, size_label(nx, nz, steps), t) in done_dumps:
+    for config in configs:
+        for threads in config.dump_threads:
+            if (config.case, config.size, threads) in done_dumps:
                 continue
-            rec, run_dir = execute(case, nx, nz, steps, t, "dump", True)
-            dest = out / "dumps" / case / rec["size"] / f"t{t}"
-            shutil.rmtree(dest, ignore_errors=True)
-            dest.mkdir(parents=True)
-            for name in ("fields", "observables.txt", "case.json"):
-                if (run_dir / name).exists():
-                    shutil.move(str(run_dir / name), str(dest / name))
-            dtypes = {f.name: dtype for pattern, dtype in CASE_OUTPUTS.get(case, {}).items()
-                      for f in run_dir.glob(pattern)}
-            if dtypes:
-                (dest / "outputs").mkdir()
-                for name in dtypes:
-                    shutil.move(str(run_dir / name), str(dest / "outputs" / name))
-                (dest / "outputs" / "dtypes.json").write_text(json.dumps(dtypes, indent=1) + "\n")
-            shutil.rmtree(run_dir)
-            rec["dir"] = str(dest.relative_to(out))
+            rec, run_dir = run_case(config, threads, "dump", True, case_dir, out, args)
+            keep_dump(rec, run_dir, out)
             results["dumps"].append(rec)
-            write_results()
+            write_results(out, results, session)
 
     # Timing runs, repetitions interleaved so slow drifts spread over all configs.
-    for rep in range(reps_top):
-        for case, nx, nz, steps, run_threads, _ in configs:
-            for t in run_threads:
-                if rep >= reps_at(t, run_threads) or (case, size_label(nx, nz, steps), t, rep) in done_runs:
+    nb_reps = max((n for config in configs for n in config.reps.values()), default=0)
+    for rep in range(nb_reps):
+        for config in configs:
+            for threads, config_reps in config.reps.items():
+                if rep >= config_reps or (config.case, config.size, threads, rep) in done_runs:
                     continue
-                rec, run_dir = execute(case, nx, nz, steps, t, f"rep{rep}", False)
+                rec, run_dir = run_case(config, threads, f"rep{rep}", False, case_dir, out, args)
                 shutil.rmtree(run_dir)
                 rec["rep"] = rep
                 results["runs"].append(rec)
-                write_results()
+                write_results(out, results, session)
 
-    shutil.rmtree(work, ignore_errors=True)
+
+def main():
+    args = parse_arguments()
+    tier_name, threads, configs = build_matrix(args)
+    print_matrix(tier_name, configs, args)
+    if args.dry_run:
+        return 0
+
+    case_dir = locate_cases(args.build.resolve())
+    out = args.out.resolve()
+    previous = open_output(out, args.resume)
+    session = new_session(args, threads, case_dir)
+    results = new_results(args.label, tier_name, session)
+    if previous:
+        resume_results(results, previous, session, args, out)
+    earlier_failures = sum(r["returncode"] != 0 for r in results["runs"] + results["dumps"])
+
+    run_matrix(configs, results, session, case_dir, out, args)
+
+    shutil.rmtree(out / "work", ignore_errors=True)
     failed = [r for r in results["runs"] + results["dumps"] if r["returncode"] != 0]
     print(f"wrote {out / 'results.json'}" + (f", {len(failed)} failed runs" if failed else "")
           + (f" ({earlier_failures} of them in earlier sessions)" if earlier_failures else ""))

@@ -18,7 +18,8 @@ after all runs, compare.py compares the first label with each other one
 (OUT/compare-<label>.md), the SHA-256 of every dump file is written to
 OUT/<label>/dump_sha256.txt (to check bitwise identity across thread counts
 measured in other containers) and, unless --keep-dumps is given, the large
-binary dump files are deleted so that only small files remain.
+binary dump files are deleted so that only small files remain. pair_run.py
+exits 1 when a comparison fails.
 
 Several labels may use the same build with a different placement: --label-prefix
 LABEL=numactl+--interleave=0,1 puts a command (+ for blanks) in front of the
@@ -36,11 +37,8 @@ import os
 import re
 import shlex
 import shutil
-import statistics
 import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -86,44 +84,17 @@ def allowed(field):
 
 
 def measure(cmd, cwd, env, log_path, timeout, numa_every):
-    """Wall time, peak RSS and CPU time of one run (os.wait4), as run.py measures."""
-    samples = []
-    with open(log_path, "wb") as log:
-        load = os.getloadavg()
-        started = now()
-        start = time.perf_counter()
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
-        done = threading.Event()
-
-        def sample():
-            while not done.wait(numa_every):
-                s = numa_resident(proc.pid)
-                if s:
-                    samples.append({"t_s": round(time.perf_counter() - start, 1), "mib": s})
-
-        sampler = threading.Thread(target=sample, daemon=True) if numa_every else None
-        if sampler:
-            sampler.start()
-        timer = threading.Timer(timeout, proc.kill)
-        timer.start()
-        _, status, rusage = os.wait4(proc.pid, 0)
-        wall = time.perf_counter() - start
-        done.set()
-        timer.cancel()
-    rc = os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status)
-    rec = {"wall_s": wall, "max_rss_mib": rusage.ru_maxrss / 1024, "user_s": rusage.ru_utime,
-           "sys_s": rusage.ru_stime, "returncode": rc, "loadavg_1min_before": load[0],
-           "loadavg_before": list(load), "started_utc": started,
-           "env": {k: v for k, v in env.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))}}
+    """One run measured by run.py's measure, with the load average and, every
+    numa_every seconds, the resident memory per NUMA node."""
+    load = os.getloadavg()
+    rec = harness.measure(cmd, cwd, env, log_path, timeout,
+                          sampler=numa_resident if numa_every else None, sample_every=numa_every)
+    rec["loadavg_before"] = list(load)
     if numa_every:
-        rec["numa_samples"] = samples
+        rec["numa_samples"] = [{"t_s": s["t_s"], "mib": s["value"]} for s in rec.pop("samples")]
     threads = int(env["OMP_NUM_THREADS"])
-    rec["cpu_check"] = harness.cpu_check(threads, rec["user_s"], rec["sys_s"], wall)
-    rec["phases"] = {}
-    match = harness.BENCH_LINE.findall(Path(log_path).read_text(errors="replace"))
-    for item in (match[-1].split() if match else []):
-        key, _, value = item.partition("=")
-        rec["phases"][key] = float(value)
+    rec["cpu_check"] = harness.cpu_check(threads, rec["user_s"], rec["sys_s"], rec["wall_s"])
+    rec["phases"] = harness.parse_bench_phases(log_path)
     return rec
 
 
@@ -155,6 +126,9 @@ def main():
     p.add_argument("--timeout", type=float, default=7200)
     p.add_argument("--note", default="", help="free text stored in results.json (cores, nodes, ...)")
     args = p.parse_args()
+    # The cases run in their build directory, so a relative --out would send
+    # their output files there.
+    args.out = args.out.resolve()
 
     builds = [b.split("=", 1) for b in args.build]
     size = harness.size_label(args.nx, args.nz, args.steps)
@@ -212,21 +186,7 @@ def main():
     if args.dump:
         for label, _ in builds:
             rec, run_dir = execute(label, "dump", True)
-            dest = args.out / label / "dumps" / args.case / size / f"t{args.threads}"
-            shutil.rmtree(dest, ignore_errors=True)
-            dest.mkdir(parents=True)
-            for name in ("fields", "observables.txt", "case.json"):
-                if (run_dir / name).exists():
-                    shutil.move(str(run_dir / name), str(dest / name))
-            dtypes = {f.name: dt for pat, dt in harness.CASE_OUTPUTS.get(args.case, {}).items()
-                      for f in run_dir.glob(pat)}
-            if dtypes:
-                (dest / "outputs").mkdir()
-                for name in dtypes:
-                    shutil.move(str(run_dir / name), str(dest / "outputs" / name))
-                (dest / "outputs" / "dtypes.json").write_text(json.dumps(dtypes, indent=1) + "\n")
-            shutil.rmtree(run_dir)
-            rec["dir"] = str(dest.relative_to(args.out / label))
+            harness.keep_dump(rec, run_dir, args.out / label)
             results[label]["dumps"].append(rec)
             write(label)
 
@@ -258,6 +218,7 @@ def main():
     (args.out / "summary.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
 
+    compare_failed = False
     if args.dump:
         for label, _ in builds:
             root = args.out / label / "dumps"
@@ -267,6 +228,7 @@ def main():
             cmd = [sys.executable, str(HERE.parent / "compare.py"), str(args.out / base_label), str(args.out / label),
                    "--correctness-only", "--json", str(args.out / f"compare-{label}.json")]
             res = subprocess.run(cmd, capture_output=True, text=True)
+            compare_failed = compare_failed or res.returncode != 0
             (args.out / f"compare-{label}.md").write_text(res.stdout + res.stderr)
             print(f"compare.py {base_label} vs {label}: exit {res.returncode}, "
                   f"{(res.stdout.strip().splitlines() or [''])[-1]}", flush=True)
@@ -275,7 +237,8 @@ def main():
                 for f in (args.out / label / "dumps").rglob("*"):
                     if f.suffix in (".f64", ".cra"):
                         f.unlink()
+    return 1 if compare_failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
