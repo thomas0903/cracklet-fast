@@ -8,9 +8,8 @@
 // registered field byte for byte. The sizes are above the threshold of
 // point_threads.hh: on every team of the tests the
 // point loops of every model run on threads, and so do the transforms of the
-// two sides in the models with serial FFTs. The FFTs are set up with the same
-// number of threads in every run, so that only the thread count of the time
-// stepping changes.
+// two sides in the models with serial FFTs and the blocked FFTs of the
+// larger plane.
 #include "cohesive_law.hh"
 #include "interfacer.hh"
 #include "regularized_coulomb_law.hh"
@@ -76,8 +75,6 @@ struct RunResult {
 };
 
 /* -------------------------------------------------------------------------- */
-const int fftw_threads = 4;
-
 // Sets the number of threads of the next parallel regions and returns the
 // number of threads a parallel region really gets, which OMP_THREAD_LIMIT or a
 // dynamic adjustment could make smaller
@@ -107,7 +104,6 @@ int setThreads(int nb_threads) {
 // parallel)
 RunResult runInterface(int nb_threads, UInt nex, UInt nez, UInt nb_steps,
                        const std::string &dir, Failures &failures) {
-  setThreads(fftw_threads);
   std::filesystem::create_directories(dir);
   const Real dom_sizex = 1.0, dom_sizez = dom_sizex * nez / nex;
   const UInt nb_points = nex * nez;

@@ -31,6 +31,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "crack_profile.hh"
+#include "point_threads.hh"
 #include <vector>
 #include <complex>
 #include <fftw3.h>
@@ -108,22 +109,6 @@ bool useRowsThenColumns(UInt nex, UInt nez) {
   return nex > 1 && nez > 1 && n_points >= min_points_for_rows_then_columns;
 }
 
-// Number of threads for the FFTs: the threads only change the speed, never
-// the results, so this may depend on anything.
-UInt fftThreads(UInt nex, UInt nez, bool rows_then_columns) {
-#if defined (_OPENMP)
-  if (rows_then_columns) {
-    const std::uint64_t min_points_per_thread = 1u << 12;
-    const std::uint64_t n_points = std::uint64_t(nex)*nez;
-    const std::uint64_t max_threads = omp_get_max_threads();
-    return std::max<std::uint64_t>(1, std::min(max_threads, n_points/min_points_per_thread));
-  }
-#else
-  (void)nex; (void)nez; (void)rows_then_columns;
-#endif
-  return 1;
-}
-
 } // namespace
 
 /* -------------------------------------------------------------------------- */
@@ -160,7 +145,6 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
 
   const bool rows_then_columns = useRowsThenColumns(nex, nez);
   fft_method = rows_then_columns ? FFTMethod::rows_then_columns : FFTMethod::whole_grid;
-  fft_threads = fftThreads(nex, nez, rows_then_columns);
 
   data_fft = new fftw_complex[n_fft_per_dim*3];
 
@@ -246,7 +230,6 @@ void CrackProfile::releaseFFTSetUp() {
   delete[] data_fft;
   data_fft=NULL;
   fft_method=FFTMethod::whole_grid;
-  fft_threads=1;
 
   --fftw_profiles_alive;
 }
@@ -359,12 +342,8 @@ void CrackProfile::transformRowsThenColumns(bool forward_fft, Real * spectrum_ou
 
   // The loops below only decide which thread transforms which block; each
   // block goes through the same plan whatever the thread count. Called from
-  // inside a parallel region, the transform runs on the calling thread. The
-  // region takes the whole team even when fft_threads is smaller (a plane of
-  // fewer than 4096 points per thread): GCC's OpenMP runtime ends the threads
-  // that a smaller team leaves out and starts new ones for the next full
-  // team, which costs more than threads without a block to transform.
-#pragma omp parallel if (fft_threads > 1)
+  // inside a parallel region, the transform runs on the calling thread.
+#pragma omp parallel if (cRacklet::internal::useThreads(nex*nez, min_points_for_rows_then_columns))
   {
     if (forward_fft) {
 #pragma omp for schedule(static)

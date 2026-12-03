@@ -77,10 +77,7 @@ public:
   // crack_profile in initialized to perform eihter forward (forward_fft=true)
   // or backward ((forward_fft=false) operations. A previous set-up of this
   // profile is released first, without the fftw_cleanup that finalizeFFT
-  // runs after the last set-up: new plans follow at once. The number of
-  // threads of the transforms is fixed here, from omp_get_max_threads() at
-  // this call (see getFFTThreads): set the number of threads before
-  // initFFT, or before SpectralModel::initModel, which calls it.
+  // runs after the last set-up: new plans follow at once.
   void initFFT(bool forward_fft, UInt dim);
   // finalize and free fftw library objects. Calling it again does nothing.
   // When the last profile with FFTs in the process is finalized, this calls
@@ -137,19 +134,9 @@ public:
   // transform. The profile must have been initialized with
   // initFFT(false, dim).
   void backwardFFT();
-  // number of OpenMP threads each FFT of this profile runs on: 1 before
-  // initFFT, without OpenMP, or when the grid is too small to gain from more.
-  // initFFT fixes it from omp_get_max_threads() at that moment. A program
-  // that raises the number of threads afterwards (omp_set_num_threads) keeps
-  // the old number for these transforms until initFFT runs again; a lower
-  // number takes effect, since each transform runs in a parallel region of
-  // the current team. The number of threads never changes the results, only
-  // the speed. The transforms of two profiles can run at the same time from
-  // two threads; a transform started inside a parallel region runs on the
-  // thread that calls it (OpenMP does not nest parallel regions by default)
-  // and gives the same results, so running the two sides side by side only
-  // pays when this is 1.
-  UInt getFFTThreads() const {return fft_threads;}
+  // true when the FFTs run as blocks of rows and columns on all the threads
+  // (planes of 2^16 points or more), false for one fftw plan on one thread
+  bool usesBlockedFFT() const {return fft_method == FFTMethod::rows_then_columns;}
   // the spectrum buffer described above (output of the forward FFT, input of
   // the backward FFT): [component][mode][re,im], means included.
   // NULL until initFFT has been called and after finalizeFFT.
@@ -201,8 +188,6 @@ private:
   };
   // one entry per component with the rows_then_columns method, empty otherwise
   std::vector<ComponentPlans> component_plans;
-  // number of threads the transforms run on
-  UInt fft_threads;
   // run the transforms of the rows_then_columns method
   // For a forward transform with spectrum_out, also copies the spectrum of
   // each of the first n_components components without its mean to
@@ -225,7 +210,6 @@ inline CrackProfile::CrackProfile(){
   data_fft=NULL;
   fft_method=FFTMethod::whole_grid;
   whole_grid_plan=NULL;
-  fft_threads=1;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -285,13 +269,11 @@ inline void CrackProfile::takeFFTSetUp(CrackProfile & other) noexcept {
   fft_method = other.fft_method;
   whole_grid_plan = other.whole_grid_plan;
   component_plans = std::move(other.component_plans);
-  fft_threads = other.fft_threads;
 
   other.data_fft = NULL;
   other.fft_method = FFTMethod::whole_grid;
   other.whole_grid_plan = NULL;
   other.component_plans.clear();
-  other.fft_threads = 1;
 }
 
 /* -------------------------------------------------------------------------- */

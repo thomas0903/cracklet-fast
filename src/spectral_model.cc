@@ -60,14 +60,11 @@ using cRacklet::internal::useThreads;
 // whether they run on threads.
 constexpr Idx traction_work_per_mode = 50;
 
-// True when the FFTs of the top and bottom profiles (n_points points each)
-// should run at the same time, one on each of two threads. Only when each
-// side's transform runs on one thread (getFFTThreads() == 1): a transform that
-// splits its blocks over the threads would get one thread inside a parallel
-// region.
+// True when the FFTs of the top and bottom profiles should run side by side,
+// one per thread: only when each runs on one thread (no blocked FFT)
 bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & bot,
                                 UInt n_points) {
-  return top.getFFTThreads() == 1 && bot.getFFTThreads() == 1 &&
+  return !top.usesBlockedFFT() && !bot.usesBlockedFFT() &&
     useThreads(n_points, point_loop_min_points);
 }
 
