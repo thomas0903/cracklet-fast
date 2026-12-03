@@ -410,7 +410,11 @@ void SpectralModel::initConvolutionEngines(bool blank) {
     loadKernelFunctors(nu[side], side, same_materials,
                        same_kernels_as_top ? nullptr : kernels[side].get());
 
-    if (!blank) {
+    // A bottom side with the kernels of the top side starts without an engine
+    // of its own: while its displacements are the mirror image of those of
+    // the top side, its convolutions are the mirror image of the top ones
+    // (see fftOnDisplacements)
+    if (!blank && !same_kernels_as_top) {
       ModalConvolutionEngine *& convolutions = (side == 0) ? convolutions_top : convolutions_bot;
       convolutions = new ModalConvolutionEngine(kernels[side], history_lengths[side],
                                                 cos_angle, sin_angle);
@@ -457,7 +461,13 @@ void SpectralModel::restartModel(bool from_2dto3d) {
     interface_law->restart(false,nx);
   
   UInt step_top = convolutions_top->readRestart(convolutionRestartFile(0), nb_2d_modes, scaling_2d);
-  UInt step_bot = convolutions_bot->readRestart(convolutionRestartFile(1), nb_2d_modes, scaling_2d);
+  UInt step_bot = step_top;
+  // A bottom history that is the mirror image of the top one needs no engine
+  if (!convolutions_bot &&
+      !convolutions_top->restartFileIsMirrorImage(convolutionRestartFile(1), nb_2d_modes, scaling_2d))
+    createBottomEngine();
+  if (convolutions_bot)
+    step_bot = convolutions_bot->readRestart(convolutionRestartFile(1), nb_2d_modes, scaling_2d);
 
   if(step_top==step_bot)
     it = step_top+1;
@@ -482,7 +492,20 @@ void SpectralModel::pauseModel() {
     interface_law->restart(true);
   
   convolutions_top->writeRestart(convolutionRestartFile(0));
-  convolutions_bot->writeRestart(convolutionRestartFile(1));
+  if (convolutions_bot)
+    convolutions_bot->writeRestart(convolutionRestartFile(1));
+  else
+    convolutions_top->writeRestart(convolutionRestartFile(1), true);
+}
+
+/* -------------------------------------------------------------------------- */
+void SpectralModel::createBottomEngine() {
+
+  // Same kernel table, history lengths and angles as the top engine (see
+  // initConvolutionEngines)
+  convolutions_bot = new ModalConvolutionEngine(convolutions_top->getKernels(),
+                                                convolutions_top->getHistoryLengths(),
+                                                cos_angle, sin_angle);
 }
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingCase(Real load, Real psi, Real phi, bool write) {
@@ -690,8 +713,32 @@ void SpectralModel::fftOnDisplacements() {
     for (UInt side = 0; side < 2; ++side)
       displacements[side].stridedFFT(spectra[side], dim);
   }
+  // Without an engine of its own, the bottom side has received the mirror
+  // image of every top spectrum so far (see ModalConvolutionEngine). The
+  // first spectrum that is not gives it an engine holding the mirror image of
+  // the top history, which is what it would hold had it had one from the
+  // start, and from then on the model has two engines, as when the materials
+  // differ.
+  if (!convolutions_bot) {
+    using Engine = ModalConvolutionEngine;
+    const Engine::MirrorImage mirror =
+      Engine::compareWithMirrorImage(U_top, U_bot, total_nele_fft-1);
+    const bool mirrored = (mirror == Engine::MirrorImage::exact) ||
+      ((mirror == Engine::MirrorImage::zeros_of_other_sign) &&
+       convolutions_top->noteZerosOfOtherSignInMirrorImage(U_top, U_bot));
+    if (!mirrored) {
+      createBottomEngine();
+      // Before the first push a new engine already holds that (the cohesive
+      // laws leave the mirror at the first push)
+      if (convolutions_top->getNbPushes() > 0)
+        convolutions_bot->setToMirrorImageOf(*convolutions_top);
+    }
+  }
   // Store the new spectra in the convolution histories of both sides
-  ModalConvolutionEngine::push({convolutions_top, convolutions_bot}, {U_top, U_bot});
+  if (convolutions_bot)
+    ModalConvolutionEngine::push({convolutions_top, convolutions_bot}, {U_top, U_bot});
+  else
+    ModalConvolutionEngine::push({convolutions_top}, {U_top});
 }
 
 /* -------------------------------------------------------------------------- */
@@ -702,7 +749,7 @@ inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), 
 } // namespace
 
 /* -------------------------------------------------------------------------- */
-template <UInt interface_dim>
+template <UInt interface_dim, bool mirror_of_top>
 void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
                                              UInt first_mode, UInt end_mode) {
 
@@ -736,7 +783,21 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
      F_it is laid out as [component][mode][re|im] with the mean (mode 0) first. */
 
   using Engine = ModalConvolutionEngine;
-  const Engine & convolutions = (side == 0) ? *convolutions_top : *convolutions_bot;
+  // With mirror_of_top, the bottom side has no engine and the mirror image of
+  // the top history: its convolutions of uL and uT are the mirror image of
+  // the top ones and those of u2 are the same (see ModalConvolutionEngine).
+  // A template parameter, so that a model with two engines runs the code it
+  // ran before this option existed.
+  const Engine & convolutions = (side == 0 || mirror_of_top) ? *convolutions_top : *convolutions_bot;
+  auto convolution = [&](UInt mode, Engine::Convolution which) {
+    const std::complex<Real> value = convolutions.convolution(mode, which);
+    if constexpr (mirror_of_top) {
+      if (which != Engine::_h12_u2 && which != Engine::_h22_u2)
+        return std::complex<Real>(Engine::mirroredAlongInterface(value.real()),
+                                  Engine::mirroredAlongInterface(value.imag()));
+    }
+    return value;
+  };
   const Real * U = (side == 0) ? U_top : U_bot;
   const Real sigma = (side == 0) ? 1. : -1.;
   const Real D = 2 - eta[side];
@@ -759,11 +820,11 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
     if constexpr (interface_dim == 2)
       UL = cos_angle[mode]*UL + sin_angle[mode]*displacement(2, mode);
 
-    const std::complex<Real> FL = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
-                                          + timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
-    const std::complex<Real> FT = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
-    const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
-                                          + timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
+    const std::complex<Real> FL = mu_q * (-sigma*convolution(mode, Engine::_h11_uL)
+                                          + timesI(convolution(mode, Engine::_h12_u2) + D*U2));
+    const std::complex<Real> FT = mu_q * (-sigma*convolution(mode, Engine::_h33_uT));
+    const std::complex<Real> F2 = mu_q * (-sigma*convolution(mode, Engine::_h22_u2)
+                                          + timesMinusI(convolution(mode, Engine::_h12_uL) + D*UL));
 
     if constexpr (interface_dim == 2) {
       const Real c = cos_angle[mode];
@@ -810,13 +871,21 @@ void SpectralModel::computeStress() {
   // Traction spectra of both sides for the modes [first_mode, end_mode). The
   // two sides are written into separate buffers (the input of each side's
   // backward FFT).
+  // (the bottom side without an engine takes the mirror image of the top
+  // convolutions, see fftOnDisplacements)
+  const bool bottom_mirrors_top = (convolutions_bot == NULL);
   auto computeSpectra = [&](UInt first_mode, UInt end_mode) {
     for (UInt side = 0; side < 2; ++side) {
       Real * F_it = stresses[side].getSpectrum();
-      if (interface_dim==2)
-        assembleTractionSpectrum<2>(F_it, side, first_mode, end_mode);
+      const bool mirror_of_top = (side == 1) && bottom_mirrors_top;
+      if (interface_dim==2 && !mirror_of_top)
+        assembleTractionSpectrum<2, false>(F_it, side, first_mode, end_mode);
+      else if (interface_dim==2)
+        assembleTractionSpectrum<2, true>(F_it, side, first_mode, end_mode);
+      else if (interface_dim==1 && !mirror_of_top)
+        assembleTractionSpectrum<1, false>(F_it, side, first_mode, end_mode);
       else if (interface_dim==1)
-        assembleTractionSpectrum<1>(F_it, side, first_mode, end_mode);
+        assembleTractionSpectrum<1, true>(F_it, side, first_mode, end_mode);
     }
   };
 
