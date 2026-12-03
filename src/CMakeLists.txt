@@ -128,7 +128,6 @@ endif()
 if(CRACKLET_MULTI_THREADED)
   # PUBLIC: everything that includes the cRacklet headers needs OpenMP too
   target_link_libraries(cRacklet PUBLIC OpenMP::OpenMP_CXX)
-  target_compile_definitions(cRacklet PUBLIC CRACKLET_USE_OPENMP)
 endif()
 
 if(CRACKLET_SINGLE_PRECISION_HISTORY)

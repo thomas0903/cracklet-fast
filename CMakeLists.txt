@@ -97,6 +97,7 @@ include_directories(${GSL_INCLUDE_PATH})
 include_directories(${FFTW_INCLUDE_PATH})
 
 if(CRACKLET_MULTI_THREADED)
+  add_definitions(-DCRACKLET_USE_OPENMP)
   find_package(OpenMP REQUIRED)
 endif()
 
