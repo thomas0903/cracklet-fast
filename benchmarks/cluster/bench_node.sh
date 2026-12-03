@@ -122,6 +122,10 @@
 # memory checks; give the largest of the commits measured. Empty: 16.5, as
 # measured on main for both cases at 1024x1024.
 : "${FORK_KIB_PER_POINT:=}"
+# 1: each code makes one untimed run per case at the largest thread count that
+# writes the final fields, and the fields are compared. 0: no such runs and no
+# field comparison (the check still compares the smoke fields).
+: "${FIELD_DUMPS:=1}"
 # Speedup a row needs to meet the project's target (reported, not a failure).
 : "${MIN_SPEEDUP:=10}"
 # Seconds before a single run is killed.
@@ -163,7 +167,7 @@ JOB_STATE=""                   # "complete" once the job has made every run
 STEP=""                        # what the job is doing, for the message when it stops
 CHILD=""                       # the long command the script is waiting for
 RUN_LOG="" RUN_LOG_OFFSET=0 RUN_LABEL=""  # the run.py log being written, see record_failed_runs
-OOM_AT_START=""                # out-of-memory kills in this job's cgroup when it started, see memory_cause
+OOM_SEEN=""                    # out-of-memory kills counted at the start or the last failure line, see memory_cause
 # This invocation, as run.py's session name and as the tag of its failure lines.
 # Runs timed in different jobs or on different nodes never share a session.
 if [ -n "${SLURM_JOB_ID:-}" ]; then
@@ -211,6 +215,8 @@ run_long() {
   return "$status"
 }
 max_threads() { local m=0 t; for t in $THREADS; do [ "$t" -gt "$m" ] && m=$t; done; echo "$m"; }
+# The thread count of the field dump runs for run.py: the largest, or none (FIELD_DUMPS=0).
+dump_threads() { if [ "$FIELD_DUMPS" = 1 ]; then max_threads; else echo none; fi; }
 comma() { echo "$*" | tr ' ' ','; }
 usable_cpus() { python3 -c 'import os; print(len(os.sched_getaffinity(0)))' 2> /dev/null || getconf _NPROCESSORS_ONLN; }
 
@@ -235,6 +241,7 @@ check_settings() {
   if [ -n "$FORK2_COMMIT" ] && [ "$UPSTREAM_VARIANTS" != none ]; then
     die "FORK2_COMMIT=$FORK2_COMMIT needs UPSTREAM_VARIANTS=none: a job times either upstream against cracklet-fast or two commits of cracklet-fast"
   fi
+  case $FIELD_DUMPS in 0|1) ;; *) die "FIELD_DUMPS=$FIELD_DUMPS: use 1 (field dumps and their comparison) or 0 (none)" ;; esac
   [ -n "$FORK_KIB_PER_POINT" ] && check_fork_kib
   return 0
 }
@@ -374,23 +381,23 @@ oom_kills() {
   [ -n "$path" ] && sed -n 's/^oom_kill //p' "/sys/fs/cgroup/memory$path/memory.oom_control" 2> /dev/null
 }
 
-# Processes the kernel killed for lack of memory since the job started;
-# empty when the kernel does not tell.
-oom_kills_since_start() {
+# Processes the kernel killed for lack of memory since OOM_SEEN was counted,
+# that is since the job started or since the last failure line that named
+# them; empty when the kernel does not tell.
+oom_kills_new() {
   local now
   now=$(oom_kills)
-  [ -n "$now" ] && [ -n "$OOM_AT_START" ] && echo $((now - OOM_AT_START))
+  [ -n "$now" ] && [ -n "$OOM_SEEN" ] && echo $((now - OOM_SEEN))
 }
 
-# For the failure line of a stop or a failed run: whether the kernel killed
-# processes of this job for lack of memory. When the kernel does not tell and
-# FORK_KIB_PER_POINT is set, the memory limit is named as a possible cause.
+# memory_cause KILLS: what a failed run or a stop may owe to the memory limit,
+# for its failure line, with KILLS from oom_kills_new. When the kernel does
+# not tell (KILLS empty) and FORK_KIB_PER_POINT is set, the memory limit is
+# named as a possible cause.
 memory_cause() {
-  local kills
-  kills=$(oom_kills_since_start)
-  if [ "${kills:-0}" -gt 0 ]; then
-    echo "; the kernel killed $kills process(es) of this job for lack of memory: the runs need more memory than the job has (more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT empty), and a resubmission with the same settings fails again"
-  elif [ -z "$kills" ] && [ -n "$FORK_KIB_PER_POINT" ]; then
+  if [ "${1:-0}" -gt 0 ]; then
+    echo "; the kernel killed $1 process(es) of this job for lack of memory: the runs need more memory than the job has (more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT empty), and a resubmission with the same settings fails again"
+  elif [ -z "$1" ] && [ -n "$FORK_KIB_PER_POINT" ]; then
     echo "; with FORK_KIB_PER_POINT=$FORK_KIB_PER_POINT the cause may also be the memory limit (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure"
   fi
 }
@@ -597,7 +604,7 @@ estimate() {
   hours=$(limit_hours "$TIME_LIMIT") || return 2
   python3 - "$NX" "$NZ" "$STEPS" "$CASES" "$THREADS" "$UPSTREAM_VARIANTS" "$FORK_VARIANTS" "$REPS" \
     "$CHECK_CPUS" "$CHECK_QOS" "$CHECK_TIME" "$TIME_LIMIT" "$hours" "$CPU_FACTOR" \
-    "$WORK_DIR/results" "$FORK2_COMMIT" "$FORK_KIB_PER_POINT" "$@" << 'EOF'
+    "$WORK_DIR/results" "$FORK2_COMMIT" "$FORK_KIB_PER_POINT" "$FIELD_DUMPS" "$@" << 'EOF'
 import json, sys
 from pathlib import Path
 nx, nz, steps = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
@@ -606,8 +613,9 @@ up_variants, fork_variants, reps = sys.argv[6].split(), sys.argv[7].split(), int
 check_cpus, check_qos, check_time, time_limit = sys.argv[9:13]
 limit_h, cpu_factor, results = float(sys.argv[13]), float(sys.argv[14]), Path(sys.argv[15])
 fork2, fork_kib = sys.argv[16], float(sys.argv[17]) if sys.argv[17] else None
+dumps = int(sys.argv[18])  # field dump runs: 1 per code and case, or none
 upstream = up_variants != ["none"]
-extra = sys.argv[18:] + [""] * 3
+extra = sys.argv[19:] + [""] * 3
 mem_limit = float(extra[0]) if extra[0] else None
 hours_limit = float(extra[1]) if extra[1] else None
 billed = int(extra[2]) if extra[2] else None
@@ -661,10 +669,10 @@ else:
     print(f"no upstream run at 16 threads timed here yet: assuming runs take {factor:.2f} times as long as on "
           f"the reference machine (CPU_FACTOR)")
 
-# Timed runs plus one field dump run per code. Without upstream (UPSTREAM_VARIANTS=none)
+# Timed runs plus one field dump run per code (none with FIELD_DUMPS=0). Without upstream (UPSTREAM_VARIANTS=none)
 # the fork makes its dump run only when a second commit is compared with it.
-up_runs = len(threads) * len(up_variants) * reps + 1 if upstream else 0
-fork_runs = len(threads) * len(fork_variants) * reps + (1 if upstream or fork2 else 0)
+up_runs = len(threads) * len(up_variants) * reps + dumps if upstream else 0
+fork_runs = len(threads) * len(fork_variants) * reps + (dumps if upstream or fork2 else 0)
 commits = 2 if fork2 else 1
 print(f"grid {nx}x{nz}, {steps} steps")
 total, memory = 0.0, 0.0
@@ -863,7 +871,7 @@ record_failed_runs() {
   local line cause="" asked=0
   [ -n "$RUN_LOG" ] || return 0
   while IFS= read -r line; do
-    if [ "$asked" = 0 ]; then cause=$(memory_cause); asked=1; fi
+    if [ "$asked" = 0 ]; then cause=$(memory_cause "$(oom_kills_new)"); OOM_SEEN=$(oom_kills); asked=1; fi
     failed "$RUN_LABEL: $(echo "$line" | sed 's/^ *//; s/  */ /g') (log: $RUN_LOG)$cause"
   done < <(tail -c +$((RUN_LOG_OFFSET + 1)) "$RUN_LOG" 2> /dev/null | grep "FAILED rc=")
   RUN_LOG=""
@@ -977,8 +985,8 @@ measure() {
   fi
   # Field dumps (one extra untimed run per code and case at the largest thread
   # count) only in the first variant of each code; variants do not change results.
-  up_dumps=$(max_threads)
-  fork_dumps=$(max_threads)
+  up_dumps=$(dump_threads)
+  fork_dumps=$(dump_threads)
   for variant in $FORK_VARIANTS; do
     ref=$(upstream_reference "$variant")
     case $done_up in
@@ -1001,14 +1009,16 @@ measure() {
 # FORK2_COMMIT, both commits in each variant, one repetition at a time and in
 # alternating order (fork, fork2, fork2, fork, fork, ...), so that a drift of
 # the node's speed during the job affects both alike; both make a field dump
-# run in the first variant, and the second commit is compared with the first.
+# run in the first variant (unless FIELD_DUMPS=0), and the second commit is
+# compared with the first.
 measure_forks() {
   local variant rep side order="fork fork2" dumps fields=yes
   if [ -z "$FORK2_COMMIT" ]; then
     for variant in $FORK_VARIANTS; do measure_variant fork "$variant" none; done
     return
   fi
-  dumps=$(max_threads)
+  dumps=$(dump_threads)
+  [ "$dumps" = none ] && fields=no
   for variant in $FORK_VARIANTS; do
     set_variant "$variant" || continue  # a variant that cannot run here (noted)
     for rep in $(seq "$REPS"); do
@@ -1104,6 +1114,7 @@ report() {
     echo "grid ${NX}x${NZ}, $STEPS steps, cases $CASES, threads $THREADS, $REPS repetition(s)"
     echo "variants: upstream $UPSTREAM_VARIANTS; cracklet-fast $FORK_VARIANTS"
     [ -n "$FORK_KIB_PER_POINT" ] && echo "memory estimate of cracklet-fast: $FORK_KIB_PER_POINT KiB per grid point (FORK_KIB_PER_POINT)"
+    [ "$FIELD_DUMPS" = 0 ] && echo "no field dump runs and no field comparison (FIELD_DUMPS=0)"
     echo
     echo "== Check"
     cat "$CHECK_DIR/verdict.txt" 2> /dev/null || echo "not run"
@@ -1143,6 +1154,15 @@ def load(side, variant):
     return {(s["case"], s["threads"]): s for s in read(f"{side}-{variant}/results.json").get("summary", [])}
 def sessions(side, variant):
     return [s.get("session") for s in read(f"{side}-{variant}/results.json").get("sessions", [])]
+def timing_sessions(side, variant):
+    """The sessions that made a timed run of the row (a run started between
+    their start and end), not only its untimed field dump; all of them for
+    result files whose runs carry no start time."""
+    d = read(f"{side}-{variant}/results.json")
+    starts = [r["started_utc"] for r in d.get("runs", []) if r.get("started_utc")]
+    timed = [s.get("session") for s in d.get("sessions", [])
+             if any(s.get("started_utc", "") <= t <= (s.get("ended_utc") or "") for t in starts)]
+    return timed if starts else sessions(side, variant)
 NAMES = {"upstream": "upstream", "fork": "cracklet-fast", "fork2": "second commit"}
 def label(side, variant):
     return f"{NAMES[side]} {variant}"
@@ -1212,15 +1232,15 @@ print("\n".join(verdicts) if verdicts else "not available")
 print(f"full reports: {results}/compare-*.md")
 print("\n== Sessions: the jobs that made the runs of each row (slurm-job-<id>, or local-<start time>)")
 for side, variant, _ in rows:
-    names = list(dict.fromkeys(sessions(side, variant)))  # a job that resumed its own directory, once
+    names = list(dict.fromkeys(timing_sessions(side, variant)))  # a job that resumed its own directory, once
     if not names:
         continue
     line = f"{label(side, variant)}: {', '.join(names)}"
     if len(names) > 1:
         line += f" (timed in {len(names)} jobs, possibly on different nodes: NodeList in logs/cluster-info.txt after pack)"
-    if side == "fork" and sessions("upstream", ref[variant]) and not set(names) & set(sessions("upstream", ref[variant])):
+    if side == "fork" and sessions("upstream", ref[variant]) and not set(names) & set(timing_sessions("upstream", ref[variant])):
         line += f" (upstream {ref[variant]} was timed in other jobs, possibly on another node)"
-    if side == "fork2" and not set(names) & set(sessions("fork", variant)):
+    if side == "fork2" and not set(names) & set(timing_sessions("fork", variant)):
         line += f" (cracklet-fast {variant} was timed in other jobs, possibly on another node)"
     print(line)
 EOF
@@ -1333,7 +1353,7 @@ submit() { # submit MODE CPUS QOS TIME
   # The job sees the settings of this shell (--export=ALL).
   export BENCH_NODE_SCRIPT=$SCRIPT WORK_DIR MODULES MODULE_PURGE CHECK_THREADS CMAKE_ARGS BUILD_JOBS UPSTREAM_URL \
     UPSTREAM_COMMIT FORK_URL FORK_COMMIT FORK2_COMMIT THREADS CASES NX NZ STEPS REPS UPSTREAM_VARIANTS FORK_VARIANTS \
-    FORK_KIB_PER_POINT MIN_SPEEDUP RUN_TIMEOUT FORCE CPU_FACTOR BUILD_WRAPPER TIMING_WRAPPER UNTIMED_WRAPPER
+    FORK_KIB_PER_POINT FIELD_DUMPS MIN_SPEEDUP RUN_TIMEOUT FORCE CPU_FACTOR BUILD_WRAPPER TIMING_WRAPPER UNTIMED_WRAPPER
   say "sbatch ${args[*]} $SCRIPT $mode"
   if ! out=$(sbatch "${args[@]}" "$SCRIPT" "$mode" 2>&1); then
     explain_refusal "$out" "$qos" | tee -a "$LOGS/bench_node.log"
@@ -1374,21 +1394,24 @@ pack() {
 # --------------------------------------------------------------------------
 # A signal ends the script: stop the command it waits for, record the runs
 # that failed before, record why it stopped, and write the report (EXIT trap).
+# stopped MESSAGE STATUS [memory]: with "memory", the signal may be the
+# scheduler's answer to an out-of-memory kill (SLURM, or systemd, may stop the
+# whole job then), and kills since the last failure line are named as the
+# cause instead of MESSAGE. USR1 is always the warning before the time limit.
 stopped() {
+  local cause=""
   [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null
+  [ "${3:-}" = memory ] && cause=$(memory_cause "$(oom_kills_new)")
   record_failed_runs
-  # After an out-of-memory kill the signal is the scheduler's answer to it
-  # (SLURM, or systemd, may stop the whole job), and resubmitting would not help.
-  if [ "$(oom_kills_since_start)" -gt 0 ] 2> /dev/null; then
-    JOB_STATE="stopped by a signal${STEP:+ during $STEP}$(memory_cause)"
-  else
-    JOB_STATE="$1${STEP:+ during $STEP}$(memory_cause)"
-  fi
+  case $cause in
+    "; the kernel killed"*) JOB_STATE="stopped by a signal${STEP:+ during $STEP}$cause" ;;
+    *) JOB_STATE="$1${STEP:+ during $STEP}$cause" ;;
+  esac
   failed "$JOB_STATE"
   exit "$2"
 }
 on_usr1() { stopped "stopped 5 minutes before the time limit; resubmit to continue (finished runs are kept)" 138; }
-on_term() { stopped "stopped by SIGTERM (scancel, or the time limit); resubmit to continue (finished runs are kept)" 143; }
+on_term() { stopped "stopped by SIGTERM (scancel, or the time limit); resubmit to continue (finished runs are kept)" 143 memory; }
 on_int() { stopped "interrupted (Ctrl-C); run again to continue (finished runs are kept)" 130; }
 # The EXIT trap: an exit the script did not decide on (an unset variable, a
 # command that killed the shell) is recorded too, then the report is written.
@@ -1396,7 +1419,7 @@ on_exit() {
   local status=$?
   if [ "$JOB_STATE" = running ]; then
     [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null
-    JOB_STATE="ended unexpectedly with exit status $status${STEP:+ during $STEP}$(memory_cause)"
+    JOB_STATE="ended unexpectedly with exit status $status${STEP:+ during $STEP}$(memory_cause "$(oom_kills_new)")"
     failed "$JOB_STATE; see $LOGS/bench_node.log and the job's output file"
   fi
   report
@@ -1421,10 +1444,10 @@ case $MODE in
     trap on_usr1 USR1
     trap on_int INT
     report  # replaces any older report at once
-    OOM_AT_START=$(oom_kills)
+    OOM_SEEN=$(oom_kills)
     check_settings
-    check_clones
     load_modules
+    check_clones  # after the modules, which may provide git
     check
     if [ "$MODE" = check ]; then
       JOB_STATE=check
