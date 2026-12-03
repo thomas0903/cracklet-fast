@@ -77,7 +77,7 @@ protected:
                               const CrackProfile * shr_opening) override;
   /** Compute the velocities of the points [begin, end) */
   void computeVelocitiesOfPoints(UInt begin, UInt end) override;
-  /** A point of this law costs about 20 times a point of CohesiveLaw (Newton
+  /** A point of this law costs much more than a point of CohesiveLaw (Newton
       iterations), so threads pay off on smaller interfaces */
   UInt pointLoopThreshold() const override;
   /** Compute normal velocities in case of relative slip */
