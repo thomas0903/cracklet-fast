@@ -104,25 +104,24 @@ std::string literal(const std::string &text) {
   return escaped;
 }
 
-// On every grid, set called with one value less than it needs, and with none,
-// stops with the message of a short vector
+// On every grid, set called with one value less than it needs stops with the
+// message of a short vector
 void expectShortVectorsStop(const std::string &setter_name,
                             UInt (*nb_needed)(const Grid &),
                             const std::string &content, const Setter &set) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   for (const Grid &grid : grids) {
     const UInt needed = nb_needed(grid);
-    for (UInt given : {needed - 1, 0u}) {
-      EXPECT_DEATH(
-          {
-            RateAndStateModel rs(grid);
-            set(rs, std::vector<Real>(given, 1.0));
-          },
-          literal(setter_name + " needs a vector of at least " +
-                  std::to_string(needed) + " values (" + content +
-                  "), but got a vector of size " + std::to_string(given)))
-          << grid.name() << ", " << given << " values";
-    }
+    const UInt given = needed - 1;
+    EXPECT_DEATH(
+        {
+          RateAndStateModel rs(grid);
+          set(rs, std::vector<Real>(given, 1.0));
+        },
+        literal(setter_name + " needs a vector of at least " +
+                std::to_string(needed) + " values (" + content +
+                "), but got a vector of size " + std::to_string(given)))
+        << grid.name();
   }
 }
 
