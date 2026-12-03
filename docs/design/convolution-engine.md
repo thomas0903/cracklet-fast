@@ -190,17 +190,20 @@ The block buffer always holds $u_2$, as an entry of the shear ring followed by a
 
 What it costs: where $u_2$ is not zero, the $u_2$ pass of the sweep reads the normal ring, a separate array, instead of values in the cache lines the $u_L$ pass has just loaded, so each ring is read as two streams instead of one. Counted with `perf` on `mode2_slip_weakening_3d` 256x256 at one thread, the hardware prefetcher brings 8% more cache lines from main memory, the demand misses stay the same, and the run takes 4% more cycles; on `mode2_rate_state_3d` it brings 11% fewer lines (the $u_2$ values no longer travel with the shear entries) and the cycles stay the same. Where $u_2$ is zero only in some modes, those modes skip their $u_2$ pass, which the input flags of the previous section, one per engine, cannot do: `asperity_3d` keeps $u_2 = +0$ in most modes.
 
-Time loop of the benchmark cases, this change against the `main` it started from, on the 16-core AMD EPYC Milan benchmark machine, the two builds interleaved (main, this change, this change, main), median of 4 runs per build at 1 thread and 6 at 4 and 16 threads:
+Time loop of the benchmark cases on the 16-core AMD EPYC Milan benchmark machine, this change against the `main` it was based on, the builds interleaved under an exclusive lock, medians:
 
 | case | $u_2$ | 1 thread | 4 threads | 16 threads |
 |---|---|---:|---:|---:|
-| `mode2_slip_weakening_3d` 256x256, 1000 steps | nonzero | +4.3% | +3.0% | 0.0% |
+| `mode2_slip_weakening_3d` 256x256, 1000 steps | nonzero | +3.3% | +3.1% | +3.7% |
+| `mode2_slip_weakening_3d` 512x512, 500 steps | nonzero | | +3.8% | -0.3% |
+| `mode2_rate_state_3d` 256x256, 1000 steps | zero | -0.5% | -0.7% | -2.4% |
 | `rough_surface_3d` 256x256, 2000 steps | nonzero | +3.5% | +3.0% | +2.4% |
-| `mode2_rate_state_3d` 256x256, 1000 steps | zero | -1.4% | -1.4% | -5.4% |
 | `asperity_3d` 256x64, 600 steps | zero in most modes | -14% | -7% | 0.0% |
 | `mode2_slip_weakening_2d`, `bimaterial_2d`, `viscoelastic_2d` | nonzero | -0.6 to +1.1% | -3.8 to -2.2% | -3.0 to -0.7% |
 
-Differences below about 2% are noise on that machine, more at 16 threads, where the three groups of four runs of `rough_surface_3d` gave +0.1%, +3.4% and +7.6%. On larger grids the cost is smaller: `mode2_slip_weakening_3d` 512x512 at 4 threads +1.3% (one group of four runs), `mode2_rate_state_3d` 512x512 at 4 threads 0.0% and 1024x1024 at 16 threads -1.0%. Instructions per step rise by 0.3 to 1.0% (`perf stat -e instructions:u`, difference of a full and a half run at one thread), from the test of the per-mode flag in the push and the lane completion, except in `asperity_3d` (4.4% fewer). Set-up gets shorter, since fewer pages are zeroed: 0.7 s instead of 1.1 to 3.3 s for `mode2_rate_state_3d` 1024x1024.
+The first three rows are against `main` at `210092b` (4 runs per build and thread count, in the order main, this change, the variant without the hint described below, then the same three in reverse); the others against `9a7555a`, which has the same engine and interface laws for those cases (4 runs per build at 1 thread, 6 at 4 and 16). Differences below about 2% are noise on that machine, and more at 16 threads: an independent batch gave slip weakening +3.6%, +2.9% and +3.8% at 1, 4 and 16 threads, an earlier one +4.3%, +3.0% and 0.0%, and the groups of four runs of `rough_surface_3d` at 16 threads gave +0.1%, +3.4% and +7.6%. So slip weakening, the case that gains no memory, is about 3% slower at 1 to 4 threads and 0 to 4% slower at 16 threads on that machine. Instructions per step rise by 0.6% (`mode2_slip_weakening_3d`) and 1.0% (`mode2_rate_state_3d`) (`perf stat -e instructions:u`, difference of a full and a half run at one thread), from the test of the per-mode flag in the push and the lane completion; `asperity_3d` 256x64 executes 13% fewer. Set-up gets shorter, since fewer pages are zeroed: 0.7 s instead of 1.1 to 3.3 s for `mode2_rate_state_3d` 1024x1024.
+
+The saving depends on how the rings that do exist are spread over the modes. The normal-history array is advised for transparent huge pages like the other arrays of the engine, so the first write into a 2 MiB region brings in the whole region, and a mode that starts its ring also backs the rings of its neighbours. With the rate and state law the modes with a $-0$ are the contiguous $m = 0$ row, and the saving holds with Ubuntu's and with Homebrew's FFTW. Where the modes that store $u_2$ are scattered, it can vanish: with 20 000 modes of 1000 entries and a $-0$ in every hundredth mode, an engine took 977 MB after 40 pushes, against 986 MB before this change and 677 MB with `CRACKLET_HUGE_PAGES=0` or with the same number of modes side by side. Leaving the normal rings without the hint keeps the saving in that case, but made slip weakening slower again, +5.0%, +5.3% and +4.4% at 1, 4 and 16 threads in the batch of the table instead of +3.3%, +3.1% and +3.7%, so the hint stays. A rule that advises the array only once most modes have a ring would come too late for slip weakening, whose rings all start, and are first written, in the first push, and would need the same decision in `readRestart`.
 
 ### Restart replay
 
@@ -301,7 +304,7 @@ Totals for the production-like configuration (square grid, homogeneous material,
 | 1024x1024 | 23.5 GB | 16.4 GB | 17.2 GB |
 | 4096x4096 | 375 GB | 260 GB | 273 GB |
 
-Upstream's 4096x4096 figure is what the JOSS-paper run size would need; the README of the harness notes that the paper ran it on a 512 GiB node. These totals count the engine and the kernels only. Extrapolating the measured peak RSS of whole runs instead (#26: 22.1 KiB per grid point for upstream, 16.5 for the fork, at 1024x1024 with both production laws) gives 380 GB and 283 GB at 4096x4096, so on the maintainers' nodes, at 7 GB per core, both codes need the 64-core request ([../benchmarks.md](../benchmarks.md#memory-and-the-core-request-at-4096x4096)).
+Upstream's 4096x4096 figure is what the JOSS-paper run size would need; the README of the harness notes that the paper ran it on a 512 GiB node. These totals count the engine and the kernels only. Extrapolating the measured peak RSS of whole runs instead (#26: 22.1 KiB per grid point for upstream, 16.5 for the fork, at 1024x1024 with both production laws) gives 380 GB and 283 GB at 4096x4096, so on the maintainers' nodes, at 7000 MiB per core, both codes need the 64-core request for slip weakening; with the rate and state law the fork needs about 208 GB since #62, which fits 32 cores (below, and [../benchmarks.md](../benchmarks.md#memory-and-the-core-request-at-4096x4096)).
 
 Where the memory goes at 4096x4096, exactly, for the production configuration of the table above (homogeneous, every mode with its full history, GB = 10^9 bytes), computed from the history lengths with the `memoryInBytes` functions of the engine and the table; the same accounting predicted a memory saving measured at 512x512 to 0.4%:
 
@@ -316,7 +319,7 @@ Where the memory goes at 4096x4096, exactly, for the production configuration of
 | peak | about 283 GB |
 | peak of the rate-and-state case, whose $u_2$ rings take no memory | about 208 GB |
 
-The 32-core request on the maintainers' nodes allows 32 x 7000 MiB, 219 GiB (224 GB in the rounding of these pages). The rate-and-state case, at about 208 GB (194 GiB), fits it with 25 GiB to spare. The history rings of the slip-weakening case alone exceed it, and that case stores every ring in full, so no exact change of storage brings it under.
+A 32-core request on the maintainers' nodes gets 32 x 7000 MiB, 235 GB (219 GiB). The rate-and-state case, at about 208 GB (194 GiB), fits it with 27 GB (25 GiB) to spare. The slip-weakening case, at about 283 GB, does not, and no exact change of storage brings it under: it stores every ring in full, and its history rings, kernel table and fields alone take about 247 GB.
 
 Measured peak RSS of whole runs (benchmark machine):
 

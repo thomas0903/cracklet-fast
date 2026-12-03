@@ -373,7 +373,7 @@ without its date and git block). Run on 3 December 2026 for `main` at
   restart and output files.
 - Against `main` as it was after #43, before the restart and FFT changes of
   #44, #46, #49 and #50, every comparison is bitwise equal.
-- #62 against the `main` it started from (`9a7555a`), in both directions:
+- #62 against the `main` it is based on (`210092b`), in both directions:
   every comparison is bitwise equal, after 16, 33 and 60 steps, and also with
   the driver's grid raised to 256 points in 2D and 256 x 64 in 3D, where the
   engines keep block buffers and the rate and state history holds the signs
@@ -602,7 +602,7 @@ thread does which work, or how memory is backed.
 | `OMP_WAIT_POLICY` | #23 | `passive` tells the library that idle OpenMP threads sleep. On a team of four threads or more, the point loops of `SpectralModel` and `CohesiveLaw` and the transforms of the two sides then need 512 interface points per thread before they use threads, and the rate and state law 64 elements per thread; `CohesiveLawViscoelastic` has no per-thread minimum ([design/threading.md](design/threading.md#thresholds)). Anything else, or nothing, gives the rule for spinning threads. |
 | `GOMP_SPINCOUNT` | #23 | `0` means the same as `OMP_WAIT_POLICY=passive` (GCC's runtime). An empty value makes libgomp print a warning; unset the variable instead. |
 | `KMP_BLOCKTIME` | #23 | `0` (also `0ms`, `0us`, `0s`) means the same (LLVM's runtime). |
-| `CRACKLET_HUGE_PAGES` | #30 | `0` stops the engine from advising the kernel to back its arrays with transparent huge pages. Any other value, or none, keeps the hint. Read once, when the first engine is built. Turn it off for short runs on machines whose memory is fragmented, where the hint made set-up take more than ten seconds longer; leave it on for long runs ([design/convolution-engine.md](design/convolution-engine.md#known-limits)). |
+| `CRACKLET_HUGE_PAGES` | #30 | `0` stops the engine from advising the kernel to back its arrays with transparent huge pages. Any other value, or none, keeps the hint. Read once, when the first engine is built. Turn it off for short runs on machines whose memory is fragmented, where the hint made set-up take more than ten seconds longer; leave it on for long runs ([design/convolution-engine.md](design/convolution-engine.md#known-limits)). Since #62 it also keeps the memory saving of the normal-displacement history in a run where the modes that store that history are scattered; with the rate and state law they lie together and the saving holds with the hint ([design/convolution-engine.md](design/convolution-engine.md#the-history-of-the-normal-displacement)). |
 
 The three OpenMP variables are read once, with case and surrounding blanks
 ignored, at the first point loop that needs them: a loop on a team of four
@@ -1144,8 +1144,14 @@ zero, and its history, a third of the total, takes no memory; peak memory of
 16872 to 12407 MiB at 1024x1024), and a 4096x4096 rate and state run needs
 about 208 GB instead of about 283 GB. Runs whose u2 is not zero need the same
 memory. The blank estimate of `initModel(beta, true)` still counts every
-history in full. Speed: runs whose u2 is not zero take up to 4% longer at 1
-to 4 threads on the benchmark machine
+history in full, and so does the virtual size of the process. The saving
+needs the modes that store u2 to lie close together, as the modes with a -0
+of a rate and state run do: the history is advised for transparent huge
+pages, and a mode that starts its ring backs the 2 MiB around it, so rings
+scattered over the modes can take back the whole saving, unless
+`CRACKLET_HUGE_PAGES=0` (see "Environment variables and run-time settings").
+Speed: runs whose u2 is not zero take about 3% longer at 1 to 4 threads and 0
+to 4% longer at 16 threads on the benchmark machine
 ([design/convolution-engine.md](design/convolution-engine.md#the-history-of-the-normal-displacement)).
 
 #26, #28 and #45 Benchmarks only (`benchmarks/`). No effect on the library.
