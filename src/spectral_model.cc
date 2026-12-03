@@ -850,11 +850,8 @@ void SpectralModel::computeStress() {
 
   const Idx nb_modes = total_nele_fft-1;
 
-  // Traction spectra of both sides for the modes [first_mode, end_mode). The
-  // two sides are written into separate buffers (the input of each side's
-  // backward FFT).
-  // (the bottom side without an engine takes the mirror image of the top
-  // convolutions, see fftOnDisplacements)
+  // Traction spectra of both sides for the modes [first_mode, end_mode),
+  // written into the input of each side's backward FFT
   const bool bottom_mirrors_top = (convolutions_bot == NULL);
   auto computeSpectra = [&](UInt first_mode, UInt end_mode) {
     for (UInt side = 0; side < 2; ++side) {
@@ -869,17 +866,6 @@ void SpectralModel::computeStress() {
       else if (interface_dim==1)
         assembleTractionSpectrum<1, true>(F_it, side, first_mode, end_mode);
     }
-  };
-
-  // Each thread takes an equal share of the modes, so that every mode is
-  // written by one thread only. Only for the parallel regions opened below:
-  // called by one thread of a team of the caller, it would write that
-  // thread's share of the modes and leave the others as the last backward
-  // FFT left them.
-  auto computeSpectraOfThisThread = [&]() {
-    const Idx thread = cRacklet::internal::threadNumber();
-    const Idx nb_threads = cRacklet::internal::teamSize();
-    computeSpectra(nb_modes*thread/nb_threads, nb_modes*(thread+1)/nb_threads);
   };
 
   // Stress of one side in space, without the load
@@ -908,52 +894,31 @@ void SpectralModel::computeStress() {
     }
   };
 
-  const bool parallel_points = useThreads(total_n_ele, point_loop_min_points);
-  // false below point_loop_min_points, on one thread, and when a
-  // side's transform splits its blocks over the threads
-  const bool sides_concurrently =
-    transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
-
-  if (sides_concurrently) {
-    // The stage in one parallel region: the threads share the modes, the
-    // sides' transforms run on two of them, and the threads share the points
-    // if there are enough of them.
+  // Each thread of the region takes an equal share of the modes when the
+  // spectra are as much work as a threaded phase of the convolution engine.
+  // Called from inside a caller's parallel region, the region has one thread.
+  if (2*nb_modes*traction_work_per_mode >= ModalConvolutionEngine::parallel_work_threshold
+      && cRacklet::internal::maxTeamSize() > 1) {
 #pragma omp parallel
     {
-      computeSpectraOfThisThread();
-      // each transform reads the modes of all threads
-#pragma omp barrier
-#pragma omp for schedule(static)
-      for (UInt side = 0; side < 2; ++side)
-        transformSide(side);
-      // (implicit barrier at the end of the for)
-      if (parallel_points) {
-        UInt begin, end;
-        pointBlockOfThisThread(total_n_ele, begin, end);
-        addLoadsOfPoints(begin, end);
-      }
+      const Idx thread = cRacklet::internal::threadNumber();
+      const Idx nb_threads = cRacklet::internal::teamSize();
+      computeSpectra(nb_modes*thread/nb_threads, nb_modes*(thread+1)/nb_threads);
     }
-    if (!parallel_points)
-      addLoadsOfPoints(0, total_n_ele);
-    return;
-  }
-
-  // Parallel loop over the modes if the spectra of the two sides are as much
-  // work as a phase of the convolution engine that runs on threads
-  const bool parallel_spectra =
-    2*nb_modes*traction_work_per_mode >= ModalConvolutionEngine::parallel_work_threshold
-    && cRacklet::internal::maxTeamSize() > 1;
-  if (parallel_spectra) {
-#pragma omp parallel
-    computeSpectraOfThisThread();
   }
   else
     computeSpectra(0, nb_modes);
 
-  // Called outside a parallel region, so that a transform that splits its
-  // blocks over the threads gets them
-  for (UInt side = 0; side < 2; ++side)
-    transformSide(side);
+  // side by side as in fftOnDisplacements
+  if (transformSidesConcurrently(stresses[0], stresses[1], total_n_ele)) {
+#pragma omp parallel for schedule(static)
+    for (UInt side = 0; side < 2; ++side)
+      transformSide(side);
+  }
+  else {
+    for (UInt side = 0; side < 2; ++side)
+      transformSide(side);
+  }
 
   forEachPointBlock(total_n_ele, addLoadsOfPoints);
 }
