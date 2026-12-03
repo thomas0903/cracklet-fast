@@ -126,10 +126,10 @@ void RateAndStateLaw::setVelocityPredictor(std::vector<Real> v_0_pred) {
 void RateAndStateLaw::setV0(std::vector<Real> v_0) {
 
   // V_0 holds the two shear components (x, z) of each element
-  if (v_0.size() != 2) {
+  if (v_0.size() < 2) {
     std::stringstream err;
-    err << "setV0 takes the two shear components (x, z) of the steady-state "
-        << "velocity, but got a vector of size " << v_0.size();
+    err << "RateAndStateLaw::setV0 needs a vector of at least 2 values (the "
+        << "shear components x and z), but got a vector of size " << v_0.size();
     cRacklet::error(err);
   }
 

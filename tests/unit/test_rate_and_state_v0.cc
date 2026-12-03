@@ -77,15 +77,19 @@ std::vector<Real> readRestartFile(const std::string &path, size_t nb_values) {
 }
 
 /* -------------------------------------------------------------------------- */
-// Sets V_0 to (1.5, 2.5) on a grid of nex x nez elements in a child process,
-// and checks that every element has these two values. With nez = 0 the model
-// is 2D.
-void checkSetV0(UInt nex, UInt nez, const std::string &output_dir) {
+// Sets V_0 to (1.5, 2.5), followed by the values of extra, on a grid of
+// nex x nez elements in a child process, and checks that every element has
+// the two values 1.5 and 2.5. With nez = 0 the model is 2D.
+void checkSetV0(UInt nex, UInt nez, const std::string &output_dir,
+                const std::vector<Real> &extra = {}) {
   std::filesystem::remove_all(output_dir);
+  std::vector<Real> v_0 = extra;
+  v_0.insert(v_0.begin(), 2.5);
+  v_0.insert(v_0.begin(), 1.5);
   ASSERT_EXIT(
       {
         RateAndStateModel rs(nex, nez, output_dir);
-        rs.law->setV0({1.5, 2.5});
+        rs.law->setV0(v_0);
         rs.model->pauseModel();
         std::exit(0);
       },
@@ -133,16 +137,24 @@ TEST(RateAndStateV0, SetV0On3DGrid) {
 }
 
 /* -------------------------------------------------------------------------- */
-TEST(RateAndStateV0, SetV0RejectsOtherThanTwoValues) {
+// A program written for upstream passed three values, since upstream read
+// three; the third is ignored
+TEST(RateAndStateV0, SetV0IgnoresValuesAfterTheSecond) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
-  for (UInt nb_values : {0u, 1u, 3u}) {
+  checkSetV0(8, 3, "rate_and_state_v0/set_three_values/", {3.5});
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(RateAndStateV0, SetV0RejectsFewerThanTwoValues) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  for (UInt nb_values : {0u, 1u}) {
     EXPECT_DEATH(
         {
           RateAndStateModel rs(8, 0, "rate_and_state_v0/reject/");
           rs.law->setV0(std::vector<Real>(nb_values, 1.5));
         },
-        "setV0 takes the two shear components \\(x, z\\) of the steady-state "
-        "velocity, but got a vector of size " +
+        "RateAndStateLaw::setV0 needs a vector of at least 2 values \\(the "
+        "shear components x and z\\), but got a vector of size " +
             std::to_string(nb_values))
         << nb_values << " values";
   }
