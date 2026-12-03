@@ -361,10 +361,10 @@ TEST(ModalConvolutionEngine, HistoryLengthsStopOnInvalidInput) {
   EXPECT_DEATH(Engine::historyLengths(1., 10, -0.1, {1.}), "must be a finite non-negative number");
   EXPECT_DEATH(Engine::historyLengths(1., 10, 0.1, {1., -1.}), "must be a finite non-negative number");
   // Unknown number of time steps and a cut too long to count in a UInt
-  EXPECT_DEATH(Engine::historyLengths(8589934592., 0, 1., {1.}), "keeps more time steps of history");
+  EXPECT_DEATH(Engine::historyLengths(8589934592., 0, 1., {1.}), "keeps an unbounded history");
   // Upstream's own failure cases, unchanged: no history, and an unbounded one
-  EXPECT_DEATH(Engine::historyLengths(1.5, 10, 1., {1.}), "it keeps no history");
-  EXPECT_DEATH(Engine::historyLengths(0.5, 0, 1., {1.}), "it keeps an unbounded history");
+  EXPECT_DEATH(Engine::historyLengths(1.5, 10, 1., {1.}), "keeps no history");
+  EXPECT_DEATH(Engine::historyLengths(0.5, 0, 1., {1.}), "keeps an unbounded history");
 }
 
 /* -------------------------------------------------------------------------- */
