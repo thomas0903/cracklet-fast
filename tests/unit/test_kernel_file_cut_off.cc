@@ -15,7 +15,6 @@
 /* -------------------------------------------------------------------------- */
 #include <gtest/gtest.h>
 #include "modal_convolution_engine.hh"
-#include "preintegrated_kernels.hh"
 #include "spectral_model.hh"
 #include <algorithm>
 #include <cmath>
@@ -81,9 +80,6 @@ struct ZeroBeyondFile : public KernelFunctor {
 /* -------------------------------------------------------------------------- */
 TEST(KernelFileCutOff, CoversTauMatchesTheInterpolation) {
   auto kernel = fileKernel();
-  EXPECT_EQ(kernel->getFileName(), kernel_file);
-  EXPECT_EQ(kernel->getLastSampleTau(), file_end);
-
   const Real last = lastCoveredTau();
   EXPECT_LT(last, file_end);
   EXPECT_TRUE(kernel->coversTau(0.));
@@ -95,14 +91,12 @@ TEST(KernelFileCutOff, CoversTauMatchesTheInterpolation) {
 
   KernelFunctor without_file;
   EXPECT_FALSE(without_file.coversTau(0.));
-  EXPECT_EQ(without_file.getLastSampleTau(), 0.);
-  EXPECT_TRUE(without_file.getFileName().empty());
 }
 
 TEST(KernelFileCutOff, RowEndingAtTheLastCoveredTauIsFilled) {
   // One entry with dx = 1 evaluates the kernel at 0 and at alpha
   const Real alpha = lastCoveredTau();
-  PreintegratedKernels table(1., {alpha}, {1}, 1, 0);
+  PreintegratedKernels table(1., {alpha}, {1}, 1);
   table.setFunctor(0, fileKernel());
   table.extendTo(1);
   EXPECT_TRUE(std::isfinite(table.row(0, 0)[0]));
@@ -112,7 +106,7 @@ TEST(KernelFileCutOff, ProductionCutOffIsAccepted) {
   // tcut = 100 with no limit on the number of steps: the longest history ends
   // one step before tau = 100
   Rows rows = modelRows(100, 0);
-  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1, 0);
+  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1);
   table.setFunctor(0, fileKernel());
   table.extendTo(*std::max_element(rows.cuts.begin(), rows.cuts.end()));
 }
@@ -121,14 +115,14 @@ TEST(KernelFileCutOff, LongerCutOffWithFewStepsIsAccepted) {
   // tcut = 150, but 100 steps keep every history below tau = 63 (the highest
   // mode, alpha = 128*2*pi, reaches 100*dx*alpha)
   Rows rows = modelRows(150, 100);
-  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1, 0);
+  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1);
   table.setFunctor(0, fileKernel());
   table.extendTo(100);
 }
 
 TEST(KernelFileCutOff, UserKernelIsNotChecked) {
   Rows rows = modelRows(150, 0);
-  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1, 0);
+  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1);
   auto kernel = std::make_unique<ZeroBeyondFile>();
   kernel->loadKernelFromFile(kernel_file);
   table.setFunctor(0, std::move(kernel));
@@ -139,18 +133,17 @@ TEST(KernelFileCutOff, UserKernelIsNotChecked) {
 TEST(KernelFileCutOffDeathTest, RowOneDoubleBeyondTheLastCoveredTauIsRejected) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   const Real alpha = std::nextafter(lastCoveredTau(), file_end);
-  PreintegratedKernels table(1., {alpha}, {1}, 1, 0);
+  PreintegratedKernels table(1., {alpha}, {1}, 1);
   EXPECT_DEATH(table.setFunctor(0, fileKernel()),
-               "kernel cut-off time is longer than the kernel file nu_.33_h11.dat covers");
+               "kernel cut-off time is longer than the kernel file covers");
 }
 
 TEST(KernelFileCutOffDeathTest, CutOffOneBeyondTheFileIsRejected) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   Rows rows = modelRows(101, 0);
-  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1, 0);
+  PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1);
   EXPECT_DEATH(table.setFunctor(0, fileKernel()),
-               "the file ends at tau = 100\\. Use a cut-off time of at most 100, or give the model "
-               "a number of time steps small enough");
+               "needs the kernel up to tau = 10.*Use a shorter cut-off time");
 }
 
 TEST(KernelFileCutOffDeathTest, SpectralModelStopsAtSetUp) {
@@ -164,5 +157,5 @@ TEST(KernelFileCutOffDeathTest, SpectralModelStopsAtSetUp) {
         SpectralModel model(64, 400, 1., nu, E, cs, 150, "Kernel file cut-off test", dir);
         model.initModel();
       },
-      "kernel cut-off time is longer than the kernel file nu_.33_h11.dat covers");
+      "kernel cut-off time is longer than the kernel file covers");
 }

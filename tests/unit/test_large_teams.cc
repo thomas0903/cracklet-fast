@@ -17,7 +17,6 @@
 #include <gtest/gtest.h>
 #include "crack_profile.hh"
 #include "modal_convolution_engine.hh"
-#include "preintegrated_kernels.hh"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -69,7 +68,7 @@ struct SavedThreads {
 #endif
 
 /* -------------------------------------------------------------------------- */
-// A smooth kernel for each kernel id (a user functor: the table fills serially)
+// A smooth kernel for each kernel id
 struct TestKernel : public ConvolutionManager::KernelFunctor {
   TestKernel(Real a, Real b) : a(a), b(b) {}
   Real operator()(Real tau) override { return std::cos(a * tau) * std::exp(-b * tau) + 0.1 * a; }
@@ -93,7 +92,7 @@ struct Side {
   }
   std::shared_ptr<PreintegratedKernels> kernels() const {
     auto table = std::make_shared<PreintegratedKernels>(dx, modal_numbers, lengths,
-                                                        Engine::nb_kernels, 0);
+                                                        Engine::nb_kernels);
     const Real a[4] = {1.3, 0.7, 2.1, 0.4}, b[4] = {0.05, 0.2, 0.1, 0.01};
     for (UInt k = 0; k < Engine::nb_kernels; ++k)
       table->setFunctor(k, std::make_unique<TestKernel>(a[k], b[k]));
@@ -135,31 +134,25 @@ TEST(LargeTeams, ConvolutionEnginesOfBothSides) {
 #if defined(_OPENMP)
   SavedThreads saved;
   const Idx saved_threshold = Engine::parallel_work_threshold;
-  const UInt saved_min_modes = Engine::min_modes_for_block_buffer;
   Engine::parallel_work_threshold = 0; // always on threads
   for (UInt nb_modes : {200u, 20u}) {
-    for (bool block_buffer : {true, false}) {
-      SCOPED_TRACE(::testing::Message() << nb_modes << " modes per side, "
-                                        << (block_buffer ? "with" : "without") << " block buffer");
-      Engine::min_modes_for_block_buffer = block_buffer ? 0 : std::numeric_limits<UInt>::max();
-      const Side top(nb_modes, 1), bot(nb_modes, 2);
-      const UInt nb_pushes = 3 * B + 5;
-      setTeam(1);
-      const auto reference = runEngines(top, bot, nb_pushes);
-      for (int threads : large_teams) {
-        const int team = setTeam(threads);
-        if (team != threads) {
-          std::cout << "skipped " << threads << " threads: a team gets only " << team << std::endl;
-          continue;
-        }
-        const auto outputs = runEngines(top, bot, nb_pushes);
-        for (UInt p = 0; p < nb_pushes; ++p)
-          ASSERT_TRUE(sameBits(outputs[p], reference[p])) << threads << " threads, push " << p + 1;
+    SCOPED_TRACE(::testing::Message() << nb_modes << " modes per side");
+    const Side top(nb_modes, 1), bot(nb_modes, 2);
+    const UInt nb_pushes = 3 * B + 5;
+    setTeam(1);
+    const auto reference = runEngines(top, bot, nb_pushes);
+    for (int threads : large_teams) {
+      const int team = setTeam(threads);
+      if (team != threads) {
+        std::cout << "skipped " << threads << " threads: a team gets only " << team << std::endl;
+        continue;
       }
+      const auto outputs = runEngines(top, bot, nb_pushes);
+      for (UInt p = 0; p < nb_pushes; ++p)
+        ASSERT_TRUE(sameBits(outputs[p], reference[p])) << threads << " threads, push " << p + 1;
     }
   }
   Engine::parallel_work_threshold = saved_threshold;
-  Engine::min_modes_for_block_buffer = saved_min_modes;
 #else
   GTEST_SKIP() << "built without OpenMP";
 #endif
@@ -229,18 +222,16 @@ TEST(LargeTeams, BlockedFFT) {
 }
 
 /* -------------------------------------------------------------------------- */
-// The table filled in steps, as the engines extend it, by the built-in kernel
-// H_33 (built-in kernels are evaluated on threads)
+// The table filled in steps, as the engines extend it, by the built-in kernel H_33
 TEST(LargeTeams, KernelTable) {
 #if defined(_OPENMP)
   SavedThreads saved;
   const Side side(3000, 3);
   const UInt longest = *std::max_element(side.lengths.begin(), side.lengths.end());
   auto fill = [&]() {
-    PreintegratedKernels table(side.dx, side.modal_numbers, side.lengths, Engine::nb_kernels, 0);
+    PreintegratedKernels table(side.dx, side.modal_numbers, side.lengths, Engine::nb_kernels);
     for (UInt k = 0; k < Engine::nb_kernels; ++k)
       table.setFunctor(k, std::make_unique<ConvolutionManager::H_33>());
-    EXPECT_TRUE(table.canFillInParallel());
     for (UInt n = 0; n <= longest; n += B)
       table.extendTo(n + B);
     std::vector<Real> rows;

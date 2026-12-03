@@ -6,10 +6,11 @@
  */
 /* -------------------------------------------------------------------------- */
 #include <gtest/gtest.h>
-#include "preintegrated_kernels.hh"
+#include "modal_convolution_engine.hh"
 #include "spectral_convolution_manager.hh"
 #include <gsl/gsl_sf_bessel.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -18,7 +19,6 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <typeinfo>
 #include <utility>
 #include <vector>
 /* -------------------------------------------------------------------------- */
@@ -118,9 +118,9 @@ public:
   const Real * preintegratedKernels() const { return K; }
 };
 
-// Same as ConvolutionManager::H_33, but a user type, and it counts its calls
+// Same as ConvolutionManager::H_33, and it counts its calls (from any thread)
 struct CountingH33 : public KernelFunctor {
-  explicit CountingH33(Idx * counter) : counter(counter) {}
+  explicit CountingH33(std::atomic<Idx> * counter) : counter(counter) {}
   Real operator()(Real tau) override {
     ++(*counter);
     if (tau != 0)
@@ -128,7 +128,7 @@ struct CountingH33 : public KernelFunctor {
     else
       return 0.5;
   }
-  Idx * counter;
+  std::atomic<Idx> * counter;
 };
 
 // Functors of SpectralModel: three kernel files and H_33
@@ -147,16 +147,28 @@ std::uint64_t bitsOf(Real value) {
   return bits;
 }
 
-// Every row of every mode, whole stride, as raw bytes
-std::vector<Real> dumpRows(const PreintegratedKernels & table) {
+// Every row of every mode, up to its cut
+std::vector<Real> dumpRows(const PreintegratedKernels & table, const std::vector<UInt> & cuts,
+                           UInt nb_kernels_in_table) {
   std::vector<Real> dump;
-  for (UInt mode = 0; mode < table.getNbModes(); ++mode)
-    for (UInt k = 0; k < table.getNbKernels(); ++k) {
+  for (UInt mode = 0; mode < cuts.size(); ++mode)
+    for (UInt k = 0; k < nb_kernels_in_table; ++k) {
       const Real * row = table.row(k, mode);
-      dump.insert(dump.end(), row, row + table.rowStride(mode));
+      dump.insert(dump.end(), row, row + cuts[mode]);
     }
   return dump;
 }
+
+// Number of distinct rows the modes read
+UInt nbDistinctRows(const PreintegratedKernels & table, UInt nb_modes) {
+  std::set<const Real *> rows;
+  for (UInt mode = 0; mode < nb_modes; ++mode)
+    rows.insert(table.row(0, mode));
+  return rows.size();
+}
+
+// Entries between the rows of two kernels of a mode: the cut rounded up to 64 bytes
+Idx rowStride(UInt cut) { return ((Idx)cut + 7) / 8 * 8; }
 
 bool sameBytes(const std::vector<Real> & a, const std::vector<Real> & b) {
   return a.size() == b.size()
@@ -208,7 +220,7 @@ void compareWithLegacy(UInt nex, UInt nez, Real side_ratio, Real cut, UInt nb_ti
   for (UInt step = 0; step < nb_steps; ++step)
     legacy.storeFields(zeros.data());
 
-  PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels, 8);
+  PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels);
   setModelFunctors(table);
   for (UInt n = 0; n < nb_steps; n += block)
     table.extendTo(std::min(n + block, nb_steps));
@@ -261,13 +273,13 @@ TEST(PreintegratedKernels, SharesRowsOfEqualModalNumbers3D) {
   for (Real side_ratio : {1.0, wave_speed_ratio}) {
     std::vector<Real> modal_numbers = modalNumbers(modes, side_ratio);
     std::vector<UInt> cuts = legacyCuts(modes.dx, modal_numbers, 25., 400);
-    PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels, 8);
+    PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels);
 
     std::set<std::pair<std::uint64_t, UInt>> distinct;
     for (UInt m = 0; m < cuts.size(); ++m)
       distinct.insert({bitsOf(modal_numbers[m]), cuts[m]});
-    EXPECT_EQ(table.nbDistinctRows(), distinct.size());
-    EXPECT_LT(table.nbDistinctRows(), modal_numbers.size());
+    EXPECT_EQ(nbDistinctRows(table, cuts.size()), distinct.size());
+    EXPECT_LT(nbDistinctRows(table, cuts.size()), modal_numbers.size());
 
     // Modes (k, m) and (k, nz - m) have the same wavenumber
     UInt nfft_x = modes.nele_fft_x;
@@ -284,7 +296,7 @@ TEST(PreintegratedKernels, SharesRowsOfEqualModalNumbers3D) {
     // Different modal numbers never share a row, and the kernels of a mode are adjacent
     for (UInt a = 0; a < cuts.size(); ++a) {
       for (UInt kernel = 0; kernel + 1 < nb_kernels; ++kernel)
-        EXPECT_EQ(table.row(kernel + 1, a), table.row(kernel, a) + table.rowStride(a));
+        EXPECT_EQ(table.row(kernel + 1, a), table.row(kernel, a) + rowStride(cuts[a]));
       for (UInt b = a + 1; b < cuts.size(); ++b) {
         bool same_key = modal_numbers[a] == modal_numbers[b] && cuts[a] == cuts[b];
         EXPECT_EQ(table.row(0, a) == table.row(0, b), same_key);
@@ -305,14 +317,14 @@ TEST(PreintegratedKernels, DistinctRowsOfTheBenchmarkGrid) {
   for (Real side_ratio : {1.0, wave_speed_ratio}) {
     std::vector<Real> modal_numbers = modalNumbers(modes, side_ratio);
     std::vector<UInt> cuts = legacyCuts(modes.dx, modal_numbers, 100., 600);
-    PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels, 8);
+    PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels);
 
     std::set<std::pair<std::uint64_t, UInt>> distinct;
     for (UInt m = 0; m < cuts.size(); ++m)
       distinct.insert({bitsOf(modal_numbers[m]), cuts[m]});
-    EXPECT_EQ(table.nbDistinctRows(), distinct.size());
-    EXPECT_LE(table.nbDistinctRows(), 4256u);
-    std::cout << "256x64, side ratio " << side_ratio << ": " << table.nbDistinctRows()
+    EXPECT_EQ(nbDistinctRows(table, cuts.size()), distinct.size());
+    EXPECT_LE(nbDistinctRows(table, cuts.size()), 4256u);
+    std::cout << "256x64, side ratio " << side_ratio << ": " << nbDistinctRows(table, cuts.size())
               << " distinct rows of " << modes.q.size() << " modes" << std::endl;
   }
 }
@@ -321,13 +333,13 @@ TEST(PreintegratedKernels, AllDistinctAndAllEqual) {
   Modes modes = buildModes(256, 1, 1.0, 0.25);
   std::vector<Real> modal_numbers = modalNumbers(modes, 1.0);
   std::vector<UInt> cuts = legacyCuts(modes.dx, modal_numbers, 25., 0);
-  PreintegratedKernels all_distinct(modes.dx, modal_numbers, cuts, nb_kernels, 8);
-  EXPECT_EQ(all_distinct.nbDistinctRows(), modal_numbers.size());
+  PreintegratedKernels all_distinct(modes.dx, modal_numbers, cuts, nb_kernels);
+  EXPECT_EQ(nbDistinctRows(all_distinct, cuts.size()), modal_numbers.size());
 
   std::vector<Real> same(100, 0.37);
   std::vector<UInt> same_cuts(100, 50);
-  PreintegratedKernels all_equal(0.01, same, same_cuts, nb_kernels, 8);
-  EXPECT_EQ(all_equal.nbDistinctRows(), 1u);
+  PreintegratedKernels all_equal(0.01, same, same_cuts, nb_kernels);
+  EXPECT_EQ(nbDistinctRows(all_equal, same.size()), 1u);
   for (UInt m = 1; m < same.size(); ++m)
     EXPECT_EQ(all_equal.row(2, m), all_equal.row(2, 0));
 }
@@ -335,8 +347,8 @@ TEST(PreintegratedKernels, AllDistinctAndAllEqual) {
 TEST(PreintegratedKernels, NoSharingForDifferentCuts) {
   std::vector<Real> modal_numbers = {1.5, 1.5, 1.5, 2.5};
   std::vector<UInt> cuts = {5, 6, 5, 5};
-  PreintegratedKernels table(0.01, modal_numbers, cuts, 1, 4);
-  EXPECT_EQ(table.nbDistinctRows(), 3u);
+  PreintegratedKernels table(0.01, modal_numbers, cuts, 1);
+  EXPECT_EQ(nbDistinctRows(table, cuts.size()), 3u);
   EXPECT_EQ(table.row(0, 0), table.row(0, 2));
   EXPECT_NE(table.row(0, 0), table.row(0, 1));
   EXPECT_NE(table.row(0, 0), table.row(0, 3));
@@ -355,11 +367,10 @@ TEST(PreintegratedKernels, BatchingDoesNotChangeTheBytes) {
 
   auto fill = [&](const std::vector<UInt> & sequence) {
     auto table = std::make_unique<PreintegratedKernels>(modes.dx, modal_numbers, cuts,
-                                                        nb_kernels, 8);
+                                                        nb_kernels);
     setModelFunctors(*table);
     for (UInt n : sequence) table->extendTo(n);
-    EXPECT_EQ(table->nbFilledEntries(), last);
-    return dumpRows(*table);
+    return dumpRows(*table, cuts, nb_kernels);
   };
 
   std::vector<Real> one_call = fill({last});
@@ -375,7 +386,7 @@ TEST(PreintegratedKernels, BatchingDoesNotChangeTheBytes) {
   EXPECT_TRUE(sameBytes(one_call, fill(uneven)));
 }
 
-TEST(PreintegratedKernels, EachSampleEvaluatedOnceAndSerialForUserFunctors) {
+TEST(PreintegratedKernels, EachSampleEvaluatedOnce) {
   Modes modes = buildModes(64, 16, 1.0, 0.25);
   std::vector<Real> modal_numbers = modalNumbers(modes, 1.0);
   std::vector<UInt> cuts = legacyCuts(modes.dx, modal_numbers, 10., 0);
@@ -383,36 +394,23 @@ TEST(PreintegratedKernels, EachSampleEvaluatedOnceAndSerialForUserFunctors) {
   cuts.insert(cuts.end(), {0, 1});
   UInt max_cut = *std::max_element(cuts.begin(), cuts.end());
 
-  Idx counter = 0;
-  PreintegratedKernels counted(modes.dx, modal_numbers, cuts, 1, 8);
+  std::atomic<Idx> counter(0);
+  PreintegratedKernels counted(modes.dx, modal_numbers, cuts, 1);
   counted.setFunctor(0, std::make_unique<CountingH33>(&counter));
-  EXPECT_FALSE(counted.canFillInParallel());
 
   counted.extendTo(0);
   EXPECT_EQ(counter, 0u);
-  EXPECT_EQ(counted.nbFilledEntries(), 0u);
 
   for (UInt n : {3u, 3u, 10u, 11u, 50u, max_cut, max_cut + 100}) {
     counted.extendTo(n);
     EXPECT_EQ(counter, expectedEvaluations(modal_numbers, cuts, n)) << "after extendTo(" << n << ")";
   }
 
-  // Same values as the built-in H_33, filled in parallel when OpenMP is on
-  PreintegratedKernels builtin(modes.dx, modal_numbers, cuts, 1, 8);
+  // Same values as the built-in H_33
+  PreintegratedKernels builtin(modes.dx, modal_numbers, cuts, 1);
   builtin.setFunctor(0, std::make_unique<ConvolutionManager::H_33>());
-  EXPECT_TRUE(builtin.canFillInParallel());
-  const KernelFunctor & functor = builtin.getFunctor(0);
-  EXPECT_TRUE(typeid(functor) == typeid(ConvolutionManager::H_33));
   builtin.extendTo(max_cut + 100);
-  EXPECT_TRUE(sameBytes(dumpRows(counted), dumpRows(builtin)));
-
-  // One user functor among built-in ones is enough to fill serially
-  PreintegratedKernels mixed(modes.dx, modal_numbers, cuts, nb_kernels, 8);
-  setModelFunctors(mixed);
-  EXPECT_TRUE(mixed.canFillInParallel());
-  Idx mixed_counter = 0;
-  mixed.setFunctor(2, std::make_unique<CountingH33>(&mixed_counter));
-  EXPECT_FALSE(mixed.canFillInParallel());
+  EXPECT_TRUE(sameBytes(dumpRows(counted, cuts, 1), dumpRows(builtin, cuts, 1)));
 }
 
 TEST(PreintegratedKernels, IndependentOfThreadCount) {
@@ -426,15 +424,14 @@ TEST(PreintegratedKernels, IndependentOfThreadCount) {
   std::vector<Real> reference;
   for (int nb_threads : {1, 2, 4, 16}) {
     omp_set_num_threads(nb_threads);
-    PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels, 8);
+    PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels);
     setModelFunctors(table);
-    ASSERT_TRUE(table.canFillInParallel());
     for (UInt n = 0; n < max_cut; n += 8)
       table.extendTo(n + 8);
     if (reference.empty())
-      reference = dumpRows(table);
+      reference = dumpRows(table, cuts, nb_kernels);
     else
-      EXPECT_TRUE(sameBytes(reference, dumpRows(table))) << nb_threads << " threads";
+      EXPECT_TRUE(sameBytes(reference, dumpRows(table, cuts, nb_kernels))) << nb_threads << " threads";
   }
   omp_set_num_threads(initial_threads);
 #else
@@ -443,55 +440,39 @@ TEST(PreintegratedKernels, IndependentOfThreadCount) {
 }
 
 /* -------------------------------------------------------------------------- */
-TEST(PreintegratedKernels, PaddingIsZeroAndRowsAreAligned) {
+TEST(PreintegratedKernels, RowsAreAligned) {
   std::vector<Real> modal_numbers = {0.5, 0.7, 0.9, 1.1, 1.3, 1.5, 1.7};
   std::vector<UInt> cuts = {0, 1, 2, 7, 8, 9, 30};
-  for (UInt padding : {0u, 1u, 8u, 13u}) {
-    PreintegratedKernels table(0.05, modal_numbers, cuts, nb_kernels, padding);
-    setModelFunctors(table);
-    auto check = [&](UInt filled) {
-      for (UInt m = 0; m < cuts.size(); ++m) {
-        EXPECT_EQ(table.getCut(m), cuts[m]);
-        EXPECT_GE(table.rowStride(m), (Idx)cuts[m] + padding);
-        for (UInt k = 0; k < nb_kernels; ++k) {
-          const Real * row = table.row(k, m);
-          EXPECT_EQ(reinterpret_cast<std::uintptr_t>(row) % 64, 0u);
-          // Valid entries are non-zero for these kernels; everything from the cut on is +0.
-          // Entries between the filled part and the cut are unspecified.
-          for (UInt n = 0; n < std::min(cuts[m], filled); ++n)
-            EXPECT_NE(row[n], 0.);
-          for (UInt n = cuts[m]; n < table.rowStride(m); ++n)
-            EXPECT_EQ(bitsOf(row[n]), 0u) << "mode " << m << " kernel " << k << " entry " << n;
-        }
+  PreintegratedKernels table(0.05, modal_numbers, cuts, nb_kernels);
+  setModelFunctors(table);
+  for (UInt filled : {0u, 1u, 5u, 1000u}) {
+    table.extendTo(filled);
+    for (UInt m = 0; m < cuts.size(); ++m)
+      for (UInt k = 0; k < nb_kernels; ++k) {
+        const Real * row = table.row(k, m);
+        EXPECT_EQ(reinterpret_cast<std::uintptr_t>(row) % 64, 0u);
+        // Valid entries are non-zero for these kernels
+        for (UInt n = 0; n < std::min(cuts[m], filled); ++n)
+          EXPECT_NE(row[n], 0.);
       }
-    };
-    check(0);
-    table.extendTo(1);
-    check(1);
-    table.extendTo(5);
-    check(5);
-    table.extendTo(1000);
-    check(1000);
   }
 }
 
-TEST(PreintegratedKernels, MemoryEstimateMatches) {
-  struct Case { UInt nex, nez; Real side_ratio; Real cut; UInt nb_time; UInt padding; };
-  for (const Case & c : {Case{256, 1, 1.0, 25., 0, 8}, Case{64, 16, wave_speed_ratio, 25., 400, 8},
-                         Case{64, 16, 1.0, 25., 0, 0}, Case{256, 64, wave_speed_ratio, 100., 600, 8}}) {
+TEST(PreintegratedKernels, MemoryEstimateCoversTheRows) {
+  struct Case { UInt nex, nez; Real side_ratio; Real cut; UInt nb_time; };
+  for (const Case & c : {Case{256, 1, 1.0, 25., 0}, Case{64, 16, wave_speed_ratio, 25., 400},
+                         Case{64, 16, 1.0, 25., 0}, Case{256, 64, wave_speed_ratio, 100., 600}}) {
     Modes modes = buildModes(c.nex, c.nez, 1.0, 0.25);
     std::vector<Real> modal_numbers = modalNumbers(modes, c.side_ratio);
     std::vector<UInt> cuts = legacyCuts(modes.dx, modal_numbers, c.cut, c.nb_time);
-    PreintegratedKernels table(modes.dx, modal_numbers, cuts, nb_kernels, c.padding);
-    Idx estimate = PreintegratedKernels::memoryInBytes(modal_numbers, cuts, nb_kernels, c.padding);
-    EXPECT_EQ(table.memoryInBytes(), estimate);
+    Idx estimate = PreintegratedKernels::memoryInBytes(modal_numbers, cuts, nb_kernels);
 
     // At least the rows themselves, and no more than one alignment block of slack per row
     Idx entries = 0;
     std::set<std::pair<std::uint64_t, UInt>> distinct;
     for (UInt m = 0; m < cuts.size(); ++m)
       if (distinct.insert({bitsOf(modal_numbers[m]), cuts[m]}).second)
-        entries += (Idx)cuts[m] + c.padding;
+        entries += cuts[m];
     Idx rows_bytes = entries * nb_kernels * sizeof(Real);
     EXPECT_GE(estimate, rows_bytes);
     EXPECT_LE(estimate, rows_bytes + distinct.size() * nb_kernels * 64 + 64 * cuts.size());
@@ -502,36 +483,22 @@ TEST(PreintegratedKernels, RowsNumberedInOrderOfFirstMode) {
   // The layout does not depend on how the grouping sorts the modes
   std::vector<Real> modal_numbers = {3.0, 1.0, 3.0, 2.0, 1.0, 0.5};
   std::vector<UInt> cuts = {4, 4, 4, 4, 4, 9};
-  PreintegratedKernels table(0.01, modal_numbers, cuts, 2, 8);
-  EXPECT_EQ(table.nbDistinctRows(), 4u);
+  PreintegratedKernels table(0.01, modal_numbers, cuts, 2);
+  EXPECT_EQ(nbDistinctRows(table, cuts.size()), 4u);
   EXPECT_EQ(table.row(0, 0), table.row(0, 2));
   EXPECT_EQ(table.row(0, 1), table.row(0, 4));
   EXPECT_LT(table.row(0, 0), table.row(0, 1));
   EXPECT_LT(table.row(0, 1), table.row(0, 3));
   EXPECT_LT(table.row(0, 3), table.row(0, 5));
-  EXPECT_EQ(table.row(0, 0), table.row(1, 0) - table.rowStride(0));
+  EXPECT_EQ(table.row(0, 0), table.row(1, 0) - rowStride(cuts[0]));
 }
 
 TEST(PreintegratedKernels, MemoryEstimateBeyondFourGigaEntries) {
-  // Computed without allocating: 2 rows of 3e9 + 8 entries (a multiple of 8) for 4 kernels
+  // Computed without allocating: 2 rows of 3e9 entries (a multiple of 8) for 4 kernels
   std::vector<Real> modal_numbers = {1., 2.};
   std::vector<UInt> cuts = {3000000000u, 3000000000u};
-  Idx estimate = PreintegratedKernels::memoryInBytes(modal_numbers, cuts, nb_kernels, 8);
-  Idx rows_bytes = (Idx)2 * nb_kernels * 3000000008ull * sizeof(Real);
+  Idx estimate = PreintegratedKernels::memoryInBytes(modal_numbers, cuts, nb_kernels);
+  Idx rows_bytes = (Idx)2 * nb_kernels * 3000000000ull * sizeof(Real);
   EXPECT_GE(estimate, rows_bytes);
   EXPECT_LT(estimate, rows_bytes + 1024);
-}
-
-TEST(PreintegratedKernels, WrappedAroundCutIsRejected) {
-  // SpectralConvolutionManager::init gives a cut of UINT_MAX when cut/(dx*alpha) < 1
-  // and the number of time steps is unknown
-  std::vector<Real> modal_numbers = {1., 2.};
-  std::vector<UInt> cuts = {5, std::numeric_limits<UInt>::max()};
-  // The estimate is still computed, without allocating
-  EXPECT_GT(PreintegratedKernels::memoryInBytes(modal_numbers, cuts, nb_kernels, 8),
-            (Idx)nb_kernels * std::numeric_limits<UInt>::max() * sizeof(Real));
-  // Building the table stops with an error before allocating anything
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  EXPECT_DEATH(PreintegratedKernels(0.01, modal_numbers, cuts, nb_kernels, 8),
-               "cut of UINT_MAX");
 }

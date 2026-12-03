@@ -2,7 +2,6 @@
  * which stays the reference implementation of the history convolutions. */
 #include <gtest/gtest.h>
 #include "modal_convolution_engine.hh"
-#include "preintegrated_kernels.hh"
 #include "spectral_convolution_manager.hh"
 #include "data_register.hh"
 #include <array>
@@ -26,12 +25,14 @@ using Engine = ModalConvolutionEngine;
 constexpr UInt B = Engine::block_length;
 
 // A smooth kernel, different for each kernel id, that remembers the largest
-// argument it was evaluated at
+// argument it was evaluated at (the table calls it from several threads)
 struct TestKernel : public ConvolutionManager::KernelFunctor {
   TestKernel(Real a, Real b, Real * max_tau = nullptr) : a(a), b(b), max_tau(max_tau) {}
   Real operator()(Real tau) override {
-    if (max_tau)
+    if (max_tau) {
+#pragma omp critical(test_kernel_max_tau)
       *max_tau = std::max(*max_tau, tau);
+    }
     return std::cos(a * tau) * std::exp(-b * tau) + 0.1 * a;
   }
   Real a, b;
@@ -86,7 +87,7 @@ ModeSet standardModes() {
 
 std::shared_ptr<PreintegratedKernels> makeKernels(const ModeSet & modes, Real * max_tau = nullptr) {
   auto kernels = std::make_shared<PreintegratedKernels>(modes.dx, modes.modal_numbers,
-                                                        modes.lengths, Engine::nb_kernels, 0);
+                                                        modes.lengths, Engine::nb_kernels);
   for (UInt k = 0; k < Engine::nb_kernels; ++k)
     kernels->setFunctor(k, std::make_unique<TestKernel>(kernel_a[k], kernel_b[k], max_tau));
   return kernels;
@@ -131,6 +132,11 @@ std::vector<Real> allOutputs(const Engine & engine) {
     }
   }
   return out;
+}
+
+// Push the next sample of every mode of one engine
+void push(Engine & engine, const std::vector<Real> & spectrum) {
+  Engine::push({&engine}, {spectrum.data()});
 }
 
 bool bitwiseEqual(const std::vector<Real> & a, const std::vector<Real> & b) {
@@ -227,17 +233,6 @@ struct RestartDirectory {
     return "./" + name + "/restart_U_" + std::to_string(side) + ".cra";
   }
   std::string name, saved_output, saved_restart;
-};
-
-// Run a test with the block buffer used by every mode longer than a block, and
-// with no block buffer at all: the engines of these tests have few modes, so
-// without forcing it they would only test the second path
-struct BlockBufferMode {
-  explicit BlockBufferMode(bool on) : saved(Engine::min_modes_for_block_buffer) {
-    Engine::min_modes_for_block_buffer = on ? 0 : std::numeric_limits<UInt>::max();
-  }
-  ~BlockBufferMode() { Engine::min_modes_for_block_buffer = saved; }
-  UInt saved;
 };
 
 } // namespace
@@ -366,10 +361,10 @@ TEST(ModalConvolutionEngine, HistoryLengthsStopOnInvalidInput) {
   EXPECT_DEATH(Engine::historyLengths(1., 10, -0.1, {1.}), "must be a finite non-negative number");
   EXPECT_DEATH(Engine::historyLengths(1., 10, 0.1, {1., -1.}), "must be a finite non-negative number");
   // Unknown number of time steps and a cut too long to count in a UInt
-  EXPECT_DEATH(Engine::historyLengths(8589934592., 0, 1., {1.}), "keeps more time steps of history");
+  EXPECT_DEATH(Engine::historyLengths(8589934592., 0, 1., {1.}), "keeps an unbounded history");
   // Upstream's own failure cases, unchanged: no history, and an unbounded one
-  EXPECT_DEATH(Engine::historyLengths(1.5, 10, 1., {1.}), "it keeps no history");
-  EXPECT_DEATH(Engine::historyLengths(0.5, 0, 1., {1.}), "it keeps an unbounded history");
+  EXPECT_DEATH(Engine::historyLengths(1.5, 10, 1., {1.}), "keeps no history");
+  EXPECT_DEATH(Engine::historyLengths(0.5, 0, 1., {1.}), "keeps an unbounded history");
 }
 
 /* -------------------------------------------------------------------------- */
@@ -402,34 +397,30 @@ TEST(ModalConvolutionEngine, KernelRowsBitwiseEqualToUpstreamExpression) {
 
 /* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, MatchesLegacyManager) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    ModeSet modes = standardModes();
-    auto kernels = makeKernels(modes);
-    Engine engine(kernels, modes.lengths, modes.c, modes.s);
-    auto legacy = makeLegacy(modes);
-    std::mt19937_64 generator(42);
+  ModeSet modes = standardModes();
+  auto kernels = makeKernels(modes);
+  Engine engine(kernels, modes.lengths, modes.c, modes.s);
+  auto legacy = makeLegacy(modes);
+  std::mt19937_64 generator(42);
 
-    // No push yet: every convolution is zero
-    for (UInt mode = 0; mode < modes.size(); ++mode)
-      for (UInt conv = 0; conv < Engine::nb_convolutions; ++conv)
-        EXPECT_EQ(engine.convolution(mode, Engine::Convolution(conv)), std::complex<Real>(0., 0.));
+  // No push yet: every convolution is zero
+  for (UInt mode = 0; mode < modes.size(); ++mode)
+    for (UInt conv = 0; conv < Engine::nb_convolutions; ++conv)
+      EXPECT_EQ(engine.convolution(mode, Engine::Convolution(conv)), std::complex<Real>(0., 0.));
 
-    // Long enough to wrap the longest ring, and every block phase many times
-    const UInt nb_pushes = modes.maxLength() + 3 * B + 5;
-    for (UInt p = 1; p <= nb_pushes; ++p) {
-      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-      engine.push(spectrum.data());
-      legacy->storeFields(asStored(spectrum).data());
-      ASSERT_EQ(engine.getNbPushes(), p);
-      // Checking every step of the long run would be slow: check densely at the
-      // start, around the ring wraps of the short modes and near the end
-      if (p <= 4 * B + 3 || p % 7 == 0 || p + 2 * B >= nb_pushes)
-        expectMatchesLegacy(engine, *legacy, modes, *kernels, p, "push " + std::to_string(p));
-      if (::testing::Test::HasFailure())
-        return;
-    }
+  // Long enough to wrap the longest ring, and every block phase many times
+  const UInt nb_pushes = modes.maxLength() + 3 * B + 5;
+  for (UInt p = 1; p <= nb_pushes; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+    push(engine, spectrum);
+    legacy->storeFields(asStored(spectrum).data());
+    ASSERT_EQ(engine.getNbPushes(), p);
+    // Checking every step of the long run would be slow: check densely at the
+    // start, around the ring wraps of the short modes and near the end
+    if (p <= 4 * B + 3 || p % 7 == 0 || p + 2 * B >= nb_pushes)
+      expectMatchesLegacy(engine, *legacy, modes, *kernels, p, "push " + std::to_string(p));
+    if (::testing::Test::HasFailure())
+      return;
   }
 }
 
@@ -441,25 +432,21 @@ TEST(ModalConvolutionEngine, MatchesLegacyManager) {
 // single-precision build, a bound of 1e-13 alone fails.
 TEST(ModalConvolutionEngine, StorageRoundingWithinItsBound) {
   const Real storage_roundoff = std::numeric_limits<Engine::HistoryValue>::epsilon() / 2;
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    ModeSet modes = standardModes();
-    auto kernels = makeKernels(modes);
-    Engine engine(kernels, modes.lengths, modes.c, modes.s);
-    auto legacy = makeLegacy(modes);
-    std::mt19937_64 generator(43);
-    const UInt nb_pushes = modes.maxLength() + 3 * B + 5;
-    for (UInt p = 1; p <= nb_pushes; ++p) {
-      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-      engine.push(spectrum.data());
-      legacy->storeFields(spectrum.data());
-      if (p <= 2 * B + 3 || p % 11 == 0 || p == nb_pushes)
-        expectMatchesLegacy(engine, *legacy, modes, *kernels, p, "push " + std::to_string(p),
-                            1e-13 + storage_roundoff);
-      if (::testing::Test::HasFailure())
-        return;
-    }
+  ModeSet modes = standardModes();
+  auto kernels = makeKernels(modes);
+  Engine engine(kernels, modes.lengths, modes.c, modes.s);
+  auto legacy = makeLegacy(modes);
+  std::mt19937_64 generator(43);
+  const UInt nb_pushes = modes.maxLength() + 3 * B + 5;
+  for (UInt p = 1; p <= nb_pushes; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+    push(engine, spectrum);
+    legacy->storeFields(spectrum.data());
+    if (p <= 2 * B + 3 || p % 11 == 0 || p == nb_pushes)
+      expectMatchesLegacy(engine, *legacy, modes, *kernels, p, "push " + std::to_string(p),
+                          1e-13 + storage_roundoff);
+    if (::testing::Test::HasFailure())
+      return;
   }
 }
 
@@ -469,29 +456,25 @@ TEST(ModalConvolutionEngine, StorageRoundingWithinItsBound) {
 // same restart file, and every value of that file is a HistoryValue. In the
 // default build the rounding is the identity.
 TEST(ModalConvolutionEngine, PushRoundsEachSampleOnce) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    RestartDirectory directory("engine_push_rounding");
-    ModeSet modes = standardModes();
-    Engine from_raw(makeKernels(modes), modes.lengths, modes.c, modes.s);
-    Engine from_rounded(makeKernels(modes), modes.lengths, modes.c, modes.s);
-    std::mt19937_64 generator(21);
-    // Ends inside a block, so that the file also takes samples from the block buffer
-    const UInt nb_pushes = modes.maxLength() + B + 3;
-    for (UInt p = 1; p <= nb_pushes; ++p) {
-      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-      from_raw.push(spectrum.data());
-      from_rounded.push(asStored(spectrum).data());
-      ASSERT_TRUE(bitwiseEqual(allOutputs(from_raw), allOutputs(from_rounded))) << "push " << p;
-    }
-    from_raw.writeRestart(directory.legacyFile(0));
-    from_rounded.writeRestart(directory.legacyFile(1));
-    EXPECT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)));
-    const RestartFile content = readFile(directory.legacyFile(0));
-    for (Real value : content.values)
-      ASSERT_EQ(Real(Engine::HistoryValue(value)), value);
+  RestartDirectory directory("engine_push_rounding");
+  ModeSet modes = standardModes();
+  Engine from_raw(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  Engine from_rounded(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(21);
+  // Ends inside a block, so that the file also takes samples from the block buffer
+  const UInt nb_pushes = modes.maxLength() + B + 3;
+  for (UInt p = 1; p <= nb_pushes; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+    push(from_raw, spectrum);
+    push(from_rounded, asStored(spectrum));
+    ASSERT_TRUE(bitwiseEqual(allOutputs(from_raw), allOutputs(from_rounded))) << "push " << p;
   }
+  from_raw.writeRestart(directory.legacyFile(0));
+  from_rounded.writeRestart(directory.legacyFile(1));
+  EXPECT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)));
+  const RestartFile content = readFile(directory.legacyFile(0));
+  for (Real value : content.values)
+    ASSERT_EQ(Real(Engine::HistoryValue(value)), value);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -501,90 +484,78 @@ TEST(ModalConvolutionEngine, PushRoundsEachSampleOnce) {
 // start. In the default build this is the restart compatibility with the
 // legacy manager.
 TEST(ModalConvolutionEngine, RestartFromDoubleFileRoundsOnRead) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    RestartDirectory directory("engine_restart_double_file");
-    ModeSet modes = standardModes();
-    for (UInt pause : {B + 3, 2 * B, modes.maxLength() + 5}) {
-      std::mt19937_64 generator(31);
-      auto legacy = makeLegacy(modes);
-      Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
-      for (UInt p = 0; p < pause; ++p) {
-        std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-        legacy->storeFields(spectrum.data());
-        reference.push(asStored(spectrum).data());
-      }
-      legacy->restart(0, true);
-      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
-      EXPECT_EQ(restarted.readRestart(directory.legacyFile(0)), pause);
-      ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference))) << "pause " << pause;
-      for (UInt p = 0; p < 2 * B + 1; ++p) {
-        std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-        restarted.push(spectrum.data());
-        reference.push(spectrum.data());
-        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference)))
-          << "pause " << pause << ", push " << p;
-      }
+  RestartDirectory directory("engine_restart_double_file");
+  ModeSet modes = standardModes();
+  for (UInt pause : {B + 3, 2 * B, modes.maxLength() + 5}) {
+    std::mt19937_64 generator(31);
+    auto legacy = makeLegacy(modes);
+    Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < pause; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      legacy->storeFields(spectrum.data());
+      push(reference, asStored(spectrum));
+    }
+    legacy->restart(0, true);
+    Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    EXPECT_EQ(restarted.readRestart(directory.legacyFile(0)), pause);
+    ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference))) << "pause " << pause;
+    for (UInt p = 0; p < 2 * B + 1; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      push(restarted, spectrum);
+      push(reference, spectrum);
+      ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference)))
+        << "pause " << pause << ", push " << p;
     }
   }
 }
 
 /* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, ReadingDoesNotChangeResults) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    ModeSet modes = standardModes();
-    Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
-    std::mt19937_64 generator(7);
-    for (UInt p = 0; p < 2 * B + 3; ++p) {
-      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-      engine.push(spectrum.data());
-      std::vector<Real> first = allOutputs(engine);
-      std::vector<Real> second = allOutputs(engine);
-      EXPECT_TRUE(bitwiseEqual(first, second));
-    }
+  ModeSet modes = standardModes();
+  Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(7);
+  for (UInt p = 0; p < 2 * B + 3; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+    push(engine, spectrum);
+    std::vector<Real> first = allOutputs(engine);
+    std::vector<Real> second = allOutputs(engine);
+    EXPECT_TRUE(bitwiseEqual(first, second));
   }
 }
 
 /* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, ThreadCountInvariance) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
   #if defined(CRACKLET_USE_OPENMP)
-    ModeSet modes;
-    // Enough modes for every thread to get some, with all kinds of lengths
-    for (UInt i = 0; i < 200; ++i)
-      modes.add(1 + (i * 37) % 700, 0.1 * i);
-    modes.finish();
-    const Idx saved_threshold = Engine::parallel_work_threshold;
-    Engine::parallel_work_threshold = 0; // always parallel
-    const int saved_threads = omp_get_max_threads();
+  ModeSet modes;
+  // Enough modes for every thread to get some, with all kinds of lengths
+  for (UInt i = 0; i < 200; ++i)
+    modes.add(1 + (i * 37) % 700, 0.1 * i);
+  modes.finish();
+  const Idx saved_threshold = Engine::parallel_work_threshold;
+  Engine::parallel_work_threshold = 0; // always parallel
+  const int saved_threads = omp_get_max_threads();
 
-    const UInt nb_pushes = 3 * B + 5;
-    std::vector<std::vector<Real>> reference;
-    for (int threads : {1, 2, 3, 4, 7}) {
-      omp_set_num_threads(threads);
-      Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
-      std::mt19937_64 generator(3);
-      for (UInt p = 0; p < nb_pushes; ++p) {
-        std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-        engine.push(spectrum.data());
-        std::vector<Real> outputs = allOutputs(engine);
-        if (threads == 1)
-          reference.push_back(outputs);
-        else
-          EXPECT_TRUE(bitwiseEqual(outputs, reference[p])) << threads << " threads, push " << p + 1;
-      }
+  const UInt nb_pushes = 3 * B + 5;
+  std::vector<std::vector<Real>> reference;
+  for (int threads : {1, 2, 3, 4, 7}) {
+    omp_set_num_threads(threads);
+    Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    std::mt19937_64 generator(3);
+    for (UInt p = 0; p < nb_pushes; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      push(engine, spectrum);
+      std::vector<Real> outputs = allOutputs(engine);
+      if (threads == 1)
+        reference.push_back(outputs);
+      else
+        EXPECT_TRUE(bitwiseEqual(outputs, reference[p])) << threads << " threads, push " << p + 1;
     }
-    omp_set_num_threads(saved_threads);
-    Engine::parallel_work_threshold = saved_threshold;
-  #else
-    GTEST_SKIP() << "built without OpenMP";
-  #endif
   }
+  omp_set_num_threads(saved_threads);
+  Engine::parallel_work_threshold = saved_threshold;
+  #else
+  GTEST_SKIP() << "built without OpenMP";
+  #endif
 }
 
 /* -------------------------------------------------------------------------- */
@@ -603,14 +574,14 @@ void expectRestartContinuesBitwise(const ModeSet & modes, const std::vector<UInt
   Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
   for (UInt p = 0; p < last_pause + nb_continued; ++p) {
     spectra.push_back(randomSpectrum(generator, modes.size()));
-    reference.push(spectra.back().data());
+    push(reference, spectra.back());
     outputs.push_back(allOutputs(reference));
   }
 
   for (UInt pause : pauses) {
     Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
     for (UInt p = 0; p < pause; ++p)
-      paused.push(spectra[p].data());
+      push(paused, spectra[p]);
     paused.writeRestart(file);
 
     // Poison the slots that were never written (sample j is in slot (j-1) mod N)
@@ -631,7 +602,7 @@ void expectRestartContinuesBitwise(const ModeSet & modes, const std::vector<UInt
     if (pause > 0) // computeStress right after a restart reads the output of push `pause`
       EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
     for (UInt p = pause; p < pause + nb_continued; ++p) {
-      restarted.push(spectra[p].data());
+      push(restarted, spectra[p]);
       ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
         << "pause " << pause << ", push " << p + 1;
     }
@@ -641,122 +612,108 @@ void expectRestartContinuesBitwise(const ModeSet & modes, const std::vector<UInt
 
 // Every number of pushes from 0 to past the longest ring
 TEST(ModalConvolutionEngine, RestartContinuesBitwise) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    ModeSet modes;
-    for (UInt N : {1u, 2u, B - 1, B, B + 1, 3 * B + 5, 40u})
-      modes.add(N, 0.37 * N);
-    modes.finish();
-    std::vector<UInt> pauses;
-    for (UInt pause = 0; pause <= modes.maxLength() + 2 * B; ++pause)
-      pauses.push_back(pause);
-    expectRestartContinuesBitwise(modes, pauses, "engine_restart_bitwise.cra");
-  }
+  ModeSet modes;
+  for (UInt N = 1; N <= B + 1; ++N)
+    modes.add(N, 0.37 * N);
+  for (UInt N : {3 * B + 5, 40u})
+    modes.add(N, 0.37 * N);
+  modes.finish();
+  std::vector<UInt> pauses;
+  for (UInt pause = 0; pause <= modes.maxLength() + 2 * B; ++pause)
+    pauses.push_back(pause);
+  expectRestartContinuesBitwise(modes, pauses, "engine_restart_bitwise.cra");
 }
 
 // Rings longer than one sweep tile: every block phase around the first and
 // the second wrap of the rings
 TEST(ModalConvolutionEngine, RestartContinuesBitwiseMultiTileRings) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    ModeSet modes;
-    for (UInt N : {Engine::lag_tile + 1, 2 * Engine::lag_tile + 37})
-      modes.add(N, 0.37 * N);
-    modes.finish();
-    std::vector<UInt> pauses;
-    for (UInt N : modes.lengths)
-      for (UInt wrap : {N, 2 * N})
-        for (UInt pause = wrap - B; pause <= wrap + B; ++pause)
-          pauses.push_back(pause);
-    expectRestartContinuesBitwise(modes, pauses, "engine_restart_bitwise_multi_tile.cra");
-  }
+  ModeSet modes;
+  for (UInt N : {Engine::lag_tile + 1, 2 * Engine::lag_tile + 37})
+    modes.add(N, 0.37 * N);
+  modes.finish();
+  std::vector<UInt> pauses;
+  for (UInt N : modes.lengths)
+    for (UInt wrap : {N, 2 * N})
+      for (UInt pause = wrap - B; pause <= wrap + B; ++pause)
+        pauses.push_back(pause);
+  expectRestartContinuesBitwise(modes, pauses, "engine_restart_bitwise_multi_tile.cra");
 }
 
 /* -------------------------------------------------------------------------- */
 // The kernel entries needed by a block are requested in 64 bits: a restart near
 // the largest push count a restart file can store must still fill K[0].
 TEST(ModalConvolutionEngine, KernelFillNearTheLargestPushCount) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    ModeSet modes;
-    modes.addExact(1, 1., 0.);
-    modes.finish();
-    ASSERT_EQ(modes.lengths[0], 1u);
-    // One slot, a non-zero displacement, and the first count whose block start
-    // plus B wraps around in 32 bits
-    const UInt step = 4294967281u;
-    ASSERT_LT((UInt)(step - 1 + B), step); // block start + B wraps in 32 bits
-    RestartFile content;
-    content.values = {0.75, -0.25, 0.5, 0.125, -1.5, 2.0};
-    content.step = step;
-    const std::string file = "engine_restart_large_count.cra";
-    writeFile(file, content);
+  ModeSet modes;
+  modes.addExact(1, 1., 0.);
+  modes.finish();
+  ASSERT_EQ(modes.lengths[0], 1u);
+  // One slot, a non-zero displacement, and the first count whose block start
+  // plus B wraps around in 32 bits
+  const UInt step = 4294967281u;
+  ASSERT_LT((UInt)(step - 1 + B), step); // block start + B wraps in 32 bits
+  RestartFile content;
+  content.values = {0.75, -0.25, 0.5, 0.125, -1.5, 2.0};
+  content.step = step;
+  const std::string file = "engine_restart_large_count.cra";
+  writeFile(file, content);
 
-    auto kernels = makeKernels(modes);
-    Engine engine(kernels, modes.lengths, modes.c, modes.s);
-    EXPECT_EQ(engine.readRestart(file), step);
-    // Lag 0 only: K[0] times the sample (c = 1, s = 0, so uL = u1, uT = u3)
-    TestKernel f(kernel_a[Engine::_h11], kernel_b[Engine::_h11]);
-    const Real alpha = modes.modal_numbers[0];
-    const Real K0 = 0.5 * (f((Real)0 * modes.dx * alpha) + f(((Real)0 + 1) * modes.dx * alpha)) * modes.dx * alpha;
-    ASSERT_EQ(kernels->row(Engine::_h11, 0)[0], K0);
-    EXPECT_EQ(engine.convolution(0, Engine::_h11_uL), std::complex<Real>(K0 * 0.75, K0 * -0.25));
-    std::remove(file.c_str());
-  }
+  auto kernels = makeKernels(modes);
+  Engine engine(kernels, modes.lengths, modes.c, modes.s);
+  EXPECT_EQ(engine.readRestart(file), step);
+  // Lag 0 only: K[0] times the sample (c = 1, s = 0, so uL = u1, uT = u3)
+  TestKernel f(kernel_a[Engine::_h11], kernel_b[Engine::_h11]);
+  const Real alpha = modes.modal_numbers[0];
+  const Real K0 = 0.5 * (f((Real)0 * modes.dx * alpha) + f(((Real)0 + 1) * modes.dx * alpha)) * modes.dx * alpha;
+  ASSERT_EQ(kernels->row(Engine::_h11, 0)[0], K0);
+  EXPECT_EQ(engine.convolution(0, Engine::_h11_uL), std::complex<Real>(K0 * 0.75, K0 * -0.25));
+  std::remove(file.c_str());
 }
 
 /* -------------------------------------------------------------------------- */
 // The engine writes the same bytes as the legacy manager, each reads the
 // other's file, and both continue with the same results.
 TEST(ModalConvolutionEngine, RestartFilesCompatibleWithLegacy) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    RestartDirectory directory("engine_restart_legacy");
-    ModeSet modes = standardModes();
-    std::mt19937_64 generator(5);
+  RestartDirectory directory("engine_restart_legacy");
+  ModeSet modes = standardModes();
+  std::mt19937_64 generator(5);
 
-    for (UInt pause : {0u, 1u, B - 1, B + 3, 2 * B, modes.maxLength() + 5}) {
-      auto kernels = makeKernels(modes);
-      Engine engine(kernels, modes.lengths, modes.c, modes.s);
-      auto legacy = makeLegacy(modes);
-      std::vector<std::vector<Real>> continuation;
-      for (UInt p = 0; p < pause; ++p) {
-        std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
-        engine.push(spectrum.data());
-        legacy->storeFields(asStored(spectrum).data());
-      }
-      for (UInt p = 0; p < 2 * B + 1; ++p)
-        continuation.push_back(randomSpectrum(generator, modes.size()));
-
-      // Same file, byte for byte
-      legacy->restart(0, true);
-      engine.writeRestart(directory.legacyFile(1));
-      ASSERT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)))
-        << "pause " << pause;
-
-      // Engine continues from the legacy file, legacy from the engine's file
-      auto engine_kernels = makeKernels(modes);
-      Engine engine_from_legacy(engine_kernels, modes.lengths, modes.c, modes.s);
-      EXPECT_EQ(engine_from_legacy.readRestart(directory.legacyFile(0)), pause);
-      auto legacy_from_engine = makeLegacy(modes);
-      EXPECT_EQ(legacy_from_engine->restart(1, false), pause);
-
-      if (pause > 0)
-        expectMatchesLegacy(engine_from_legacy, *legacy_from_engine, modes, *engine_kernels, pause,
-                            "restart at " + std::to_string(pause));
-      for (UInt p = 0; p < continuation.size(); ++p) {
-        engine_from_legacy.push(continuation[p].data());
-        legacy_from_engine->storeFields(asStored(continuation[p]).data());
-        expectMatchesLegacy(engine_from_legacy, *legacy_from_engine, modes, *engine_kernels,
-                            pause + p + 1, "restart at " + std::to_string(pause) + ", push " + std::to_string(p));
-      }
-      if (::testing::Test::HasFailure())
-        return;
+  for (UInt pause : {0u, 1u, B - 1, B + 3, 2 * B, modes.maxLength() + 5}) {
+    auto kernels = makeKernels(modes);
+    Engine engine(kernels, modes.lengths, modes.c, modes.s);
+    auto legacy = makeLegacy(modes);
+    std::vector<std::vector<Real>> continuation;
+    for (UInt p = 0; p < pause; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      push(engine, spectrum);
+      legacy->storeFields(asStored(spectrum).data());
     }
+    for (UInt p = 0; p < 2 * B + 1; ++p)
+      continuation.push_back(randomSpectrum(generator, modes.size()));
+
+    // Same file, byte for byte
+    legacy->restart(0, true);
+    engine.writeRestart(directory.legacyFile(1));
+    ASSERT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)))
+      << "pause " << pause;
+
+    // Engine continues from the legacy file, legacy from the engine's file
+    auto engine_kernels = makeKernels(modes);
+    Engine engine_from_legacy(engine_kernels, modes.lengths, modes.c, modes.s);
+    EXPECT_EQ(engine_from_legacy.readRestart(directory.legacyFile(0)), pause);
+    auto legacy_from_engine = makeLegacy(modes);
+    EXPECT_EQ(legacy_from_engine->restart(1, false), pause);
+
+    if (pause > 0)
+      expectMatchesLegacy(engine_from_legacy, *legacy_from_engine, modes, *engine_kernels, pause,
+                          "restart at " + std::to_string(pause));
+    for (UInt p = 0; p < continuation.size(); ++p) {
+      push(engine_from_legacy, continuation[p]);
+      legacy_from_engine->storeFields(asStored(continuation[p]).data());
+      expectMatchesLegacy(engine_from_legacy, *legacy_from_engine, modes, *engine_kernels,
+                          pause + p + 1, "restart at " + std::to_string(pause) + ", push " + std::to_string(p));
+    }
+    if (::testing::Test::HasFailure())
+      return;
   }
 }
 
@@ -782,7 +739,7 @@ TEST(ModalConvolutionEngine, RestartFilesInSeveralBatches) {
   Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
   auto legacy = makeLegacy(modes);
   for (UInt p = 0; p < pause; ++p) {
-    reference.push(spectra[p].data());
+    push(reference, spectra[p]);
     legacy->storeFields(asStored(spectra[p]).data());
   }
   legacy->restart(0, true);
@@ -793,8 +750,8 @@ TEST(ModalConvolutionEngine, RestartFilesInSeveralBatches) {
   EXPECT_EQ(restarted.readRestart(directory.legacyFile(0)), pause);
   EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference)));
   for (UInt p = pause; p < spectra.size(); ++p) {
-    reference.push(spectra[p].data());
-    restarted.push(spectra[p].data());
+    push(reference, spectra[p]);
+    push(restarted, spectra[p]);
     ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference))) << "push " << p + 1;
   }
 
@@ -812,51 +769,47 @@ TEST(ModalConvolutionEngine, RestartFilesInSeveralBatches) {
 // A file of a 2D model loads into a 3D model as in SpectralConvolutionManager::restart:
 // the 2D modes are the first modes of the 3D model, scaled by nz.
 TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    RestartDirectory directory("engine_restart_2d_into_3d");
-    const UInt nz = 4;
-    // 2D modes, then the other 3D modes
-    ModeSet modes_2d;
-    for (UInt N : {B + 5, 3u, 30u, 1u, B})
-      modes_2d.addExact(N, 1., 0.);
-    modes_2d.finish();
-    ModeSet modes_3d = modes_2d;
-    for (UInt N : {7u, 2u, 25u, B + 1, 19u, 40u})
-      modes_3d.add(N, 0.5 * N);
-    modes_3d.finish();
-    for (UInt mode = 0; mode < modes_2d.size(); ++mode)
-      ASSERT_EQ(modes_3d.lengths[mode], modes_2d.lengths[mode]);
+  RestartDirectory directory("engine_restart_2d_into_3d");
+  const UInt nz = 4;
+  // 2D modes, then the other 3D modes
+  ModeSet modes_2d;
+  for (UInt N : {B + 5, 3u, 30u, 1u, B})
+    modes_2d.addExact(N, 1., 0.);
+  modes_2d.finish();
+  ModeSet modes_3d = modes_2d;
+  for (UInt N : {7u, 2u, 25u, B + 1, 19u, 40u})
+    modes_3d.add(N, 0.5 * N);
+  modes_3d.finish();
+  for (UInt mode = 0; mode < modes_2d.size(); ++mode)
+    ASSERT_EQ(modes_3d.lengths[mode], modes_2d.lengths[mode]);
 
-    std::mt19937_64 generator(9);
-    const UInt pause = 23; // not a block boundary, past several ring lengths
-    auto legacy_2d = makeLegacy(modes_2d);
-    for (UInt p = 0; p < pause; ++p) {
-      std::vector<Real> spectrum = randomSpectrum(generator, modes_2d.size());
-      legacy_2d->storeFields(asStored(spectrum).data());
-    }
-    legacy_2d->restart(0, true);
+  std::mt19937_64 generator(9);
+  const UInt pause = 23; // not a block boundary, past several ring lengths
+  auto legacy_2d = makeLegacy(modes_2d);
+  for (UInt p = 0; p < pause; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes_2d.size());
+    legacy_2d->storeFields(asStored(spectrum).data());
+  }
+  legacy_2d->restart(0, true);
 
-    auto kernels = makeKernels(modes_3d);
-    Engine engine(kernels, modes_3d.lengths, modes_3d.c, modes_3d.s);
-    EXPECT_EQ(engine.readRestart(directory.legacyFile(0), modes_2d.size(), nz), pause);
-    auto legacy_3d = makeLegacy(modes_3d);
-    EXPECT_EQ(legacy_3d->restart(0, false, {modes_2d.size() + 1, nz}), pause);
+  auto kernels = makeKernels(modes_3d);
+  Engine engine(kernels, modes_3d.lengths, modes_3d.c, modes_3d.s);
+  EXPECT_EQ(engine.readRestart(directory.legacyFile(0), modes_2d.size(), nz), pause);
+  auto legacy_3d = makeLegacy(modes_3d);
+  EXPECT_EQ(legacy_3d->restart(0, false, {modes_2d.size() + 1, nz}), pause);
 
-    // Same history: writing both gives the same bytes
-    legacy_3d->restart(2, true);
-    engine.writeRestart(directory.legacyFile(3));
-    EXPECT_EQ(fileBytes(directory.legacyFile(2)), fileBytes(directory.legacyFile(3)));
+  // Same history: writing both gives the same bytes
+  legacy_3d->restart(2, true);
+  engine.writeRestart(directory.legacyFile(3));
+  EXPECT_EQ(fileBytes(directory.legacyFile(2)), fileBytes(directory.legacyFile(3)));
 
-    expectMatchesLegacy(engine, *legacy_3d, modes_3d, *kernels, pause, "after 2D restart");
-    for (UInt p = 0; p < 2 * B + 1; ++p) {
-      std::vector<Real> spectrum = randomSpectrum(generator, modes_3d.size());
-      engine.push(spectrum.data());
-      legacy_3d->storeFields(asStored(spectrum).data());
-      expectMatchesLegacy(engine, *legacy_3d, modes_3d, *kernels, pause + p + 1,
-                          "2D restart, push " + std::to_string(p));
-    }
+  expectMatchesLegacy(engine, *legacy_3d, modes_3d, *kernels, pause, "after 2D restart");
+  for (UInt p = 0; p < 2 * B + 1; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes_3d.size());
+    push(engine, spectrum);
+    legacy_3d->storeFields(asStored(spectrum).data());
+    expectMatchesLegacy(engine, *legacy_3d, modes_3d, *kernels, pause + p + 1,
+                        "2D restart, push " + std::to_string(p));
   }
 }
 
@@ -875,7 +828,7 @@ TEST(ModalConvolutionEngine, RestartFileOf3dModelRejectedAs2dImport) {
     Engine engine(makeKernels(modes_3d), modes_3d.lengths, modes_3d.c, modes_3d.s);
     std::mt19937_64 generator(13);
     for (UInt p = 0; p < 9; ++p)
-      engine.push(randomSpectrum(generator, modes_3d.size()).data());
+      push(engine, randomSpectrum(generator, modes_3d.size()));
     engine.writeRestart(file);
   }
   EXPECT_DEATH(
@@ -929,20 +882,16 @@ ModeSet modesOfAPlane(bool rotation_free) {
   return modes;
 }
 
-// Outputs of every push with and without skipping, and the flags seen
+// Outputs of every push with or without skipping
 std::vector<std::vector<Real>> runZeroed(const ModeSet & modes, const ZeroedSpectra & data,
-                                          UInt nb_pushes, bool skip,
-                                          std::vector<std::array<bool, 3>> * flags = nullptr) {
+                                          UInt nb_pushes, bool skip) {
   SkipMode mode(skip);
   Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
   std::mt19937_64 generator(21);
   std::vector<std::vector<Real>> outputs;
   for (UInt p = 0; p < nb_pushes; ++p) {
-    engine.push(data(generator, modes.size(), p).data());
+    push(engine, data(generator, modes.size(), p));
     outputs.push_back(allOutputs(engine));
-    if (flags)
-      flags->push_back({engine.inputIsZero(Engine::_uL), engine.inputIsZero(Engine::_u2),
-                        engine.inputIsZero(Engine::_uT)});
   }
   return outputs;
 }
@@ -952,38 +901,30 @@ TEST(ModalConvolutionEngine, ZeroInputsSkippedBitwise) {
   struct Scenario {
     bool rotation_free;
     std::vector<UInt> zeroed;
-    std::array<bool, 3> skipped; // uL, u2, uT
   };
   const std::vector<Scenario> scenarios = {
-      {true, {2}, {false, false, true}},     // 2D in-plane: u3 = 0, uT skipped
-      {true, {0, 1}, {true, true, false}},   // 2D anti-plane: u1 = u2 = 0
-      {false, {1}, {false, true, false}},    // u2 = 0 in 3D
-      {false, {2}, {false, false, false}},   // u3 = 0 in 3D: rotated inputs mix u1 in
-      {false, {0, 2}, {true, false, true}}}; // u1 = u3 = 0 in 3D
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode buffer_mode(block_buffer);
-    for (const Scenario & scenario : scenarios) {
-      const ModeSet modes = modesOfAPlane(scenario.rotation_free);
-      // the input becomes nonzero at every phase of the first blocks, or never
-      std::vector<UInt> turn_ons;
-      for (UInt k = 0; k <= 3 * B + 1; ++k)
-        turn_ons.push_back(k);
-      turn_ons.push_back(modes.maxLength() + B / 2);
-      turn_ons.push_back(std::numeric_limits<UInt>::max());
-      for (UInt turn_on : turn_ons) {
-        const ZeroedSpectra data{scenario.zeroed, turn_on};
-        const UInt nb_pushes = std::min<UInt>(turn_on, modes.maxLength()) + 2 * B + 3;
-        std::vector<std::array<bool, 3>> flags;
-        const auto skipped = runZeroed(modes, data, nb_pushes, true, &flags);
-        const auto computed = runZeroed(modes, data, nb_pushes, false);
-        for (UInt p = 0; p < nb_pushes; ++p) {
-          ASSERT_TRUE(bitwiseEqual(skipped[p], computed[p]))
-              << "buffer " << block_buffer << ", zeroed " << scenario.zeroed[0] << ", turn on "
-              << turn_on << ", push " << p + 1;
-          for (UInt k = 0; k < 3; ++k)
-            ASSERT_EQ(flags[p][k], scenario.skipped[k] && (p < turn_on))
-                << "input " << k << ", turn on " << turn_on << ", push " << p + 1;
-        }
+      {true, {2}},     // 2D in-plane: u3 = 0, uT skipped
+      {true, {0, 1}},  // 2D anti-plane: u1 = u2 = 0, uL and u2 skipped
+      {false, {1}},    // u2 = 0 in 3D
+      {false, {2}},    // u3 = 0 in 3D: rotated inputs mix u1 in, nothing skipped
+      {false, {0, 2}}}; // u1 = u3 = 0 in 3D: uL and uT skipped
+  for (const Scenario & scenario : scenarios) {
+    const ModeSet modes = modesOfAPlane(scenario.rotation_free);
+    // the input becomes nonzero at every phase of the first blocks, or never
+    std::vector<UInt> turn_ons;
+    for (UInt k = 0; k <= 3 * B + 1; ++k)
+      turn_ons.push_back(k);
+    turn_ons.push_back(modes.maxLength() + B / 2);
+    turn_ons.push_back(std::numeric_limits<UInt>::max());
+    for (UInt turn_on : turn_ons) {
+      const ZeroedSpectra data{scenario.zeroed, turn_on};
+      const UInt nb_pushes = std::min<UInt>(turn_on, modes.maxLength()) + 2 * B + 3;
+      const auto skipped = runZeroed(modes, data, nb_pushes, true);
+      const auto computed = runZeroed(modes, data, nb_pushes, false);
+      for (UInt p = 0; p < nb_pushes; ++p) {
+        ASSERT_TRUE(bitwiseEqual(skipped[p], computed[p]))
+            << "zeroed " << scenario.zeroed[0] << ", turn on "
+            << turn_on << ", push " << p + 1;
       }
     }
   }
@@ -997,51 +938,46 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartBitwise) {
   const ZeroedSpectra data{{2}, turn_on};
   const UInt nb_continued = 2 * B + 1;
   const UInt last_pause = modes.maxLength() + turn_on + B;
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode buffer_mode(block_buffer);
-    std::mt19937_64 generator(21);
-    std::vector<std::vector<Real>> spectra, outputs;
-    {
-      Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
-      for (UInt p = 0; p < last_pause + nb_continued; ++p) {
-        spectra.push_back(data(generator, modes.size(), p));
-        reference.push(spectra.back().data());
-        outputs.push_back(allOutputs(reference));
-      }
+  std::mt19937_64 generator(21);
+  std::vector<std::vector<Real>> spectra, outputs;
+  {
+    Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < last_pause + nb_continued; ++p) {
+      spectra.push_back(data(generator, modes.size(), p));
+      push(reference, spectra.back());
+      outputs.push_back(allOutputs(reference));
     }
-    const std::string file = "engine_restart_zero_inputs.cra";
-    std::vector<UInt> pauses;
-    for (UInt pause = 0; pause <= turn_on + 2 * B; ++pause)
-      pauses.push_back(pause);
-    for (UInt pause = modes.maxLength(); pause <= last_pause; ++pause)
-      pauses.push_back(pause);
-    for (UInt pause : pauses) {
-      Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
-      for (UInt p = 0; p < pause; ++p)
-        paused.push(spectra[p].data());
-      paused.writeRestart(file);
-      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
-      restarted.readRestart(file);
-      // u3 is zero in the history until a nonzero sample has been pushed
-      EXPECT_EQ(restarted.inputIsZero(Engine::_uT), pause <= turn_on) << "pause " << pause;
-      if (pause > 0)
-        EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
-      for (UInt p = pause; p < pause + nb_continued; ++p) {
-        restarted.push(spectra[p].data());
-        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
-            << "buffer " << block_buffer << ", pause " << pause << ", push " << p + 1;
-      }
-    }
-    std::remove(file.c_str());
   }
+  const std::string file = "engine_restart_zero_inputs.cra";
+  std::vector<UInt> pauses;
+  for (UInt pause = 0; pause <= turn_on + 2 * B; ++pause)
+    pauses.push_back(pause);
+  for (UInt pause = modes.maxLength(); pause <= last_pause; ++pause)
+    pauses.push_back(pause);
+  for (UInt pause : pauses) {
+    Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < pause; ++p)
+      push(paused, spectra[p]);
+    paused.writeRestart(file);
+    Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    restarted.readRestart(file);
+    if (pause > 0)
+      EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
+    for (UInt p = pause; p < pause + nb_continued; ++p) {
+      push(restarted, spectra[p]);
+      ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
+          << "pause " << pause << ", push " << p + 1;
+    }
+  }
+  std::remove(file.c_str());
 }
 
 TEST(ModalConvolutionEngine, ZeroInputsRestartScan) {
   // After a restart the flags come from a scan of the rings on the threads:
   // u3 zero in the whole history, nonzero from some push on, nonzero only in
   // a burst that has left every ring (flagged again), and nonzero in one mode
-  // only. Flags and continued outputs must not depend on the thread count,
-  // and the outputs are those of the uninterrupted run.
+  // only. The continued outputs must not depend on the thread count, and are
+  // those of the uninterrupted run.
   ModeSet modes;
   for (UInt i = 0; i < 120; ++i)
     modes.addExact(1 + (i * 37) % 70, 1., 0.);
@@ -1051,15 +987,14 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartScan) {
     const char * name;
     UInt from, to;    // u3 nonzero for the pushes in [from, to)
     long only_mode;   // in this mode only, or in all modes if negative
-    bool zero_after;  // expected flag of u3 after the restart
   };
   const UInt pause = 3 * L + 5;
   const std::vector<History> histories = {
-      {"zero", 0, 0, -1, true},
-      {"nonzero from a push on", 2 * L, pause + 100, -1, false},
-      {"burst that has left the rings", 3, L, -1, true},
-      {"burst still in the rings", 3, 2 * L + 40, -1, false},
-      {"nonzero in the last mode only", pause - 3, pause - 2, long(modes.size()) - 1, false}};
+      {"zero", 0, 0, -1},
+      {"nonzero from a push on", 2 * L, pause + 100, -1},
+      {"burst that has left the rings", 3, L, -1},
+      {"burst still in the rings", 3, 2 * L + 40, -1},
+      {"nonzero in the last mode only", pause - 3, pause - 2, long(modes.size()) - 1}};
   const UInt nb_continued = 2 * B + 1;
   const Idx saved_threshold = Engine::parallel_work_threshold;
   Engine::parallel_work_threshold = 0;
@@ -1089,7 +1024,7 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartScan) {
     {
       Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
       for (UInt p = 0; p < pause + nb_continued; ++p) {
-        reference.push(spectra[p].data());
+        push(reference, spectra[p]);
         outputs.push_back(allOutputs(reference));
       }
     }
@@ -1100,17 +1035,13 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartScan) {
       {
         Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
         for (UInt p = 0; p < pause; ++p)
-          paused.push(spectra[p].data());
+          push(paused, spectra[p]);
         paused.writeRestart(file);
       }
       Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
       restarted.readRestart(file);
-      EXPECT_EQ(restarted.inputIsZero(Engine::_uT), history.zero_after)
-          << history.name << ", " << threads << " threads";
-      EXPECT_FALSE(restarted.inputIsZero(Engine::_uL)) << history.name;
-      EXPECT_FALSE(restarted.inputIsZero(Engine::_u2)) << history.name;
       for (UInt p = pause; p < pause + nb_continued; ++p) {
-        restarted.push(spectra[p].data());
+        push(restarted, spectra[p]);
         ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
             << history.name << ", " << threads << " threads, push " << p + 1;
       }
@@ -1152,19 +1083,15 @@ TEST(ModalConvolutionEngine, ZeroInputsThreadCountInvariance) {
 
 /* -------------------------------------------------------------------------- */
 TEST(ModalConvolutionEngine, MemoryEstimateMatchesAllocation) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    ModeSet modes = standardModes();
-    // History, plus a block buffer of B entries for each mode longer than a block
-    Idx nb_entries = 0;
-    for (UInt N : modes.lengths)
-      nb_entries += N + ((block_buffer && N > B) ? B : 0);
-    const Idx history_bytes = sizeof(Engine::HistoryValue) * Engine::entry_size * nb_entries;
-    const Idx pending_bytes = sizeof(Real) * 2 * Engine::nb_convolutions * B * modes.size();
-    EXPECT_GE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes);
-    EXPECT_LE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes + 96 * modes.size());
-  }
+  ModeSet modes = standardModes();
+  // History, plus a block buffer of B entries for each mode
+  Idx nb_entries = 0;
+  for (UInt N : modes.lengths)
+    nb_entries += N + B;
+  const Idx history_bytes = sizeof(Engine::HistoryValue) * Engine::entry_size * nb_entries;
+  const Idx pending_bytes = sizeof(Real) * 2 * Engine::nb_convolutions * B * modes.size();
+  EXPECT_GE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes);
+  EXPECT_LE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes + 96 * modes.size());
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1242,50 +1169,44 @@ bool sameUpToSignsOfZeros(const std::string & a, const std::string & b) {
 // setToMirrorImageOf at any push gives an engine that continues as the one
 // fed from the start, whose restart file differs only in signs of zeros
 TEST(ModalConvolutionEngine, MirrorImageBitwise) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    const ModeSet modes = standardModes();
-    auto kernels = makeKernels(modes);
-    Engine top(kernels, modes.lengths, modes.c, modes.s);
-    Engine bottom(kernels, modes.lengths, modes.c, modes.s);
-    std::mt19937_64 generator(5);
-    std::vector<std::vector<Real>> spectra;
-    const UInt nb_pushes = modes.maxLength() + 3 * B;
-    for (UInt p = 0; p < nb_pushes; ++p)
-      spectra.push_back(spectrumWithZeros(generator, modes.size(), p));
+  const ModeSet modes = standardModes();
+  auto kernels = makeKernels(modes);
+  Engine top(kernels, modes.lengths, modes.c, modes.s);
+  Engine bottom(kernels, modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(5);
+  std::vector<std::vector<Real>> spectra;
+  const UInt nb_pushes = modes.maxLength() + 3 * B;
+  for (UInt p = 0; p < nb_pushes; ++p)
+    spectra.push_back(spectrumWithZeros(generator, modes.size(), p));
 
-    const UInt nb_continued = B + 3;
-    for (UInt p = 0; p < nb_pushes; ++p) {
-      // An engine created now as the mirror image of the top one
-      Engine copy(kernels, modes.lengths, modes.c, modes.s);
-      copy.setToMirrorImageOf(top);
-      ASSERT_EQ(copy.getNbPushes(), bottom.getNbPushes());
-      for (UInt k = 0; k < Engine::nb_inputs; ++k)
-        EXPECT_EQ(copy.inputIsZero(Engine::Input(k)), bottom.inputIsZero(Engine::Input(k)));
-      if (p % 5 == 0 || p < 2 * B) {
-        copy.writeRestart("engine_mirror_copy.cra");
-        bottom.writeRestart("engine_mirror_bottom.cra");
-        ASSERT_TRUE(sameUpToSignsOfZeros("engine_mirror_copy.cra", "engine_mirror_bottom.cra"))
-          << "copy made after push " << p;
-        // continue the copy and a scratch replay of the bottom engine side by side
-        Engine replay(kernels, modes.lengths, modes.c, modes.s);
-        for (UInt q = 0; q < p; ++q)
-          replay.push(mirrorImageWithZerosOfOtherSign(spectra[q], q).data());
-        for (UInt q = p; q < std::min(nb_pushes, p + nb_continued); ++q) {
-          const std::vector<Real> mirrored = mirrorImageWithZerosOfOtherSign(spectra[q], q);
-          copy.push(mirrored.data());
-          replay.push(mirrored.data());
-          ASSERT_TRUE(bitwiseEqual(allOutputs(copy), allOutputs(replay)))
-            << "copy made after push " << p << ", push " << q + 1;
-        }
+  const UInt nb_continued = B + 3;
+  for (UInt p = 0; p < nb_pushes; ++p) {
+    // An engine created now as the mirror image of the top one
+    Engine copy(kernels, modes.lengths, modes.c, modes.s);
+    copy.setToMirrorImageOf(top);
+    ASSERT_EQ(copy.getNbPushes(), bottom.getNbPushes());
+    if (p % 5 == 0 || p < 2 * B) {
+      copy.writeRestart("engine_mirror_copy.cra");
+      bottom.writeRestart("engine_mirror_bottom.cra");
+      ASSERT_TRUE(sameUpToSignsOfZeros("engine_mirror_copy.cra", "engine_mirror_bottom.cra"))
+        << "copy made after push " << p;
+      // continue the copy and a scratch replay of the bottom engine side by side
+      Engine replay(kernels, modes.lengths, modes.c, modes.s);
+      for (UInt q = 0; q < p; ++q)
+        push(replay, mirrorImageWithZerosOfOtherSign(spectra[q], q));
+      for (UInt q = p; q < std::min(nb_pushes, p + nb_continued); ++q) {
+        const std::vector<Real> mirrored = mirrorImageWithZerosOfOtherSign(spectra[q], q);
+        push(copy, mirrored);
+        push(replay, mirrored);
+        ASSERT_TRUE(bitwiseEqual(allOutputs(copy), allOutputs(replay)))
+          << "copy made after push " << p << ", push " << q + 1;
       }
-
-      top.push(spectra[p].data());
-      bottom.push(mirrorImageWithZerosOfOtherSign(spectra[p], p).data());
-      ASSERT_TRUE(bitwiseEqual(allOutputs(bottom), mirrorImageOfOutputs(allOutputs(top))))
-        << "push " << p + 1;
     }
+
+    push(top, spectra[p]);
+    push(bottom, mirrorImageWithZerosOfOtherSign(spectra[p], p));
+    ASSERT_TRUE(bitwiseEqual(allOutputs(bottom), mirrorImageOfOutputs(allOutputs(top))))
+      << "push " << p + 1;
   }
   std::remove("engine_mirror_copy.cra");
   std::remove("engine_mirror_bottom.cra");
@@ -1295,55 +1216,51 @@ TEST(ModalConvolutionEngine, MirrorImageBitwise) {
 // mirrored samples, byte for byte where no zero has the other sign, and
 // restartFileIsMirrorImage recognises it
 TEST(ModalConvolutionEngine, MirrorImageRestartFiles) {
-  for (bool block_buffer : {true, false}) {
-    BlockBufferMode mode(block_buffer);
-    SCOPED_TRACE(block_buffer ? "with block buffer" : "without block buffer");
-    RestartDirectory directory(block_buffer ? "engine_mirror_restart_bb" : "engine_mirror_restart");
-    const ModeSet modes = standardModes();
-    auto kernels = makeKernels(modes);
-    Engine top(kernels, modes.lengths, modes.c, modes.s);
-    Engine bottom(kernels, modes.lengths, modes.c, modes.s);
-    std::mt19937_64 generator(9);
-    const std::string top_file = directory.legacyFile(0), bottom_file = directory.legacyFile(1),
-                      mirror_file = "./" + directory.name + "/mirror.cra";
-    // Zeros of the other sign in the first 2B pushes only
-    const UInt last_flip = 2 * B;
-    for (UInt p = 0; p < modes.maxLength() + 4 * B; ++p) {
-      const std::vector<Real> spectrum = spectrumWithZeros(generator, modes.size(), p);
-      top.push(spectrum.data());
-      bottom.push(((p < last_flip) ? mirrorImageWithZerosOfOtherSign(spectrum, p)
-                                   : mirrorImage(spectrum)).data());
-      if (p % 7 != 3)
-        continue;
-      top.writeRestart(mirror_file, true);
-      bottom.writeRestart(bottom_file);
-      if (p >= modes.maxLength() + last_flip) // the zeros of the other sign have left
-        ASSERT_EQ(fileBytes(mirror_file), fileBytes(bottom_file)) << "push " << p + 1;
-      else
-        ASSERT_TRUE(sameUpToSignsOfZeros(mirror_file, bottom_file)) << "push " << p + 1;
-      EXPECT_TRUE(top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
-      // The top file itself is not a mirror image once u1 or u3 has a value other than zero
-      top.writeRestart(top_file);
-      EXPECT_FALSE(top.restartFileIsMirrorImage(top_file, 0, 1.)) << "push " << p + 1;
-      // Nor is a file with another number of pushes
-      RestartFile content = readFile(bottom_file);
-      ++content.step;
-      writeFile(mirror_file, content);
-      EXPECT_FALSE(top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
-      // A pair of files holding a value beyond the bounds (an infinity, a
-      // value whose products could overflow) and its mirror image is not
-      // taken as a mirror image
-      for (Real beyond : {std::numeric_limits<Real>::infinity(), 0x1p501}) {
-        RestartFile top_content = readFile(top_file), bottom_content = readFile(bottom_file);
-        top_content.values.front() = beyond; // u1 of the first slot of the first mode
-        bottom_content.values.front() = -beyond;
-        writeFile(top_file, top_content);
-        writeFile(mirror_file, bottom_content);
-        Engine restarted(kernels, modes.lengths, modes.c, modes.s);
-        restarted.readRestart(top_file);
-        EXPECT_FALSE(restarted.restartFileIsMirrorImage(mirror_file, 0, 1.))
-          << "push " << p + 1 << ", " << beyond;
-      }
+  RestartDirectory directory("engine_mirror_restart");
+  const ModeSet modes = standardModes();
+  auto kernels = makeKernels(modes);
+  Engine top(kernels, modes.lengths, modes.c, modes.s);
+  Engine bottom(kernels, modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(9);
+  const std::string top_file = directory.legacyFile(0), bottom_file = directory.legacyFile(1),
+                    mirror_file = "./" + directory.name + "/mirror.cra";
+  // Zeros of the other sign in the first 2B pushes only
+  const UInt last_flip = 2 * B;
+  for (UInt p = 0; p < modes.maxLength() + 4 * B; ++p) {
+    const std::vector<Real> spectrum = spectrumWithZeros(generator, modes.size(), p);
+    push(top, spectrum);
+    push(bottom, (p < last_flip) ? mirrorImageWithZerosOfOtherSign(spectrum, p)
+                                 : mirrorImage(spectrum));
+    if (p % 7 != 3)
+      continue;
+    top.writeRestart(mirror_file, true);
+    bottom.writeRestart(bottom_file);
+    if (p >= modes.maxLength() + last_flip) // the zeros of the other sign have left
+      ASSERT_EQ(fileBytes(mirror_file), fileBytes(bottom_file)) << "push " << p + 1;
+    else
+      ASSERT_TRUE(sameUpToSignsOfZeros(mirror_file, bottom_file)) << "push " << p + 1;
+    EXPECT_TRUE(top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
+    // The top file itself is not a mirror image once u1 or u3 has a value other than zero
+    top.writeRestart(top_file);
+    EXPECT_FALSE(top.restartFileIsMirrorImage(top_file, 0, 1.)) << "push " << p + 1;
+    // Nor is a file with another number of pushes
+    RestartFile content = readFile(bottom_file);
+    ++content.step;
+    writeFile(mirror_file, content);
+    EXPECT_FALSE(top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
+    // A pair of files holding a value beyond the bounds (an infinity, a
+    // value whose products could overflow) and its mirror image is not
+    // taken as a mirror image
+    for (Real beyond : {std::numeric_limits<Real>::infinity(), 0x1p501}) {
+      RestartFile top_content = readFile(top_file), bottom_content = readFile(bottom_file);
+      top_content.values.front() = beyond; // u1 of the first slot of the first mode
+      bottom_content.values.front() = -beyond;
+      writeFile(top_file, top_content);
+      writeFile(mirror_file, bottom_content);
+      Engine restarted(kernels, modes.lengths, modes.c, modes.s);
+      restarted.readRestart(top_file);
+      EXPECT_FALSE(restarted.restartFileIsMirrorImage(mirror_file, 0, 1.))
+        << "push " << p + 1 << ", " << beyond;
     }
   }
 }
@@ -1440,7 +1357,7 @@ TEST(ModalConvolutionEngine, ShippedKernelEntriesAreFarAboveTheMirrorBound) {
   const UInt longest = *std::max_element(lengths.begin(), lengths.end());
   for (const char * nu : {"33", "35"}) {
     SCOPED_TRACE(std::string("nu_.") + nu);
-    PreintegratedKernels table(dx, modal_numbers, lengths, Engine::nb_kernels, 0);
+    PreintegratedKernels table(dx, modal_numbers, lengths, Engine::nb_kernels);
     const char * names[3] = {"h11", "h22", "k12"};
     const Engine::Kernel ids[3] = {Engine::_h11, Engine::_h22, Engine::_h12};
     for (UInt k = 0; k < 3; ++k) {
