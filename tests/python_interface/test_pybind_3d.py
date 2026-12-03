@@ -33,6 +33,7 @@
 
 #===============================================================================
 
+import subprocess
 import sys
 import pytest
 import numpy as np
@@ -54,6 +55,45 @@ def test_creation_model_3D(model_3D):
     
     assert([dx,dx] == model_3D.getElementSize())
     assert(3 == model_3D.getDim())
+
+# Child script run by test_destroy_model_without_init: destroys a model
+# default-constructed and a model constructed with its parameters, neither
+# set up by initModel
+DESTROY_CHILD_SCRIPT = """\
+import sys
+
+import cracklet as cra
+
+out_dir = sys.argv[1].rstrip("/") + "/"
+model = cra.SpectralModel()
+del model
+model = cra.SpectralModel(
+    [32, 32], 10, [1.0, 1.0], 0.33, 71e9, 3100, 5, "destroy test", out_dir
+)
+del model
+print("DESTROYED")
+"""
+
+
+def test_destroy_model_without_init(tmp_path):
+    """A model on which initModel was never called can be deleted.
+
+    Run in a child process: a crash in the destructor would otherwise kill
+    the pytest process.
+    """
+    script = tmp_path / "destroy_child.py"
+    script.write_text(DESTROY_CHILD_SCRIPT)
+
+    proc = subprocess.run(
+        [sys.executable, str(script), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert "DESTROYED" in proc.stdout
+
 
 if __name__ == "__main__":
     sys.exit(pytest.main(sys.argv))

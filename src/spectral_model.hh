@@ -374,9 +374,9 @@ private:
   // Velocities
   std::vector<CrackProfile> velocities;
   // Displacement jumps along the interface
-  InterfaceFields *displ_jump;
+  InterfaceFields *displ_jump = NULL;
   // Velocity jumps along the interface
-  InterfaceFields *veloc_jump;
+  InterfaceFields *veloc_jump = NULL;
   // Stresses
   std::vector<CrackProfile> stresses;
   // Loads

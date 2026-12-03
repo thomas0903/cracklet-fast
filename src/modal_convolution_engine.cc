@@ -30,6 +30,7 @@
 #include "modal_convolution_engine.hh"
 #include "preintegrated_kernels.hh"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -578,16 +579,39 @@ std::vector<UInt> ModalConvolutionEngine::historyLengths(Real time_cut, UInt nb_
 
   std::vector<UInt> lengths(modal_numbers.size());
   for (UInt mode = 0; mode < modal_numbers.size(); ++mode) {
-    // Same expression as upstream, including the unsigned wrap to UINT_MAX when
-    // the cut is shorter than one step (then nb_time_steps decides)
-    lengths[mode] = std::min(nb_time_steps, (UInt)(time_cut / (dx * modal_numbers[mode])) - 1);
+    const Real steps_in_cut = time_cut / (dx * modal_numbers[mode]);
+    // Upstream converts this quotient to UInt, which is undefined behaviour for
+    // a NaN (domain size 0), an infinity, 2^32 or more, or -1 or less
+    if (!std::isfinite(steps_in_cut) || (steps_in_cut < 0)) {
+      std::stringstream err;
+      err << "The kernel cut-off time " << time_cut << " gives " << steps_in_cut
+          << " time steps of history for the mode with modal number " << modal_numbers[mode]
+          << " (time step " << dx << "): this must be a finite non-negative number" << std::endl;
+      cRacklet::error(err);
+    }
+    // Upstream's length is min(nb_time_steps, (UInt)steps_in_cut - 1), where the
+    // unsigned subtraction wraps to UINT_MAX when the cut is shorter than one step
+    // (then nb_time_steps decides). The same value, bounded before the narrowing
+    // so that it stays defined for a quotient of 2^32 or more:
+    lengths[mode] = nb_time_steps;
+    if (steps_in_cut >= 1) {
+      const Real steps_kept = std::floor(steps_in_cut) - 1;
+      if (steps_kept < (Real)nb_time_steps)
+        lengths[mode] = (UInt)steps_kept;
+    }
     // Upstream divides by zero on the first push for a length of 0 and tries to
     // allocate 2^32 entries per mode for UINT_MAX: stop with a message instead
     if ((lengths[mode] == 0) || (lengths[mode] == std::numeric_limits<UInt>::max())) {
+      const bool cut_too_long = (steps_in_cut >= 1) && (lengths[mode] != 0);
       std::stringstream err;
-      err << "The kernel cut-off time " << time_cut << " is too short for the mode with modal number "
-          << modal_numbers[mode] << ": it keeps " << (lengths[mode] == 0 ? "no" : "an unbounded")
-          << " history (give the number of time steps or a longer cut-off)" << std::endl;
+      if (cut_too_long)
+        err << "The kernel cut-off time " << time_cut << " keeps more time steps of history than "
+            << std::numeric_limits<UInt>::max() - 1 << " for the mode with modal number "
+            << modal_numbers[mode] << " (give the number of time steps)" << std::endl;
+      else
+        err << "The kernel cut-off time " << time_cut << " is too short for the mode with modal number "
+            << modal_numbers[mode] << ": it keeps " << (lengths[mode] == 0 ? "no" : "an unbounded")
+            << " history (give the number of time steps or a longer cut-off)" << std::endl;
       cRacklet::error(err);
     }
   }
