@@ -106,7 +106,7 @@ void CohesiveLawViscoelastic::updateCohesiveLaw() {
 
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
-
+  
   updateStrengthOfPoints(0, max_nor_strength.size(), *nor_opening, *shr_opening);
 }
 
