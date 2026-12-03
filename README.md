@@ -12,6 +12,8 @@ This repository is cracklet-fast, a performance-focused fork of [cRacklet](https
 
 Some other cases stay below 10x, most of them 2D cases from four threads up, and a two-socket node and the 4096x4096 grid the maintainers run have not been measured. The documentation, with the results for every case, the limits and how the work was organised, starts at [docs/README.md](docs/README.md).
 
+New to the code? [docs/how-it-got-faster.md](docs/how-it-got-faster.md) explains in plain words what made it faster and why the results stay the same.
+
 cRacklet is a C++ boundary integral library based on a spectral formulation of the dynamic wave
 equations in two semi-infinite linearly elastic solids. Its implementation is specially tailored
 for the modeling of dynamic crack/rupture propagation along a planar interface bonding the two
@@ -48,13 +50,16 @@ You can compile cRacklet using cMake:
     ccmake .. or cmake ..
     make
 
-For simulations, build in release mode (`-DCMAKE_BUILD_TYPE=Release`) and
-turn on OpenMP with `-DCRACKLET_MULTI_THREADED=ON`. The release flags are
+A new build directory configured without `CMAKE_BUILD_TYPE` builds in
+release mode (with Make or Ninja; `-DCMAKE_BUILD_TYPE=Debug` for a debug
+build). For simulations, also turn on OpenMP with
+`-DCRACKLET_MULTI_THREADED=ON`. The release flags are
 `-O3 -DNDEBUG -DAKANTU_NDEBUG`, plus `-fno-math-errno` with GCC and Clang:
 cRacklet never reads `errno`, and without this flag the compiler has to keep
 `std::sqrt`, `std::exp` and the other math functions able to set it, which
 prevents the vectorization of loops that call them. The flag changes no
-result.
+result. Release flags given in `CMAKE_CXX_FLAGS_RELEASE` are used instead of
+cRacklet's, with `-fno-math-errno` added.
 
 With OpenMP, the FFTs of 3D grids of at least 2^16 points (512x128), of any
 size, run on all threads as 1D transforms over fixed blocks of rows and of

@@ -749,6 +749,61 @@ TEST(DataDumperOutput, PointsDumpsMatchUpstream) {
   });
 }
 
+// The jump fields are empty until the first computation of the jumps, so a
+// points dumper of the initial state stages no value for them. An empty field
+// at the end of the list once indexed one past the staged values, which a
+// standard library with bounds checks (_GLIBCXX_ASSERTIONS,
+// _LIBCPP_HARDENING_MODE) stops on.
+TEST(DataDumperOutput, PointsDumpsWithEmptyFields) {
+  runInChild([] {
+    const std::string dir = makeOutputDir();
+    auto model = makeModel(dir);
+    auto dumper = std::make_unique<DataDumper>(*model);
+    PointFields point_fields;
+    point_fields.registerFields();
+    point_fields.fill(1);
+    ASSERT_EQ(modelProfile(_normal_displacement_jumps).size(), 0u);
+    ASSERT_EQ(modelProfile(_shear_velocity_jumps).size(), 0u);
+
+    struct Output {
+      std::string name;
+      std::vector<DataFields> fields;
+      OutputFormat format;
+    };
+    const std::vector<DataFields> empty_last = {_top_displacements,
+                                                _normal_displacement_jumps};
+    const std::vector<DataFields> empty_around = {
+        _normal_displacement_jumps, _top_velocities, _id_crack,
+        _shear_velocity_jumps};
+    const std::vector<Output> outputs = {
+        {"empty_last_text.cra", empty_last, _text},
+        {"empty_last_binary.cra", empty_last, _binary},
+        {"empty_around_text.cra", empty_around, _text},
+        {"empty_around_binary.cra", empty_around, _binary},
+    };
+    const std::vector<UInt> points = {0, 5, nb_elements - 1};
+    std::vector<std::unique_ptr<ExpectedFile>> expected;
+    for (const Output &output : outputs) {
+      dumper->initPointsDumper(output.name, output.fields, points,
+                               output.format);
+      expected.push_back(
+          std::make_unique<ExpectedFile>(output.name, output.format));
+    }
+
+    dumper->dumpAll();
+    for (UInt o = 0; o < outputs.size(); ++o) {
+      upstreamPointsDump(expected[o]->text, expected[o]->binary,
+                         outputs[o].format, outputs[o].fields, points,
+                         nb_elements);
+      upstreamTime(expected[o]->timer, *model);
+    }
+
+    dumper.reset();
+    for (UInt o = 0; o < outputs.size(); ++o)
+      expected[o]->check(dir);
+  });
+}
+
 // The overloads of initPointsDumper without a list of fields dump
 // standard_fields_history and ignore their format argument: upstream passes
 // it on to no one and always writes text

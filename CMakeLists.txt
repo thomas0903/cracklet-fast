@@ -32,10 +32,27 @@
 # If not, see <http://www.gnu.org/licenses/>.
 
 #===============================================================================
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Without a build type, CMake compiles without optimisation. A new build
+# directory configured with a plain "cmake .." builds Release instead, unless
+# the build type is given on the command line or in the CMAKE_BUILD_TYPE
+# environment variable (which CMake reads from version 3.22 on; older
+# versions ignore it, and get the default). Not for generators with several
+# configurations, and not when cRacklet is a subproject: there the parent
+# project decides.
+get_property(_cracklet_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
+    AND NOT _cracklet_multi_config
+    AND NOT DEFINED CMAKE_BUILD_TYPE
+    AND NOT (DEFINED ENV{CMAKE_BUILD_TYPE} AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.22))
+  message(STATUS "cRacklet: no CMAKE_BUILD_TYPE given, building Release")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING
+    "Choose the type of build, options are: None Debug Release RelWithDebInfo MinSizeRel Coverage")
+endif()
 
 project(cRacklet)
 enable_language(CXX Fortran)
@@ -145,15 +162,15 @@ endif()
 # Release
 #===============================================================================
 
-add_custom_command(
-  OUTPUT ${RELEASE_FILE}
-  COMMAND ${GET_RELEASE_INFO} ${PROJECT_BINARY_DIR} > ${RELEASE_FILE}
-  DEPENDS ${GET_RELEASE_INFO}
+# Runs at every build, so that the information follows new commits and local
+# changes. release.cc is rewritten, and recompiled, only when it changes.
+add_custom_target(RELEASE_INFO
+  COMMAND ${GET_RELEASE_INFO} ${PROJECT_BINARY_DIR} > ${RELEASE_FILE}.new
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RELEASE_FILE}.new ${RELEASE_FILE}
+  BYPRODUCTS ${RELEASE_FILE}
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
   COMMENT "Generating the Release files"
    )
-
-add_custom_target(RELEASE_INFO DEPENDS ${RELEASE_FILE})
 
 #===============================================================================
 # Examples and tests

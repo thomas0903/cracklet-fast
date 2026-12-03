@@ -24,12 +24,18 @@
 #     buffer and histories longer than one sweep tile) the same way, if the
 #     build has the benchmark cases (-DCRACKLET_BENCHMARKS=ON).
 #
+# Emulation is slow, so three chains of runs go side by side: everything
+# under -hsw, everything under -icx, and the unit tests under -icx. Each run
+# has a directory of its own. The checks above read the outputs once all
+# three chains have finished.
+#
 # Needs a build with tests (-DCRACKLET_TESTS=ON) and nm. OMP_NUM_THREADS is
-# taken from the environment. Exit status 0 if every check passed.
+# taken from the environment for every run. Exit status 0 if every check
+# passed.
 set -uo pipefail
 
 if [ $# -ne 3 ]; then
-  sed -n '2,29p' "$0"
+  sed -n '2,34p' "$0"
   exit 2
 fi
 sde=$1
@@ -37,12 +43,58 @@ build=$(cd "$2" && pwd)
 mkdir -p "$3"
 work=$(cd "$3" && pwd)
 src=$(grep -E '^CMAKE_HOME_DIRECTORY' "$build/CMakeCache.txt" | cut -d= -f2)
+cases="$build/benchmarks/cases"
 status=0
 fail() { echo "FAIL: $*"; status=1; }
 
+# Every interface law of the test suite, 2D and 3D, at the shorter tests
+programs="asperity_3d/test_asperity asperity_3d/test_asperity_restart
+bima_fract_3d/test_alu_homa3d bima_fract_3d/test_alu_homa3d_restart
+cohesive_law_viscoelastic/test_cohesive_viscoelastic
+cohesive_law_viscoelastic/test_convergence_high_vlim
+friction/test_rate_and_state_PMMA_exponential
+cRacklet_engine/test_multimodal_convolution"
+unit_filter='ModalConvolutionEngine.*:PreintegratedKernels.*:SpectralModelConvolutions.*:LargeTeams.*'
+
+# --- Runs ------------------------------------------------------------------
+# Runs a command under SDE in a fresh directory holding the input files of
+# tests/<dir> (or of the benchmark cases for "cases"). Writes stdout.log,
+# stderr.log and exit_code there.
+# run <sde options> <out dir> <dir> <command...>
+run() {
+  local options=$1 out=$2 dir=$3; shift 3
+  local inputs="$build/tests/$dir" sources="$src/tests/$dir"
+  [ "$dir" = cases ] && inputs=$cases sources=$cases
+  rm -rf "$out"
+  mkdir -p "$out"
+  find "$inputs" -maxdepth 1 -type f -name '*.dat' -exec cp {} "$out/" \;
+  find "$sources" -maxdepth 1 -type f \( -name '*.cra' -o -name '*.txt' \) -exec cp {} "$out/" \;
+  # shellcheck disable=SC2086 # the options are separate words
+  (cd "$out" && "$sde" $options -- "$@" > stdout.log 2> stderr.log; echo $? > exit_code)
+}
+
+# Everything that runs under one emulated CPU, one run after the other.
+runs_under() {
+  local chip=$1 program
+  # The clone is chosen once, when the library is loaded, so a short engine
+  # test with SDE's instruction count per function is enough.
+  run "-$chip -mix -omix mix.txt" "$work/$chip/mix" unit \
+    "$build/tests/unit/unit_tests" --gtest_filter=ModalConvolutionEngine.MatchesLegacyManager
+  for program in $programs; do
+    run "-$chip" "$work/$chip/$program" "$(dirname "$program")" "$build/tests/$program"
+  done
+  if [ -x "$cases/bench_asperity_3d" ]; then
+    run "-$chip" "$work/$chip/bench-run" cases "$cases/bench_asperity_3d" \
+      --nx 128 --nz 64 --steps 300 --dump --out "$work/$chip/bench/asperity_3d"
+  fi
+}
+
+runs_under hsw &
+runs_under icx &
+run -icx "$work/icx/unit" unit "$build/tests/unit/unit_tests" --gtest_filter="$unit_filter" &
+wait
+
 # --- 1. Which clone runs ---------------------------------------------------
-# A short engine test is enough: the clone is chosen once, when the library
-# is loaded.
 library=$(find "$build/src" -maxdepth 1 -name 'libcRacklet.*' -type f | head -n 1)
 # (grep reads all of nm's output: with grep -q, nm could fail on a closed pipe)
 if nm -C "$library" | grep 'modalConvolutionSweep.*clone \.avx2_fma' > /dev/null; then
@@ -60,12 +112,10 @@ for chip in icx hsw; do
     icx) expected=$avx512_clone ;;
     hsw) expected=$avx2_clone ;;
   esac
-  mix="$work/mix-$chip.txt"
-  (cd "$build/tests/unit" &&
-     "$sde" -$chip -mix -omix "$mix" -- ./unit_tests \
-       --gtest_filter=ModalConvolutionEngine.MatchesLegacyManager > "$work/mix-$chip.log" 2>&1) ||
-    fail "unit test under sde64 -$chip -mix (see $work/mix-$chip.log)"
-  clones=$(grep -o 'modalConvolutionSweep([^)]*) (\.[a-z0-9_]*)' "$mix" | sed 's/.*(\.\(.*\))/\1/' | sort -u)
+  mix="$work/$chip/mix"
+  [ "$(cat "$mix/exit_code")" = 0 ] ||
+    fail "unit test under sde64 -$chip -mix (see $mix/stdout.log and stderr.log)"
+  clones=$(grep -o 'modalConvolutionSweep([^)]*) (\.[a-z0-9_]*)' "$mix/mix.txt" | sed 's/.*(\.\(.*\))/\1/' | sort -u)
   if [ "$clones" = "$expected" ]; then
     echo "sde64 -$chip: the sweep ran as the $expected clone only"
   else
@@ -74,28 +124,15 @@ for chip in icx hsw; do
 done
 
 # --- 2. Unit tests under -icx ----------------------------------------------
-filter='ModalConvolutionEngine.*:PreintegratedKernels.*:SpectralModelConvolutions.*:LargeTeams.*'
-if (cd "$build/tests/unit" &&
-      "$sde" -icx -- ./unit_tests --gtest_filter="$filter" > "$work/unit-icx.log" 2>&1); then
-  echo "sde64 -icx: $(grep -E '^\[  PASSED  \]' "$work/unit-icx.log")"
+unit="$work/icx/unit"
+if [ "$(cat "$unit/exit_code")" = 0 ]; then
+  echo "sde64 -icx: $(grep -E '^\[  PASSED  \]' "$unit/stdout.log")"
 else
-  tail -n 40 "$work/unit-icx.log"
+  tail -n 40 "$unit/stdout.log" "$unit/stderr.log"
   fail "unit tests under sde64 -icx"
 fi
 
 # --- 3. Test programs, AVX2 machine against AVX-512 machine ------------------
-# Runs a program in a fresh directory with its input files, under one chip.
-# run <chip> <dir> <name> <command...>; the command runs in tests/<dir>
-run() {
-  local chip=$1 dir=$2 name=$3; shift 3
-  local out="$work/$chip/$dir/$name"
-  rm -rf "$out"
-  mkdir -p "$out"
-  find "$build/tests/$dir" -maxdepth 1 -type f -name '*.dat' -exec cp {} "$out/" \;
-  find "$src/tests/$dir" -maxdepth 1 -type f \( -name '*.cra' -o -name '*.txt' \) -exec cp {} "$out/" \;
-  (cd "$out" && "$sde" -$chip -- "$@" > stdout.log 2> stderr.log; echo $? > exit_code)
-}
-
 # Compares the two runs file by file. Simulation_Summary.cra holds the date.
 compare() {
   local dir=$1 name=$2 a="$work/hsw/$1/$2" b="$work/icx/$1/$2" f ok=1
@@ -116,30 +153,14 @@ compare() {
   [ $ok = 1 ] && echo "$dir/$name: identical under -hsw and -icx ($(cd "$a" && find . -type f | wc -l) files)"
 }
 
-# Every interface law of the test suite, 2D and 3D, at the shorter tests
-programs="asperity_3d/test_asperity asperity_3d/test_asperity_restart
-bima_fract_3d/test_alu_homa3d bima_fract_3d/test_alu_homa3d_restart
-cohesive_law_viscoelastic/test_cohesive_viscoelastic
-cohesive_law_viscoelastic/test_convergence_high_vlim
-friction/test_rate_and_state_PMMA_exponential
-cRacklet_engine/test_multimodal_convolution"
 for program in $programs; do
-  dir=$(dirname "$program")
-  name=$(basename "$program")
-  for chip in hsw icx; do
-    run $chip "$dir" "$name" "$build/tests/$program"
-  done
-  compare "$dir" "$name"
+  compare "$(dirname "$program")" "$(basename "$program")"
 done
 
-cases="$build/benchmarks/cases"
 if [ -x "$cases/bench_asperity_3d" ]; then
   for chip in hsw icx; do
-    out="$work/$chip/bench/asperity_3d"
-    rm -rf "$out"
-    mkdir -p "$out"
-    (cd "$cases" && "$sde" -$chip -- ./bench_asperity_3d --nx 128 --nz 64 --steps 300 --dump \
-       --out "$out" > "$out.log" 2>&1) || fail "bench_asperity_3d under sde64 -$chip"
+    [ "$(cat "$work/$chip/bench-run/exit_code")" = 0 ] ||
+      fail "bench_asperity_3d under sde64 -$chip (see $work/$chip/bench-run)"
   done
   if diff -r -q -x 'Simulation_Summary.cra' -x 'case.json' "$work/hsw/bench/asperity_3d" \
        "$work/icx/bench/asperity_3d"; then
