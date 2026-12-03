@@ -41,6 +41,46 @@
 #include <vector>
 
 #include "cRacklet_common.hh"
+/* -------------------------------------------------------------------------- */
+// visco_formulation is set only by the init*Formulation methods, always to one
+// of the three built-in types, which they record in visco_type. Naming the
+// class in the call (formulation.Class::getStrength) tells the compiler which
+// function is meant, so the call is not virtual and can be inlined into the
+// Newton loops, which call these functions several times per point.
+inline Real CohesiveLawViscoelastic::viscoStrength(Real strength_v0, Real rate,
+                                                   Real vel_lim) {
+  ViscoelasticFormulation & formulation = *visco_formulation;
+  switch (visco_type) {
+  case FormulationType::quadratic:
+    return static_cast<ViscoelasticQuadraticFormulation &>(formulation)
+        .ViscoelasticQuadraticFormulation::getStrength(strength_v0, rate, vel_lim);
+  case FormulationType::power_law:
+    return static_cast<ViscoelasticPowerLawFormulation &>(formulation)
+        .ViscoelasticPowerLawFormulation::getStrength(strength_v0, rate, vel_lim);
+  default:
+    return formulation.ViscoelasticFormulation::getStrength(strength_v0, rate,
+                                                            vel_lim);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+inline Real CohesiveLawViscoelastic::viscoTangent(Real strength_v0, Real rate,
+                                                  Real vel_lim) {
+  ViscoelasticFormulation & formulation = *visco_formulation;
+  switch (visco_type) {
+  case FormulationType::quadratic:
+    return static_cast<ViscoelasticQuadraticFormulation &>(formulation)
+        .ViscoelasticQuadraticFormulation::getTangent(strength_v0, rate, vel_lim);
+  case FormulationType::power_law:
+    return static_cast<ViscoelasticPowerLawFormulation &>(formulation)
+        .ViscoelasticPowerLawFormulation::getTangent(strength_v0, rate, vel_lim);
+  default:
+    return formulation.ViscoelasticFormulation::getTangent(strength_v0, rate,
+                                                           vel_lim);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   std::array<Real, 2> temp_veloc;
   std::array<Real, 2> cmpted_stress;
@@ -93,10 +133,9 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   // is at most twice the accepted one and, for a limiting formulation, the
   // trial rate is below the limiting velocity. The solve stops when the step
   // is below the tolerance of has_converged relative to max(1, rate).
-  Real accepted_strength =
-      visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
+  Real accepted_strength = viscoStrength(strength_v0, accepted_rate, vel_lim);
   while ((!cRacklet::has_converged(converg_v))) {
-    tangent = visco_formulation->getTangent(strength_v0, accepted_rate, vel_lim);
+    tangent = viscoTangent(strength_v0, accepted_rate, vel_lim);
 
     det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
 
@@ -113,14 +152,12 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
     delta_v_1 /= det_J;
 
     trial_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
-    trial_strength =
-        visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
+    trial_strength = viscoStrength(strength_v0, trial_rate, vel_lim);
     while (trial_strength > 2. * accepted_strength || trial_rate >= max_rate) {
       delta_v_0 /= 2.;
       delta_v_1 /= 2.;
       trial_rate = (temp_veloc[0] - delta_v_0) - (temp_veloc[1] - delta_v_1);
-      trial_strength =
-          visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
+      trial_strength = viscoStrength(strength_v0, trial_rate, vel_lim);
     }
 
     temp_veloc[0] -= delta_v_0;
@@ -305,16 +342,14 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     // The first iteration evaluates S and S' at the rate of the last shear
     // solve at this point, while v_0 and v_1 start from the current velocities,
     // which computeVelocitiesOfPoints set to those of a stuck interface.
-    Real accepted_strength =
-        visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
+    Real accepted_strength = viscoStrength(strength_v0, accepted_rate, vel_lim);
     // Strength at the rate on entry to the iteration: the traction is
     // projected with its value from the last iteration
     Real entry_strength;
     while ((!cRacklet::has_converged(converg_v))) {
       entry_strength = accepted_strength;
 
-      tangent =
-          visco_formulation->getTangent(strength_v0, accepted_rate, vel_lim);
+      tangent = viscoTangent(strength_v0, accepted_rate, vel_lim);
 
       det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
 
@@ -331,14 +366,12 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
       delta_v_1 /= det_J;
 
       trial_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
-      trial_strength =
-          visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
+      trial_strength = viscoStrength(strength_v0, trial_rate, vel_lim);
       while (trial_strength > 2. * accepted_strength || trial_rate >= max_rate) {
         delta_v_0 /= 2.;
         delta_v_1 /= 2.;
         trial_rate = (shr_veloc[0] - delta_v_0) - (shr_veloc[1] - delta_v_1);
-        trial_strength =
-            visco_formulation->getStrength(strength_v0, trial_rate, vel_lim);
+        trial_strength = viscoStrength(strength_v0, trial_rate, vel_lim);
       }
 
       shr_veloc[0] -= delta_v_0;

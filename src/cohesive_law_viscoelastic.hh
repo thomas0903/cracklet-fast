@@ -90,6 +90,12 @@ protected:
   /** Compute velocities in the case of contact at crack type */
   inline void computeContactVelocities(UInt ix, UInt iz);
 
+private:
+  /** Strength of visco_formulation, called without virtual dispatch */
+  inline Real viscoStrength(Real strength_v0, Real rate, Real vel_lim);
+  /** Tangent of visco_formulation, called without virtual dispatch */
+  inline Real viscoTangent(Real strength_v0, Real rate, Real vel_lim);
+
   /* ------------------------------------------------------------------------ */
   /* Accessors                                                                */
   /* ------------------------------------------------------------------------ */
@@ -115,6 +121,10 @@ private:
   
   // Abstract object representing the associated viscoelastic formulation
   std::shared_ptr<ViscoelasticFormulation> visco_formulation;
+
+  /** Built-in type of visco_formulation, set with it by init*Formulation */
+  enum class FormulationType { linear, quadratic, power_law };
+  FormulationType visco_type;
   
 };
 
