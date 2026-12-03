@@ -412,8 +412,9 @@ dumps.
 Since #61 a points dumper writes every value of every field at each point on
 any grid. Upstream counted the values per point with a floating-point
 product that truncates to one less on some numbers of points (below 200: 49,
-98, 103, 107, 161, 187, 196 and 197), so it dropped a component of a vector
-field, read the rest with the wrong stride, and left scalar fields out. On
+98, 103, 107, 161, 187, 196 and 197), so it left scalar fields out and, on
+all of these but 161 and 187, dropped a component of each vector field and
+read the rest with the wrong stride. On
 those grid sizes the files now differ from upstream's: each line holds the
 values the format promises. On every other grid size, powers of two
 included, the files are byte-identical to those of `main` before #61.
@@ -557,7 +558,7 @@ lists every upstream bug found, fixed or not, with the commit of each fix.
 | A model with two materials whose bottom Poisson ratio prints fewer digits than the top one (top 0.35, bottom 0.05) | asked for the bottom kernel files of a wrong ratio (`nu_.55_h11b.dat`) and stopped | reads the files of its own ratio (`nu_.5_h11b.dat`); every other model reads the same files in the same order with the same output | #50 |
 | `CohesiveLawViscoelastic::initPowerLawFormulation` | a `memcpy` of `lim_velocity` onto itself, undefined behaviour without effect | removed | #32 |
 | `spectral_convolution_manager.hh` included twice | compile error | include guard | #32 |
-| A points dumper on 49, 98, 103, 107, 161, 187, 196 or 197 points (below 200) | dropped a component of vector fields and every scalar field | writes every value; other grid sizes unchanged | #61 |
+| A points dumper on 49, 98, 103, 107, 161, 187, 196 or 197 points (below 200) | left scalar fields out and, on all but 161 and 187, a component of vector fields | writes every value; other grid sizes unchanged | #61 |
 | Python `CrackProfile.__call__(i)` with `i` outside `[0, size)` | read outside the profile | `IndexError` | #61 |
 | Build system | see "Build system" | | #3, #5, #42, #61 |
 
