@@ -66,7 +66,8 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
 
-  // resize the profile
+  // resize the profile. It releases the FFT set-up, made for the old grid:
+  // call initFFT again before a transform.
   void SetGridSize(std::vector<UInt> a, UInt dim);
   // initialize fftw library objects (only needed if fft transforms are wanted)
   // crack_profile in initialized to perform eihter forward (forward_fft=true)
@@ -217,6 +218,7 @@ inline void CrackProfile::takeFFTSetUp(CrackProfile & other) noexcept {
 /* -------------------------------------------------------------------------- */
 inline void CrackProfile::SetGridSize(std::vector<UInt> a, UInt dim){
   
+  finalizeFFT();
   UInt total_n_ele=1;
 
   for (UInt i = 0; i < a.size(); ++i) {
