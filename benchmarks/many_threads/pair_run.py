@@ -18,7 +18,8 @@ after all runs, compare.py compares the first label with each other one
 (OUT/compare-<label>.md), the SHA-256 of every dump file is written to
 OUT/<label>/dump_sha256.txt (to check bitwise identity across thread counts
 measured in other containers) and, unless --keep-dumps is given, the large
-binary dump files are deleted so that only small files remain.
+binary dump files are deleted so that only small files remain. pair_run.py
+exits 1 when a comparison fails.
 
 Several labels may use the same build with a different placement: --label-prefix
 LABEL=numactl+--interleave=0,1 puts a command (+ for blanks) in front of the
@@ -125,6 +126,9 @@ def main():
     p.add_argument("--timeout", type=float, default=7200)
     p.add_argument("--note", default="", help="free text stored in results.json (cores, nodes, ...)")
     args = p.parse_args()
+    # The cases run in their build directory, so a relative --out would send
+    # their output files there.
+    args.out = args.out.resolve()
 
     builds = [b.split("=", 1) for b in args.build]
     size = harness.size_label(args.nx, args.nz, args.steps)
@@ -214,6 +218,7 @@ def main():
     (args.out / "summary.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
 
+    compare_failed = False
     if args.dump:
         for label, _ in builds:
             root = args.out / label / "dumps"
@@ -223,6 +228,7 @@ def main():
             cmd = [sys.executable, str(HERE.parent / "compare.py"), str(args.out / base_label), str(args.out / label),
                    "--correctness-only", "--json", str(args.out / f"compare-{label}.json")]
             res = subprocess.run(cmd, capture_output=True, text=True)
+            compare_failed = compare_failed or res.returncode != 0
             (args.out / f"compare-{label}.md").write_text(res.stdout + res.stderr)
             print(f"compare.py {base_label} vs {label}: exit {res.returncode}, "
                   f"{(res.stdout.strip().splitlines() or [''])[-1]}", flush=True)
@@ -231,7 +237,8 @@ def main():
                 for f in (args.out / label / "dumps").rglob("*"):
                     if f.suffix in (".f64", ".cra"):
                         f.unlink()
+    return 1 if compare_failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
