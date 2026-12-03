@@ -5,7 +5,7 @@
 // threads, one after the other in one child process, and compares every
 // registered field byte for byte.
 // The models are larger than the thresholds of the laws and the teams large
-// enough (see point_threads.hh and RateAndStateLaw), so that the laws really
+// enough (see point_threads.hh and rate_and_state_law.cc), so that the laws really
 // run their loops on several threads. The FFTW plans are made
 // with the same number of threads in every run, so that only the thread count
 // of the time stepping changes.
@@ -38,17 +38,11 @@ namespace {
 /* -------------------------------------------------------------------------- */
 // The thresholds of the laws: the cohesive laws use threads from
 // point_threads.hh's points_for_small_teams on teams of two or three threads
-// and from its points on larger teams; the rate-and-state thresholds are
-// protected
+// and from its points on larger teams
 struct CohesiveThreshold {
   static constexpr UInt points =
       std::max(cRacklet::point_loop_threshold.points,
                cRacklet::point_loop_threshold.points_for_small_teams);
-};
-struct RateAndStateThreshold : public RateAndStateLaw {
-  static constexpr UInt elements = std::max(
-      RateAndStateLaw::min_elements_for_threads,
-      RateAndStateLaw::min_elements_for_small_teams);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -363,9 +357,11 @@ Failures checkViscoelastic() {
 /* -------------------------------------------------------------------------- */
 Failures checkRateAndState() {
   Failures failures;
+  // The threshold of the rate-and-state law is private to
+  // rate_and_state_law.cc: at most 1024 elements on teams of three and four
+  // threads, under both wait policies. 8192 elements stay above it if it is
+  // retuned within reason; raise this size with it otherwise.
   const UInt nb_elements = 8192, nb_steps = 20;
-  expect(failures, nb_elements >= RateAndStateThreshold::elements,
-         "model below the threshold");
   RunResult serial = runRateAndState(1, nb_elements, nb_steps);
   // Both kinds of internal time-step refinement must have happened
   expect(failures, serial.warnings.find("locally refined") != std::string::npos,

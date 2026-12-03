@@ -49,6 +49,15 @@ constexpr UInt MAX_NEWTON_ITERATIONS = 100000; // Convergence iteration limit
 // Max doublings of the internal time step: per element and for the interface
 constexpr UInt MAX_LOCAL_REFINEMENT_DEPTH = 5;
 constexpr UInt MAX_INTERFACE_REFINEMENT_DEPTH = 8;
+
+// When the element loops run on threads: from 1024 elements on a team of two
+// or three threads, from 256 elements on four threads or more, and with 64
+// elements per thread when idle threads sleep. An element costs about 100 ns
+// (Newton iterations), ten times a point of a cohesive law, so threads pay off
+// on much smaller interfaces than in the other point loops. The measurements
+// and how to retune: docs/design/threading.md#thresholds and
+// docs/design/threading.md#measured-rate-and-state-law.
+constexpr cRacklet::ThreadThreshold element_loop_threshold = {1024, 256, 64};
 } // namespace
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::initStateEvolution() {
@@ -325,7 +334,7 @@ inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
       UInt n = 0;
 
       while ((!cRacklet::has_converged(converg_v)) &&
-             (!cRacklet::has_converged(converg_cf))) { //&&(is_good)) {
+             (!cRacklet::has_converged(converg_cf))) {
 
         rate += delta_v;
 
@@ -661,7 +670,7 @@ RateAndStateLaw::updateElement(UInt element_idx, UInt nb_t_stp,
   // Update interface kinematics: compute relative slip velocity and
   // interface traction based on converged slip rate; accounts for elastic
   // coupling via acoustic impedance.
-  const Real component_count = 2; // 2D shear components
+  const UInt component_count = 2; // 2D shear components
   for (UInt component = 0; component < component_count; ++component) {
     // Velocity: offset by slip velocity relative to steady-state V_0
     (*dot_u_top)[element_idx * 3 + 2 * component] =

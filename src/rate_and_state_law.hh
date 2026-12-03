@@ -35,7 +35,6 @@
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "interface_law.hh"
-#include "point_threads.hh"
 #include "crack_profile.hh"
 #include <vector>
 #include <math.h>
@@ -218,40 +217,6 @@ public:
    */
   void disableRadiationDamping(){scaleRadiationDamping(0);};
   
-protected:
-  /** When the element loops run on several threads: on a team of four
-      threads or more from min_elements_for_threads elements on, on a team of
-      two or three threads from min_elements_for_small_teams elements on.
-
-      An element costs about 100 ns (Newton iterations), ten times a point of
-      a cohesive law, so the threads pay off on much smaller interfaces.
-      Measured on a 16-core x86-64 machine (EPYC Milan, GCC 13.3, default
-      OMP_WAIT_POLICY), 3D rate and state interface, median over 200 time
-      steps of computeInterfaceFields inside the steps, serial against
-      threaded at the same team size, in ms:
-
-        elements  2 threads     3 threads     4 threads     16 threads
-        256       0.036/0.035   0.035/0.028   0.037/0.023   0.040/0.020
-        1024      0.125/0.104   0.132/0.078   0.118/0.065   0.134/0.045
-        4096      0.411/0.282   0.413/0.226   0.422/0.191   0.424/0.121
-        16384     1.590/0.986   1.606/0.758   1.594/0.757   1.594/0.445
-
-      Threads won at every size; a team of two or three threads waits for
-      1024 elements, four times the smallest interface where it won, to stay
-      clear of a loss: with a small team, how much threads gain depends on
-      where the operating system puts them, and a cohesive law measured the
-      same way lost up to 50% in some runs.
-
-      When idle threads sleep (OMP_WAIT_POLICY=passive, see point_threads.hh)
-      a team of four threads or more also needs 64 elements per thread. Solve
-      time of the rate_state_2d benchmark case (256 elements, 20001 steps,
-      median of three runs) with the elements serial / on threads, in s:
-      4 threads 3.58 / 3.18, 8 threads 2.75 / 3.55, 16 threads 2.75 / 5.32. */
-  static constexpr UInt min_elements_for_threads = 256;
-  static constexpr UInt min_elements_for_small_teams = 1024;
-  static constexpr cRacklet::ThreadThreshold element_loop_threshold = {
-      min_elements_for_small_teams, min_elements_for_threads, 64};
-
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 
   void computeSteadyStateSliding();
