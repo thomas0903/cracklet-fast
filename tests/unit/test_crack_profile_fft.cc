@@ -2,7 +2,7 @@
 // (spectrum to tractions), each on the three interleaved components of a
 // profile. These tests check that a forward and a backward transform give
 // back the input, that the result does not depend on the number of OpenMP
-// threads the plans were made with, that finalizing the FFTs of one profile
+// threads, that finalizing the FFTs of one profile
 // leaves the plans of the others usable, that setting up a profile twice and
 // copying a profile are safe, that every FFT set-up is released exactly once,
 // and that two profiles can run their transforms at the same time from two
@@ -140,13 +140,12 @@ TEST(CrackProfileFFT, ResultsDoNotDependOnTheNumberOfThreads) {
 
     std::vector<Real> reference_spectrum, reference_output;
     for (int threads : {1, 2, 3, 4, 7, 16}) {
-      // The plans take the number of threads available when they are made
-      omp_set_num_threads(threads);
       FFTProfile displacements(g, true);
       FFTProfile tractions(g, false);
-      omp_set_num_threads(max_threads);
+      omp_set_num_threads(threads);
       const std::vector<Real> spectrum = forward(displacements.profile, g, input);
       const std::vector<Real> output = backward(tractions.profile, g, spectrum);
+      omp_set_num_threads(max_threads);
       if (threads == 1) {
         reference_spectrum = spectrum;
         reference_output = output;
@@ -285,7 +284,6 @@ TEST(CrackProfileFFT, CopiesDoNotShareTheFFTSetUp) {
 
     CrackProfile copy(original.profile);
     EXPECT_EQ(copy.getSpectrum(), nullptr);
-    EXPECT_EQ(copy.getFFTThreads(), 1u);
     EXPECT_EQ(copy.shape(), original.profile.shape());
     EXPECT_TRUE(sameBits(copy.getValues(), input));
 
@@ -326,7 +324,6 @@ TEST(CrackProfileFFT, MovedFromProfileHasNoFFTs) {
     FFTProfile original(g, true);
     CrackProfile moved(std::move(original.profile));
     EXPECT_EQ(original.profile.getSpectrum(), nullptr);
-    EXPECT_EQ(original.profile.getFFTThreads(), 1u);
     std::vector<Real> spectrum(2 * dim * (nbModes(g) - 1));
     EXPECT_DEATH(original.profile.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
     EXPECT_DEATH(original.profile.backwardFFT(), "backwardFFT called before initFFT");

@@ -190,8 +190,6 @@ TEST(LargeTeams, BlockedFFT) {
       tractions.SetGridSize({g.nex, g.nez}, dim);
       displacements.initFFT(true, dim);
       tractions.initFFT(false, dim);
-      if (threads > 1)
-        EXPECT_GT(displacements.getFFTThreads(), 1u) << "the transforms should run on threads";
 
       displacements.getValues() = input;
       std::vector<Real> spectrum(2 * dim * (n_modes - 1));
