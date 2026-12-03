@@ -212,8 +212,7 @@ private:
   // take over the FFT set-up of other, leaving other without one
   void takeFFTSetUp(CrackProfile & other) noexcept;
   // destroy the plans, free the spectrum and count one set-up less, without
-  // cleaning up FFTW. The profile must have a set-up, and the caller holds
-  // the planner lock (see crack_profile.cc).
+  // cleaning up FFTW. The profile must have a set-up.
   void releaseFFTSetUp();
 };
 

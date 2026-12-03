@@ -37,21 +37,13 @@
 #include <math.h>
 #include <string.h>
 #include <cstdint>
-#include <mutex>
 #if defined (_OPENMP)
 #include <omp.h>
 #endif
 /* -------------------------------------------------------------------------- */
 namespace {
 
-// FFTW's planner keeps global state (wisdom, the thread count given to new
-// plans) and only fftw_execute is thread-safe. Planning, destroying plans
-// and the global FFTW set-up and clean-up therefore all happen under this
-// lock, and FFTW is cleaned up when the last profile with plans goes away,
-// so that one model's destructor cannot invalidate the plans of another
-// model still alive in the same process (a Python script that assigns a new
-// model to a variable destroys the old one after building the new one).
-std::mutex fftw_planner_mutex;
+// Profiles with an FFT set-up: releasing the last one cleans up FFTW
 UInt fftw_profiles_alive = 0;
 
 // How the FFTs of a profile are computed (docs/design/fft.md has the
@@ -155,8 +147,6 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
   if(heights.size()==0)
     cRacklet::error("CrackProfile with size 0 cannot be initialized");
 
-  std::lock_guard<std::mutex> lock(fftw_planner_mutex);
-
   // The plans of a previous set-up point to buffers that may be gone. New
   // plans follow at once, so FFTW is not cleaned up in between.
   if (data_fft != NULL)
@@ -231,8 +221,6 @@ void CrackProfile::finalizeFFT() {
 
   if(data_fft==NULL)
     return;
-
-  std::lock_guard<std::mutex> lock(fftw_planner_mutex);
 
   releaseFFTSetUp();
   if (fftw_profiles_alive==0)
