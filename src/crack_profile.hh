@@ -55,11 +55,11 @@ public:
   CrackProfile(std::vector<UInt> size, UInt total_lgth);
   // A profile owns its FFT set-up (the spectrum buffer and the plans, see
   // initFFT) and releases it once: in finalizeFFT, in initFFT, which
-  // replaces it, when it is assigned to, or in its destructor. A copy gets the values and the shape, not the FFT
-  // set-up: call initFFT on it if it needs transforms. Assigning to a
-  // profile finalizes its own FFT set-up first. Moving keeps the FFT set-up,
-  // since the plans follow the values they transform, and leaves the
-  // moved-from profile without one.
+  // replaces it, when it is assigned to, or in its destructor. A copy gets
+  // the values and the shape, not the FFT set-up: call initFFT on it if it
+  // needs transforms. Assigning to a profile finalizes its own FFT set-up
+  // first. Moving keeps the FFT set-up, since the plans follow the values
+  // they transform, and leaves the moved-from profile without one.
   CrackProfile(const CrackProfile & other);
   CrackProfile & operator=(const CrackProfile & other);
   CrackProfile(CrackProfile && other) noexcept;
@@ -77,10 +77,10 @@ public:
   // crack_profile in initialized to perform eihter forward (forward_fft=true)
   // or backward ((forward_fft=false) operations. A previous set-up of this
   // profile is released first, without the fftw_cleanup that finalizeFFT
-  // runs after the last set-up: new plans follow at once. The number of threads of the transforms is
-  // fixed here, from omp_get_max_threads() at this call (see
-  // getFFTThreads): set the number of threads before initFFT, or before
-  // SpectralModel::initModel, which calls it.
+  // runs after the last set-up: new plans follow at once. The number of
+  // threads of the transforms is fixed here, from omp_get_max_threads() at
+  // this call (see getFFTThreads): set the number of threads before
+  // initFFT, or before SpectralModel::initModel, which calls it.
   void initFFT(bool forward_fft, UInt dim);
   // finalize and free fftw library objects. Calling it again does nothing.
   // When the last profile with FFTs in the process is finalized, this calls
