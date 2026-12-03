@@ -241,11 +241,20 @@ private:
       over a whole time step */
   enum class ElementUpdate { converged, negative_state, solver_failure };
   /** One internal sub-step of length sub_delta_t for element i: Newton
-      iterations on slip_rate, then the explicit update of state. Writes
+      iterations solve for slip_rate at the state of the start of the
+      sub-step, then the state evolves explicitly with that slip rate. Writes
       cf[i] and nothing else outside its arguments. Returns negative_state if
       the new state is not positive. A solver failure raises cRacklet::error if
-      report is true and returns solver_failure otherwise. State is Real for
-      computeNextSlipRate and long double for updateElement. */
+      report is true and returns solver_failure otherwise. Defined inline, as
+      updateElement, so that the compiler puts it into the element loops.
+
+      State is Real for computeNextSlipRate and long double for
+      updateElement, as in the two solvers upstream wrote; why the update
+      keeps the state in long double is not known (question 11 of
+      docs/questions-for-maintainers.md). The formulation and the evolution
+      law compute in Real either way, so the precision only changes how the
+      increments of the sub-steps add up and the sign test. On x86-64,
+      long double has 64 bits of mantissa; on macOS ARM it is double. */
   template <bool report, class State>
   ElementUpdate solveSubStep(UInt i, ElementConstants element,
                              NewtonConstants newton, Real sub_delta_t,

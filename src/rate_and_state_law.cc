@@ -328,41 +328,45 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
                               State & state, Real & slip_rate) {
 
   Real velocity_convergence = 1.0;
-  Real friction_convergence = 1.0;
+  Real residual_convergence = 1.0;
   Real velocity_step = 0.0;
   UInt newton_iteration_count = 0;
 
+  // Newton iterations on the slip rate, at a fixed state. They stop as soon as
+  // either the relative step or the residual is below the tolerance.
   while ((!cRacklet::has_converged(velocity_convergence)) &&
-         (!cRacklet::has_converged(friction_convergence))) {
+         (!cRacklet::has_converged(residual_convergence))) {
 
     slip_rate += velocity_step;
 
     cf[i] = (*formulation)(slip_rate, state, element.a, element.b, element.D,
                            element.f_0, element.v_star, element.phi_star);
-    const Real friction_residual =
+    // Shear stress minus frictional strength minus radiation damping, divided
+    // by sigma_0: zero at the solution
+    const Real stress_residual =
         element.normalized_stress - cf[i] -
         accoust * (slip_rate - element.steady_slip_rate) / newton.two_sigma_0;
 
-    if (!std::isfinite(friction_residual) || !std::isfinite(slip_rate)) {
+    if (!std::isfinite(stress_residual) || !std::isfinite(slip_rate)) {
       if (!report)
         return ElementUpdate::solver_failure;
       std::stringstream msg;
       msg << "Non-finite value in the rate and state solver! Element: " << i
           << " slip_rate=" << slip_rate << " cf=" << cf[i]
-          << " residual=" << friction_residual;
+          << " residual=" << stress_residual;
       cRacklet::error(msg);
     }
 
-    const Real friction_jacobian =
+    // Minus the derivative of the residual with respect to the slip rate
+    const Real jacobian =
         newton.impedance_jacobian +
         formulation->getTangent(slip_rate, state, element.a, element.b,
                                 element.D, element.f_0, element.v_star,
                                 element.phi_star);
-    velocity_step =
-        limitNewtonStep(friction_residual / friction_jacobian, slip_rate);
+    velocity_step = limitNewtonStep(stress_residual / jacobian, slip_rate);
 
     velocity_convergence = velocity_step / slip_rate;
-    friction_convergence = friction_residual;
+    residual_convergence = stress_residual;
     newton_iteration_count += 1;
     if (newton_iteration_count > MAX_NEWTON_ITERATIONS) {
       if (!report)
@@ -370,7 +374,7 @@ RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
       std::stringstream msg;
       msg << "No convergence in the rate and state solver ! Element: " << i
           << " Velocity convergence: " << velocity_convergence
-          << " Friction convergence: " << friction_convergence
+          << " Friction convergence: " << residual_convergence
           << " Velocity step: " << velocity_step
           << " Slip rate: " << slip_rate << " Stress: " << element.shear_stress
           << " Cf: " << cf[i] << " phi: " << state;
@@ -440,22 +444,22 @@ inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
 void RateAndStateLaw::updateInterfaceConditions() {
   // Update interface conditions using internal time-stepping.
   //
-  // Algorithm: Rate-and-state friction with operator-splitting integration.
-  // If any element produces a non-positive state variable (phi <= 0), the
-  // internal time step is refined (doubled) for the whole interface and the
-  // update is recomputed. This ensures all nodes remain physically valid
-  // (phi > 0) throughout integration. The simulation time step is never
-  // modified.
+  // In each internal sub-step, Newton iterations solve for the slip rate of
+  // an element at the state variable of the start of the sub-step, then the
+  // state variable evolves explicitly with that slip rate (solveSubStep). If
+  // any element produces a non-positive state variable, the number of
+  // internal sub-steps is doubled for the whole interface and every element
+  // is updated again; the simulation time step never changes.
+  // computeNextAverageVelocity refines instead the time step of each failing
+  // element on its own. Upstream refines the two ways, and the fork keeps
+  // them.
   //
-  // Time integration scheme:
-  //   1. Newton-Raphson solve: implicit coupling of slip rate and state (phi)
-  //   2. State evolution: explicit ODE integration of phi via state_evol
-  //   operator
-  // Operator order preserves stability for semi-implicit integration.
-  //
-  // Each pass updates every element from phi, which stays untouched during
-  // the pass: the new state variables go to phi_after_step and are copied
-  // into phi once a pass has succeeded for every element. A failed pass
+  // A pass reads phi, the shear stress, the slip rate jump and V_0, and
+  // writes none of them. It writes cf, the velocities, the traction, the
+  // frictional strength and phi_after_step of each element it updates. After
+  // a failed pass these values are partly stale, and the next pass writes
+  // them again for every element. phi receives the new state variables only
+  // after a pass has succeeded for every element, at the end. A failed pass
   // therefore leaves nothing to restore. The outcome of an element depends
   // only on its own fields and on nb_t_stp, so the elements of a pass can be
   // updated in any order and on several threads. What happens after a failed
