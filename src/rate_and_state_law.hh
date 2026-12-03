@@ -220,16 +220,12 @@ public:
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 
   void computeSteadyStateSliding();
-  /** magnitude of the shear part of the top dynamic stress at element i */
-  inline Real shearStressMagnitude(UInt i) const;
-  /** Loop invariants of the Newton iterations, computed once per time step
-      and passed by value, so that they stay in registers */
+  /** Invariants of the Newton iterations, passed by value to stay in registers */
   struct NewtonConstants {
     Real impedance_jacobian; // radiation damping part of the jacobian
     Real two_sigma_0;
   };
-  /** Values of one element that do not change during a time step, read once
-      per element and passed by value, so that they stay in registers */
+  /** Values of one element that do not change during a time step */
   struct ElementConstants {
     Real a, b, D, f_0, v_star, phi_star; // rate-and-state parameters
     Real shear_stress;      // magnitude of the shear stress
@@ -237,54 +233,25 @@ private:
     Real steady_slip_rate;  // magnitude of V_0, the steady-state slip rate
   };
   inline ElementConstants elementConstants(UInt i) const;
-  /** Outcome of the update of one element over one internal sub-step or
-      over a whole time step */
   enum class ElementUpdate { converged, negative_state, solver_failure };
-  /** One internal sub-step of length sub_delta_t for element i: Newton
-      iterations solve for slip_rate at the state of the start of the
-      sub-step, then the state evolves explicitly with that slip rate. Writes
-      cf[i] and nothing else outside its arguments. Returns negative_state if
-      the new state is not positive. A solver failure raises cRacklet::error if
-      report is true and returns solver_failure otherwise. Defined inline, as
-      updateElement, so that the compiler puts it into the element loops.
-
-      State is Real for computeNextSlipRate and long double for
-      updateElement, as in the two solvers upstream wrote; why the update
-      keeps the state in long double is not known (question 11 of
-      docs/questions-for-maintainers.md). The formulation and the evolution
-      law compute in Real either way, so the precision only changes how the
-      increments of the sub-steps add up and the sign test. On x86-64,
-      long double has 64 bits of mantissa; on macOS ARM it is double. */
-  template <bool report, class State>
+  /** One internal sub-step of element i: Newton iterations on slip_rate at
+      the state of the start of the sub-step, then the explicit evolution of
+      state. Writes cf[i]. A solver failure raises cRacklet::error if report is
+      true and returns solver_failure otherwise. */
+  template <bool report>
   ElementUpdate solveSubStep(UInt i, ElementConstants element,
                              NewtonConstants newton, Real sub_delta_t,
-                             State & state, Real & slip_rate);
-  /** Update element i over a time step split into nb_t_stp internal sub-steps,
-      starting from phi[i]. If it converges, write the velocities, the
-      traction, cf and the frictional strength of element i and its new state
-      variable into phi_after_step[i]. Only the fields of element i are read
-      and written, so different elements can be updated at the same time.
-      A non-positive state variable stops the update and returns
-      negative_state, with that state and the slip rate in failed_state and
-      failed_slip_rate. A solver failure raises cRacklet::error if report is
-      true and returns solver_failure silently otherwise. report is a template
-      parameter so that the silent version, used in the parallel loop, holds
-      none of the code that builds error messages, and the definition is
-      inline so that the compiler puts it into the loop: an element costs
-      about 100 ns, and a call per element made one thread slower than the
-      former serial loop. */
+                             long double & state, Real & slip_rate);
+  /** Update element i over nb_t_stp internal sub-steps from phi[i], reading
+      and writing only the fields of element i. On success, write its
+      velocities, traction, cf, frictional strength and phi_after_step[i]. A
+      non-positive state returns negative_state, with that state and the slip
+      rate in failed_state and failed_slip_rate. report as in solveSubStep:
+      the silent version runs on threads. */
   template <bool report>
   ElementUpdate updateElement(UInt i, UInt nb_t_stp, Real sub_delta_t,
                               NewtonConstants newton,
                               long double & failed_state, Real & failed_slip_rate);
-  /** Slip rate of element i at the end of the next time step, refining the
-      internal time step of this element alone until its state variable stays
-      positive (used by computeNextAverageVelocity). If report is true, warn
-      about each refinement and raise cRacklet::error on a solver failure. If
-      report is false, stop at the first refinement or failure, set
-      needs_report and return 0. */
-  template <bool report>
-  Real computeNextSlipRate(UInt i, NewtonConstants newton, bool & needs_report);
 
 
   /* ------------------------------------------------------------------------ */
@@ -339,18 +306,5 @@ private:
 
 inline RateAndStateLaw::~RateAndStateLaw(){
   }
-
-/* -------------------------------------------------------------------------- */
-inline Real RateAndStateLaw::shearStressMagnitude(UInt i) const {
-  Real tau_x = (*stresses)[i * 3 + 0];
-  Real tau_z = (*stresses)[i * 3 + 2];
-  // Separate statements, as in the former field-wise computation. Clang only
-  // contracts within one expression, so it keeps the two roundings. GCC may
-  // still fuse a product and the sum on targets with FMA (not baseline
-  // x86-64); the result then differs from upstream at roundoff level.
-  Real tau_x_squared = tau_x * tau_x;
-  Real tau_z_squared = tau_z * tau_z;
-  return sqrt(tau_x_squared + tau_z_squared);
-}
 
 #endif /* __RATE_AND_STATE_LAW__ */
