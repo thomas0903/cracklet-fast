@@ -99,8 +99,33 @@ target_include_directories(cRacklet PUBLIC ${FFTW_INCLUDE_PATH})
 
 target_include_directories(cRacklet PUBLIC ${GSL_INCLUDE_PATH})
 
-include(cRackletSweepVersions)
-cracklet_configure_sweep_versions(cRacklet modal_convolution_engine.cc)
+# The convolution sweep is built for baseline x86-64 and x86-64-v3 (AVX2, FMA)
+# with target_clones where the compiler and the linker accept it (not GCC 11).
+# ThreadSanitizer builds crash in the resolver that picks the clone when the
+# library is loaded: configure them with -DCRACKLET_HAVE_TARGET_CLONES=OFF.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#if !defined(__x86_64__) || !defined(__ELF__)
+#error only on x86-64 ELF systems
+#endif
+__attribute__((target_clones(\"default\", \"arch=x86-64-v3\")))
+double cracklet_probe(const double * x, int n) { double s = 0; for (int i = 0; i < n; ++i) s += x[i]; return s; }
+int main() { double x[4] = {1, 2, 3, 4}; return cracklet_probe(x, 4) == 10. ? 0 : 1; }
+" CRACKLET_HAVE_TARGET_CLONES)
+if(CRACKLET_HAVE_TARGET_CLONES)
+  target_compile_definitions(cRacklet PRIVATE CRACKLET_SWEEP_TARGET_CLONES)
+  message(STATUS "cRacklet: convolution sweep built for baseline x86-64 and x86-64-v3 (target_clones)")
+else()
+  message(STATUS "cRacklet: convolution sweep built for the baseline only (${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} on ${CMAKE_SYSTEM_PROCESSOR}: no target_clones)")
+endif()
+
+# The lane loop of the sweep has an "omp simd" pragma, which -fopenmp-simd
+# honours without OpenMP threads and without changing floating-point semantics.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fopenmp-simd CRACKLET_HAVE_OPENMP_SIMD)
+if(CRACKLET_HAVE_OPENMP_SIMD)
+  set_source_files_properties(modal_convolution_engine.cc PROPERTIES COMPILE_OPTIONS -fopenmp-simd)
+endif()
 
 if(CRACKLET_MULTI_THREADED)
   # PUBLIC so that everything including the cRacklet headers (tests, examples,

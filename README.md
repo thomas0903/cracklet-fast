@@ -72,15 +72,6 @@ columns; smaller grids and 2D models use FFTW's plan for the whole grid on one
 thread. The number of threads never changes the results
 ([docs/design/fft.md](docs/design/fft.md)).
 
-The option `CRACKLET_SWEEP_VERSIONS` (default `ON`) builds the hot loop of
-the history convolutions for baseline x86-64 and for AVX2 with FMA, and the
-library picks the version for the CPU it runs on. The two versions differ at
-roundoff level, so a run paused on a machine with AVX2 and continued on one
-without it gives other bits than an unpaused run. With the option `OFF`
-every x86-64 machine runs the baseline version and gives the same bits, and
-the time loop is slower on machines with AVX2 (7 to 22% in our measurements).
-The configure step says which versions are built.
-
 The option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the
 displacement history of the convolutions in single precision. The history is
 most of the memory of a large run: a 3D run needs about 0.58 of the memory
