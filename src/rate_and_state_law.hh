@@ -35,7 +35,6 @@
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "interface_law.hh"
-#include "point_threads.hh"
 #include "crack_profile.hh"
 #include <vector>
 #include <math.h>
@@ -218,40 +217,6 @@ public:
    */
   void disableRadiationDamping(){scaleRadiationDamping(0);};
   
-protected:
-  /** When the element loops run on several threads: on a team of four
-      threads or more from min_elements_for_threads elements on, on a team of
-      two or three threads from min_elements_for_small_teams elements on.
-
-      An element costs about 100 ns (Newton iterations), ten times a point of
-      a cohesive law, so the threads pay off on much smaller interfaces.
-      Measured on a 16-core x86-64 machine (EPYC Milan, GCC 13.3, default
-      OMP_WAIT_POLICY), 3D rate and state interface, median over 200 time
-      steps of computeInterfaceFields inside the steps, serial against
-      threaded at the same team size, in ms:
-
-        elements  2 threads     3 threads     4 threads     16 threads
-        256       0.036/0.035   0.035/0.028   0.037/0.023   0.040/0.020
-        1024      0.125/0.104   0.132/0.078   0.118/0.065   0.134/0.045
-        4096      0.411/0.282   0.413/0.226   0.422/0.191   0.424/0.121
-        16384     1.590/0.986   1.606/0.758   1.594/0.757   1.594/0.445
-
-      Threads won at every size; a team of two or three threads waits for
-      1024 elements, four times the smallest interface where it won, to stay
-      clear of a loss: with a small team, how much threads gain depends on
-      where the operating system puts them, and a cohesive law measured the
-      same way lost up to 50% in some runs.
-
-      When idle threads sleep (OMP_WAIT_POLICY=passive, see point_threads.hh)
-      a team of four threads or more also needs 64 elements per thread. Solve
-      time of the rate_state_2d benchmark case (256 elements, 20001 steps,
-      median of three runs) with the elements serial / on threads, in s:
-      4 threads 3.58 / 3.18, 8 threads 2.75 / 3.55, 16 threads 2.75 / 5.32. */
-  static constexpr UInt min_elements_for_threads = 256;
-  static constexpr UInt min_elements_for_small_teams = 1024;
-  static constexpr cRacklet::ThreadThreshold element_loop_threshold = {
-      min_elements_for_small_teams, min_elements_for_threads, 64};
-
 private:
   /** initialize interface at an homogeneous the steady-state sliding conditions */ 
   void computeSteadyStateSliding();
@@ -263,8 +228,37 @@ private:
     Real impedance_jacobian; // radiation damping part of the jacobian
     Real two_sigma_0;
   };
-  /** Outcome of the update of one element over one time step */
+  /** Values of one element that do not change during a time step, read once
+      per element and passed by value, so that they stay in registers */
+  struct ElementConstants {
+    Real a, b, D, f_0, v_star, phi_star; // rate-and-state parameters
+    Real shear_stress;      // magnitude of the shear stress
+    Real normalized_stress; // shear_stress / sigma_0
+    Real steady_slip_rate;  // magnitude of V_0, the steady-state slip rate
+  };
+  inline ElementConstants elementConstants(UInt i) const;
+  /** Outcome of the update of one element over one internal sub-step or
+      over a whole time step */
   enum class ElementUpdate { converged, negative_state, solver_failure };
+  /** One internal sub-step of length sub_delta_t for element i: Newton
+      iterations solve for slip_rate at the state of the start of the
+      sub-step, then the state evolves explicitly with that slip rate. Writes
+      cf[i] and nothing else outside its arguments. Returns negative_state if
+      the new state is not positive. A solver failure raises cRacklet::error if
+      report is true and returns solver_failure otherwise. Defined inline, as
+      updateElement, so that the compiler puts it into the element loops.
+
+      State is Real for computeNextSlipRate and long double for
+      updateElement, as in the two solvers upstream wrote; why the update
+      keeps the state in long double is not known (question 11 of
+      docs/questions-for-maintainers.md). The formulation and the evolution
+      law compute in Real either way, so the precision only changes how the
+      increments of the sub-steps add up and the sign test. On x86-64,
+      long double has 64 bits of mantissa; on macOS ARM it is double. */
+  template <bool report, class State>
+  ElementUpdate solveSubStep(UInt i, ElementConstants element,
+                             NewtonConstants newton, Real sub_delta_t,
+                             State & state, Real & slip_rate);
   /** Update element i over a time step split into nb_t_stp internal sub-steps,
       starting from phi[i]. If it converges, write the velocities, the
       traction, cf and the frictional strength of element i and its new state

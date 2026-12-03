@@ -8,16 +8,20 @@
 # input files from the source tree, as compare_test_outputs.sh does.
 #
 # For each example it prints how each build ended (exit status, or "timeout"
-# when it was still running) and, when both finished, whether stdout and every
-# written file are identical (Simulation_Summary.cra without its date and
-# sources block). A program that runs into the time limit in both builds only
-# shows that it starts and runs; its partial outputs are not compared.
+# when it was still running) and, when both finished, whether the exit
+# statuses, stdout and every written file are identical (Simulation_Summary.cra
+# without its date and sources block). A program that runs into the time limit
+# in both builds, or in A only, only shows that it starts and runs; its
+# partial outputs are not compared. One that finishes in A and runs into the
+# limit in B counts as a difference. The script exits with 1 if an example
+# differs or is missing in B, or if no example was compared at all.
 # EXAMPLES, a regular expression, limits the run to matching examples.
 # SEQUENTIAL=1 runs the two builds one after the other (for examples that need
 # more than half of the memory).
 # PYTHON selects the interpreter for the Python examples (they need numpy and
 # matplotlib).
 set -uo pipefail
+command -v timeout > /dev/null || { echo "run_examples.sh needs timeout (GNU coreutils)" >&2; exit 2; }
 A=$(realpath "$1"); B=$(realpath "$2"); T=$3; work=$4; with_python=${5:-}
 mkdir -p "$work"; work=$(realpath "$work")
 source_dir() { grep -E "^CMAKE_HOME_DIRECTORY" "$1/CMakeCache.txt" | cut -d= -f2; }
@@ -77,10 +81,14 @@ compare_runs() { # <dir> <name>
   local da="exit $ea" db="exit $eb"
   [ "$ea" = 124 ] && da="timeout"; [ "$eb" = 124 ] && db="timeout"
   local verdict=""
-  if [ "$ea" = 124 ] || [ "$eb" = 124 ]; then
+  if [ "$eb" = 124 ] && [ "$ea" != 124 ]; then
+    verdict="B did not finish in ${T}s, A did"; status=1
+  elif [ "$ea" = 124 ] || [ "$eb" = 124 ]; then
     verdict="not compared (did not finish in ${T}s)"
   else
+    compared=$((compared+1))
     local diffs=0
+    if [ "$ea" != "$eb" ]; then diffs=1; echo "    different exit status"; fi
     for f in $(cd "$ra" && find . -type f ! -name exit_code ! -name stderr.log | sort); do
       if [ ! -e "$rb/$f" ]; then diffs=$((diffs+1)); echo "    only in A: $f"; continue; fi
       case "$f" in
@@ -88,19 +96,20 @@ compare_runs() { # <dir> <name>
         *) cmp -s "$ra/$f" "$rb/$f" ;;
       esac || { diffs=$((diffs+1)); echo "    different: $f"; }
     done
-    if [ $diffs = 0 ]; then verdict="all files identical"; else verdict="$diffs file(s) differ"; fi
+    if [ $diffs = 0 ]; then verdict="all files identical"; else verdict="$diffs difference(s)"; status=1; fi
   fi
   printf "%-60s A: %-8s B: %-8s %s\n" "$1/$2" "$da" "$db" "$verdict"
 }
 
-examples=$(cd "$A/examples" && find . -mindepth 2 -maxdepth 2 -type f -executable ! -name "*.py" ! -name "*.sh" \
+examples=$(cd "$A/examples" && find . -mindepth 2 -maxdepth 2 -type f -perm -u+x ! -name "*.py" ! -name "*.sh" \
            | sed 's|^\./||' | sort)
 launch() { if [ "${SEQUENTIAL:-0}" = 1 ]; then "$@"; else "$@" & fi; }
+status=0 compared=0
 
 for e in $examples; do
   [[ "$e" =~ ${EXAMPLES:-.} ]] || continue
   dir=$(dirname "$e"); name=$(basename "$e")
-  if [ ! -x "$B/examples/$e" ]; then printf "%-60s missing in B (not built)\n" "$e"; continue; fi
+  if [ ! -x "$B/examples/$e" ]; then printf "%-60s missing in B (not built)\n" "$e"; status=1; continue; fi
   args=$(example_args "$e")
   launch run_one "$A" a "$dir" "$name" "$A/examples/$e" $args
   launch run_one "$B" b "$dir" "$name" "$B/examples/$e" $args
@@ -120,3 +129,5 @@ if [ "$with_python" = python ]; then
     compare_runs "$dir" "$name"
   done
 fi
+if [ "$compared" = 0 ]; then echo "no example was compared"; status=1; fi
+exit $status

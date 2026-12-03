@@ -91,7 +91,7 @@ Two laws, and the transforms, have thresholds of their own, and with them the pr
 | point loops of `SpectralModel` and `CohesiveLaw` | `cRacklet::point_loop_threshold`, `src/point_threads.hh` | 8192 points | 4096 points | 512 points |
 | transforms of the two sides side by side | `transforms_threshold`, `src/spectral_model.cc` | 4096 points | 4096 points | 512 points |
 | `CohesiveLawViscoelastic` | `viscoelastic_point_threshold`, `src/cohesive_law_viscoelastic.cc` | 512 points | 512 points | none |
-| `RateAndStateLaw` | `element_loop_threshold`, `src/rate_and_state_law.hh` | 1024 elements | 256 elements | 64 elements |
+| `RateAndStateLaw` | `element_loop_threshold`, `src/rate_and_state_law.cc` | 1024 elements | 256 elements | 64 elements |
 
 The reasons, with the evidence in [Measurements](#measurements):
 
@@ -146,7 +146,7 @@ The constants are in the table under [Thresholds](#thresholds). To change one:
 
 1. Measure the whole time step, not the loop alone. Whether one loop runs on threads changes the cost of the loops around it (see [The same block of points in every loop](#the-same-block-of-points-in-every-loop)). The measurements below used the 3D asperity case, the benchmark cases of `benchmarks/` ([benchmarks/README.md](../../benchmarks/README.md)) and per-stage timers.
 2. Measure on two, three, four and 16 threads, or the team sizes of the target machine, with interface sizes on both sides of the threshold, and under both wait policies (`OMP_WAIT_POLICY` unset and `passive`). Repeat runs: differences of a few percent are within the noise of a shared machine.
-3. Check that the results stay bitwise: run the tests at one and at several threads. The thread tests take their sizes from `point_loop_threshold` and from the rate and state constants, and fail if their model is below the threshold; the viscoelastic test uses the size of `point_loop_threshold`, which is above its own.
+3. Check that the results stay bitwise: run the tests at one and at several threads. The thread tests of the cohesive laws take their sizes from `point_loop_threshold` and fail if their model is below the threshold; the viscoelastic and rate and state tests use sizes well above their own thresholds, which are private to their `.cc` files: raise those sizes if a threshold goes above them.
 
 A threshold changes only the speed, never the results, so a change needs measurements and no new reference files.
 

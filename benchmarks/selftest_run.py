@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Check run.py: CPU affinity of the cases, failed runs across a resume, and
-the record of the libcRacklet the cases load.
+"""Check run.py: CPU affinity of the cases, failed runs across a resume, the
+record of the compiler flags and of the libcRacklet the cases load.
 
 usage: selftest_run.py BUILD_DIR
 
@@ -20,6 +20,12 @@ failed dump and repetition again and keep the failed runs on record: the
 summary row counts the failure, and run.py exits 1 after the resume too.
 Then a resume of the same directory with another tier must be refused
 before any run. These checks need no build and run everywhere.
+
+Flags: writes CMake caches of a cRacklet build (whose
+CMAKE_CXX_FLAGS_RELEASE keeps CMake's default while CRACKLET_CXX_FLAGS_RELEASE
+records the flags its targets use), of an upstream build (which has only the
+former) and of the cases built standalone against the cRacklet build, and
+checks the flags run.py records for each. Needs no build.
 
 Library: asks run.py which libcRacklet the case binaries of BUILD_DIR load,
 with the environment pointing at a byte-identical copy of the build's
@@ -128,6 +134,40 @@ def check_resume(tmp):
     return "; ".join(problems) or None
 
 
+def check_flags(tmp):
+    """None when run.py records the flags the library and the cases were compiled with, else what is wrong."""
+    def cache(directory, entries):
+        directory.mkdir(parents=True)
+        (directory / "CMakeCache.txt").write_text("".join(f"{k}:STRING={v}\n" for k, v in entries.items()))
+        (directory / "cases").mkdir()
+        return directory / "cases"
+    fork_flags = "-O3 -DNDEBUG -DAKANTU_NDEBUG -fno-math-errno"
+    fork = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_FLAGS": "-Wall",
+            "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG", "CRACKLET_CXX_FLAGS_RELEASE": fork_flags}
+    upstream = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG -DAKANTU_NDEBUG"}
+    standalone = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+                  "cRacklet_DIR": str(tmp / "fork")}
+    expected = {
+        "fork, cases in the tree": (cache(tmp / "fork", fork), "-Wall " + fork_flags, "-Wall " + fork_flags),
+        "upstream": (cache(tmp / "upstream", upstream), upstream["CMAKE_CXX_FLAGS_RELEASE"],
+                     upstream["CMAKE_CXX_FLAGS_RELEASE"]),
+        "cases standalone against the fork": (cache(tmp / "standalone", standalone), "-Wall " + fork_flags,
+                                              "-O3 -DNDEBUG"),
+    }
+    problems = []
+    for name, (case_dir, library, cases) in expected.items():
+        info = run.build_info(case_dir)
+        if (info["cxx_flags"], info["benchmark_cxx_flags"]) != (library, cases):
+            problems.append(f"{name}: library '{info['cxx_flags']}', cases '{info['benchmark_cxx_flags']}'")
+    print(f"selftest_run: flags, {len(expected)} builds, {len(problems)} wrong")
+    return "; ".join(problems) or None
+
+
+def check_flags_in_scratch():
+    with tempfile.TemporaryDirectory() as tmp:
+        return check_flags(Path(tmp))
+
+
 def check_library(build):
     """None when run.py tells a library from the environment from the build's own, else what is wrong."""
     if not sys.platform.startswith("linux"):
@@ -179,6 +219,7 @@ def main():
     failures = 0
     for name, check in (("affinity", lambda: check_affinity(sys.argv[1])),
                         ("resume", check_resume_in_scratch),
+                        ("flags", check_flags_in_scratch),
                         ("library", lambda: check_library(sys.argv[1]))):
         problem = check()
         failures += problem is not None

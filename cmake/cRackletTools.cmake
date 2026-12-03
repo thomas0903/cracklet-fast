@@ -104,7 +104,7 @@ function(download_external_project project_name)
   set(_working_dir ${PROJECT_BINARY_DIR}/third-party/${project_name}-download)
   file(WRITE ${_working_dir}/CMakeLists.txt
     "
-cmake_minimum_required(VERSION 3.1)
+cmake_minimum_required(VERSION 3.11)
 project(${project_name}-download NONE)
 include(ExternalProject)
 ExternalProject_Add(${project_name}
@@ -230,8 +230,7 @@ function(cRacklet_set_global_compile_options)
     # using GCC
     add_compile_options(-Wno-non-virtual-dtor)
     if (("relwithdebinfo" STREQUAL "${build_type}") OR ("release" STREQUAL "${build_type}" ))
-      cRacklet_host_cpu_flags(_host_cpu_flags)
-      add_compile_options(${_host_cpu_flags})
+      add_compile_options(-march=native)
     endif()
     if ("debug" STREQUAL "${build_type}" )
       add_compile_options(-O0 -g3 -ggdb3)
