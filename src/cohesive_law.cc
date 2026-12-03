@@ -31,6 +31,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "cohesive_law.hh"
+#include "cohesive_law_viscoelastic.hh"
 #include "point_threads.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
@@ -278,7 +279,7 @@ void CohesiveLaw::computeVelocities(){
   // fields. A contact law of a user type may read other points: it gets
   // upstream's two passes below.
   if (hasBuiltInContactLaw()) {
-    computeVelocitiesOfPoints(0, n_ele[0]*n_ele[1]);
+    velocityLoop<CohesiveLaw>(0, n_ele[0]*n_ele[1]);
     return;
   }
 
@@ -317,29 +318,25 @@ void CohesiveLaw::computeVelocities(){
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocitiesOfPoints(UInt begin, UInt end){
+  velocityLoop<CohesiveLaw>(begin, end);
+}
 
-  // This loop is repeated, on purpose, in
-  // CohesiveLawViscoelastic::computeVelocitiesOfPoints. The per-point methods it calls
-  // (computeIndepNormalVelocities, computeShearVelocities and those they call)
-  // are non-virtual inline members that each class defines for itself, and
-  // they must stay inlined in the loop. A fix to one copy belongs in the other.
+/* -------------------------------------------------------------------------- */
+template <class Law>
+void CohesiveLaw::velocityLoop(UInt begin, UInt end){
 
+  Law & law = static_cast<Law &>(*this);
   CrackProfile & top_stress = *stresses[0];
   CrackProfile & bot_stress = *stresses[1];
   CrackProfile & top_velo = *velocities[0];
   CrackProfile & bot_velo = *velocities[1];
 
-  // Impedance factors of the elastic response, hoisted out of the point loop
   Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]); 
   Real normal_correction = 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste);
   Real top_normal_impedance = mu[0]*eta[0];
   Real top_cs = cs[0];
 
-  // Each point only reads and writes its own entries (and the per-point
-  // history of the contact law), so other threads can compute other blocks
-  // of points at the same time. The block [begin, end) is visited row by
-  // row (iz is the index along z), each row from its first to its last
-  // point inside the block.
+  // The block [begin, end) row by row, x index fastest
   const UInt nx = n_ele[0];
   for (UInt iz = begin / nx; iz * nx < end; ++iz) {
     const UInt row_start = iz * nx;
@@ -361,15 +358,16 @@ void CohesiveLaw::computeVelocitiesOfPoints(UInt begin, UInt end){
       Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1] / top_cs;
       
       if ((nor_strength[i] < trac)||(nor_strength[i]==0))
-        computeIndepNormalVelocities(ix, iz);
+        law.computeIndepNormalVelocities(ix, iz);
       else {
         (*intfc_trac)[i*dim+1] = trac;
-        computeShearVelocities(shr_strength[i], i);
+        law.computeShearVelocities(shr_strength[i], i);
       }
     }
   }
 }
 
+template void CohesiveLaw::velocityLoop<CohesiveLawViscoelastic>(UInt begin, UInt end);
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::correctVelocities(std::vector<Real> vel_correction){
