@@ -8,7 +8,7 @@ Every effort figure is the time of one competent person working without AI assis
 
 What to take away:
 
-- The largest gain left that keeps the results is one convolution engine for both sides when the two materials are the same, as in every production run. It would roughly halve the convolution work and bring the memory of a 4096x4096 run from about 283 GB to about 150 GB, so that both production laws fit the 32-core request. It is being built.
+- One convolution engine for both sides when the two materials are the same is built ([#67](https://github.com/thomas0903/cracklet-fast/pull/67)). It serves the rate and state law, whose two sides always move as mirror images: about half the memory, so that a 4096x4096 run needs about 152 GB and fits the 32-core request, and 0.72 to 0.89 of the time per step in 3D, measured on 16 cores. It does not serve the slip-weakening law as the programs set its load today, which still needs the 64-core request (question 8 of [questions-for-maintainers.md](questions-for-maintainers.md#8-the-small-load-component-from-cosm_pi2) says what would change that).
 - Before any more code, the fork should be measured on the maintainers' node (question 6 of [questions-for-maintainers.md](questions-for-maintainers.md#6-would-you-run-bench_nodesh-on-one-node)). Thread binding and memory placement on two sockets cost nothing to set and may matter as much as a code change, and nothing has been measured on such a node.
 - After the one-engine change the exact ideas left are small: each saves between nothing and about a third of the run time on 32 to 64 threads, depending on the node, and some help only on two sockets. The project's rule is to push past 10x only for free wins that keep the code readable, so these are worth building only where the measurements on the node show the gain.
 - The large factors need other hardware (GPUs, for months of work and a second time step to maintain) or approximations that change the results (single precision, a shorter cut-off, a larger time step, fitted kernels), which only the maintainers can accept.
@@ -32,7 +32,7 @@ Speed is for a production run at 4096x4096 on 32 to 64 threads, against the fork
 | Idea | Speed | Memory at 4096x4096 | Results | Effort, one person, no AI | Verdict |
 |---|---|---|---|---|---|
 | *Ready or in progress* | | | | | |
-| [One engine for identical materials](#one-engine-for-identical-materials) | 1.3x to 1.9x | −130 GB | same (rate and state: bit for bit so far) | 1 to 3 weeks | do first among code changes |
+| [One engine for identical materials](#one-engine-for-identical-materials) ([#67](https://github.com/thomas0903/cracklet-fast/pull/67)) | rate and state: 1.2x to 1.4x (measured on 16 cores); slip weakening: none | −131 GB, rate and state only | bit for bit (measured) | built | merge after review |
 | [Normal history only where it is not zero](#normal-history-only-where-it-is-not-zero) (draft #62) | rate and state: same to 8% faster; others: about 3 to 4% slower at 1 to 16 threads (measured on 16 cores) | −75 GB, rate and state only | bit for bit (measured) | ready | the maintainers' choice after the cluster run |
 | [History in single precision](#history-in-single-precision) (option, #66) | measured on 16 cores: same at 1 and 4 threads, 10 to 20% faster at 16; 1.1x to 1.4x expected at 32 to 64 | −119 GB (measured, extrapolated) | change: 1e-11 to 1e-6 of the field scale (measured); crack state 3 in homogeneous slip weakening | ready | an option for memory, for the maintainers to accept |
 | *Small exact changes* | | | | | |
@@ -61,45 +61,43 @@ Speed is for a production run at 4096x4096 on 32 to 64 threads, against the fork
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/improvements-effort-dark.svg">
-  <img alt="Estimated speedup of a 4096x4096 production run for each idea, as a range with a marker at its middle, grouped by the effort of one person without AI. Hours: thread binding and placement up to 1.3x, a build for the node up to 1.1x. Days: a node with more bandwidth 1.25x to 2x, memory on the right socket up to 1.4x, the shared-row sweep order up to 1.25x, the Newton solver up to 1.2x, the two copies up to 1.1x. Weeks: a time step of 0.33 1.7x to 2.8x (results change), one engine 1.3x to 1.9x, a cut-off of 50 1.3x to 1.6x, coarser old history 1.15x to 1.4x and single precision 1.1x to 1.4x (results change). One to five months: the GPUs of one node 15x to 50x, one GPU 6x to 16x, MPI with slabs 1.3x to 13x, MPI with the modes split 1.4x to 4.4x, the engine only on GPUs 1.2x to 3x, sums of exponentials up to 2x (results change)" src="figures/improvements-effort-light.svg">
+  <img alt="Estimated speedup of a 4096x4096 production run for each idea, as a range with a marker at its middle, grouped by the effort of one person without AI. Hours: thread binding and placement up to 1.3x, a build for the node up to 1.1x. Days: a node with more bandwidth 1.25x to 2x, memory on the right socket up to 1.4x, the shared-row sweep order up to 1.25x, the Newton solver up to 1.2x, the two copies up to 1.1x. Weeks: a time step of 0.33 1.7x to 2.8x (results change), a cut-off of 50 1.3x to 1.6x, one engine 1.2x to 1.4x for rate and state (measured on 16 cores), coarser old history 1.15x to 1.4x and single precision 1.1x to 1.4x (results change). One to five months: the GPUs of one node 15x to 50x, one GPU 6x to 16x, MPI with slabs 1.3x to 13x, MPI with the modes split 1.4x to 4.4x, the engine only on GPUs 1.2x to 3x, sums of exponentials up to 2x (results change)" src="figures/improvements-effort-light.svg">
 </picture>
 
-Read the figure from top to bottom, from cheap to expensive, and look at how far each bar reaches; the two GPU rows also carry their range as text, because the axis is narrow there. Ideas that change no run time, or matter only for some programs (the normal history, energy totals, checkpoints, parameter studies), are left out. The speedup axis is spaced by the share of the run time saved, so that 2x sits halfway along it; a plain log axis would squeeze most bars into its first fifth.
+Read the figure from top to bottom, from cheap to expensive, and look at how far each bar reaches (only the one-engine bar is measured); the two GPU rows also carry their range as text, because the axis is narrow there. Ideas that change no run time, or matter only for some programs (the normal history, energy totals, checkpoints, parameter studies), are left out. The speedup axis is spaced by the share of the run time saved, so that 2x sits halfway along it; a plain log axis would squeeze most bars into its first fifth.
 
 A request on the maintainers' cluster gives 7000 MiB of memory per core, so 16, 32 and 64 cores give about 117, 235 and 470 GB in the decimal gigabytes this page uses (109, 219 and 437 GiB).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/memory-options-4096-dark.svg">
-  <img alt="Estimated peak memory at 4096x4096 against the 117, 235 and 470 GB of a 16, 32 or 64-core request: about 283 GB today; about 208 GB with the normal history stored only where needed (rate and state); about 164 GB in single precision (measured at 1024x1024, extrapolated); 150 to 155 GB with one engine; about 115 GB with one engine and the normal history (rate and state), at the edge of the 16-core limit; 95 to 100 GB with one engine and single precision; about 160 GB with a cut-off of 50; 190 to 195 GB with a time step of 0.33; 65 to 80 GB with sums of exponentials" src="figures/memory-options-4096-light.svg">
+  <img alt="Estimated peak memory at 4096x4096 against the 117, 235 and 470 GB of a 16, 32 or 64-core request: about 283 GB today; about 208 GB with the normal history stored only where needed (rate and state); about 164 GB in single precision (measured at 1024x1024, extrapolated); about 152 GB with one engine (rate and state, projected from measured runs); about 115 GB with one engine and the normal history (rate and state), at the edge of the 16-core limit; 95 to 100 GB with one engine and single precision (rate and state); about 160 GB with a cut-off of 50; 190 to 195 GB with a time step of 0.33; 65 to 80 GB with sums of exponentials" src="figures/memory-options-4096-light.svg">
 </picture>
 
 ## Ready or in progress
 
 ### One engine for identical materials
 
-What it is. When both half-spaces are the same material and are loaded alike, the bottom face moves as the mirror image of the top face: the two sliding parts with the opposite sign, the opening part with the same sign. The bottom history is then the top history with some signs flipped, so one engine with one history can serve both sides, and the bottom traction follows from the top one by flipping signs.
+What it is. When both half-spaces are the same material, the bottom face often moves as the mirror image of the top face: the two sliding parts with the opposite sign, the opening part with the same sign. The bottom history is then the top history with some signs flipped, so one engine can serve both sides. [#67](https://github.com/thomas0903/cracklet-fast/pull/67) builds it: the model compares the bottom spectrum with the mirror image of the top one at every step, bit for bit; while it is one, the bottom side takes the mirror image of the top convolutions, and at the first step where it is not, the bottom side gets an engine filled with the mirror image of the top history and the run continues with two. [design/convolution-engine.md](design/convolution-engine.md#one-engine-for-identical-materials) explains why this is exact.
 
-What it could gain. Half of the convolution work and half of the engine's memory, for both production laws and at every thread count. Since the engine takes half to three quarters of a step, a run would be up to nearly twice as fast, and a 4096x4096 run of either law would fit the 32-core request.
+What it gains (measured on a 16-core machine). The rate and state law always moves the two sides as mirror images, so its runs keep one engine to the end. They use about 0.54 of the memory at 256x256, 512x512 and 1024x1024, which projects a 4096x4096 run to about 152 GB (142 GiB), inside the 32-core request. A step takes 0.72 to 0.89 of the time in 3D at 1 to 16 threads (0.73 to 0.75 at 512x512 at every thread count, 0.77 to 0.85 at 256x256 and 0.87 to 0.89 for rate_state_3d on 16 threads, over two batches), and 0.67 to 0.79 in 2D. On 32 to 64 threads the share of the step that halves is not measured.
 
-Checked in the code: the rate-and-state law reads only the two sliding components of the top side's traction and sets the velocities of the two faces to plus and minus half the slip rate (`RateAndStateLaw::updateElement`). With that law the bottom engine's result never reaches the law at all; it only fills the bottom traction field, which a program may write out.
+The slip-weakening law does not keep it. Where the interface opens, the two sides move apart, a mode I part that is no mirror image. The programs load with `setLoadingCase` at 90 degrees, whose normal component is `load*cos(M_PI/2)`, 6.1e-17 times the load, and that is enough to open the broken points. With a load given as a vector whose normal component is exactly zero, slip-weakening runs keep one engine too (tested in 2D and 3D); whether that is the intended load is question 8.
 
 Pros:
 
-- Same results. The mirror holds exactly in the mathematics, and flipping a sign commutes with every floating-point operation, so wherever the code treats the two sides alike the bottom stays the mirror bit for bit.
-- Speed and memory at once, for both laws.
-- Restart files keep upstream's format: the bottom file is the top history written with the signs flipped.
+- Same results, test outputs, field dumps and restart files, bit for bit, in every case tested.
+- Automatic: nothing to set, and a run that stops being a mirror image switches to two engines at that step, with no effect on its results.
+- Restart files keep upstream's format and bytes.
 
 Cons:
 
-- It applies only while the symmetry holds: identical materials, mirrored loads and initial state, no setter that changes one side later, no user law that treats the faces differently, no restart from a file that is not symmetric. It needs a check at set-up that falls back to two engines, and a rule for a setter called later (go back to two engines, or refuse).
-- A second path through `SpectralModel` to maintain and test.
-- On two sockets it changes the placement question: today each side's work can sit on its own socket, and with one engine that natural split goes away (see [memory on the socket that uses it](#memory-on-the-socket-that-uses-it)).
+- A second path through `SpectralModel` and four functions in the engine to maintain, with an argument about signs of zeros that the code has to keep true.
+- Slip weakening gains nothing unless its normal load is exactly zero.
+- On two sockets it changes the placement question: with one engine there is no natural split of the work between the sockets (see [memory on the socket that uses it](#memory-on-the-socket-that-uses-it)).
 
-What is uncertain. How much of the step halves on 32 to 64 threads (the engine and the FFTs do, the law does not), and whether slip-weakening runs stay within roundoff of the two-engine result over a whole production run. A prototype timed against `main` and one long slip-weakening run would settle both.
+What is uncertain. Whether the FFTW build on the maintainers' node gives a mirrored field a mirrored spectrum as here (results stay the same either way; without it the run switches at the first step and saves nothing), and the gain at 32 to 64 threads. Question 57 asks for the memory of one short run, which settles the first.
 
-Status on 3 December 2026: a prototype is being built and measured. Known so far: in a 600-step rate-and-state run the bottom side was the exact mirror of the top, bit for bit; with slip weakening and in the rough-surface case it was the mirror up to roundoff. Measured memory and time per step of the prototype: not yet available.
-
-Verdict: do it first among the code changes, with the check and the fallback. It is the one idea left that gives a large gain in both speed and memory without changing results.
+Verdict: merge after review. It is the one exact idea left with a large gain in memory and speed, for the rate-and-state runs.
 
 ### Normal history only where it is not zero
 
@@ -111,7 +109,7 @@ Pros:
 
 - Results and restart files are byte-identical, signs of zero included.
 - Ready: rebased on `main`, with tests and all checks passing.
-- Together with one engine it would bring the rate-and-state case to the edge of the 16-core request, too close to count on with an estimate.
+- Together with one engine it would bring the rate-and-state case to about 115 GB, at the edge of the 16-core request (117 GB), too close to count on with a projection.
 
 Cons:
 
@@ -122,19 +120,19 @@ Cons:
 
 What is uncertain. The cost on 32 and 64 threads and two sockets. The pull request describes how to time it on the maintainers' node.
 
-Verdict: the maintainers' choice (question 35), after the cluster run. Once one engine exists it matters less, since both laws then fit the 32-core request without it.
+Verdict: the maintainers' choice (question 35), after the cluster run. With one engine the rate-and-state case fits the 32-core request without it; together the two would bring that case to about 115 GB, against 117 GB for 16 cores, too close to count on from a projection.
 
 ### History in single precision
 
 What it is. The history is stored in 32-bit floats and widened to double when the sweep reads it; sums, kernels and everything else stay in double. This halves the history memory and the bytes the sweep reads from memory. It is the build option `CRACKLET_SINGLE_PRECISION_HISTORY` of [#66](https://github.com/thomas0903/cracklet-fast/pull/66), off by default ([design/convolution-engine.md](design/convolution-engine.md#single-precision-history)).
 
-What it gains, measured. A 3D run needs 0.58 of the memory; extrapolated from 1024x1024, a 4096x4096 run needs about 164 GB instead of about 283 GB, which fits the 235 GB of a 32-core request for both laws. On the 16-core benchmark machine it is as fast as the default build at 1 and 4 threads and 10 to 20% faster at 16 threads, where the sweep waits for memory; on 32 to 64 threads the gain may be larger. Together with one engine it would fit the 16-core request (estimated). The kernel table stays in double: it is about 5% of the memory and keeps upstream's values.
+What it gains, measured. A 3D run needs 0.58 of the memory; extrapolated from 1024x1024, a 4096x4096 run needs about 164 GB instead of about 283 GB, which fits the 235 GB of a 32-core request for both laws. On the 16-core benchmark machine it is as fast as the default build at 1 and 4 threads and 10 to 20% faster at 16 threads, where the sweep waits for memory; on 32 to 64 threads the gain may be larger. Together with one engine a rate-and-state run would fit the 16-core request (estimated). The kernel table stays in double: it is about 5% of the memory and keeps upstream's values.
 
 Pros:
 
 - A contained change in the engine, chosen by the user at build time; with the option off nothing is compiled differently.
 - Restart files keep upstream's format and load in all directions.
-- With one engine, even an 8192x8192 run would fit one node.
+- With one engine, even an 8192x8192 rate-and-state run would fit one node.
 
 Cons:
 
@@ -336,7 +334,7 @@ Pros:
 
 Cons:
 
-- One node already runs 4096x4096, and a production run takes hours, inside the 7 days a one-node job may run. With one engine and single precision even 8192x8192 fits one node, and the cluster also has nodes with about 1 TB of memory ([Jed](https://scitas-doc.epfl.ch/supercomputers/jed/)).
+- One node already runs 4096x4096, and a production run takes hours, inside the 7 days a one-node job may run. With one engine and single precision even an 8192x8192 rate-and-state run fits one node, and the cluster also has nodes with about 1 TB of memory ([Jed](https://scitas-doc.epfl.ch/supercomputers/jed/)).
 - Weeks to months of work, an MPI path through the time step and the files, and the full design changes every field accessor of the API.
 - Two nodes cost twice the core-hours for well under twice the speed.
 
@@ -376,7 +374,7 @@ First, measure on that node, because several gains depend on it and nothing has 
 Then the changes, in this order:
 
 1. The settings that measured best, written into the job scripts and the documentation. They cost nothing.
-2. One engine for identical materials. It is the largest exact gain, it halves the work every later idea would act on, and it changes the placement question, so the ideas after it should be measured on top of it.
+2. One engine for identical materials ([#67](https://github.com/thomas0903/cracklet-fast/pull/67)), for the rate-and-state runs. It is the largest exact gain, it halves the engine's work in those runs, and it changes the placement question, so the ideas after it should be measured on top of it. For slip weakening it needs an exactly zero normal load (question 8).
 3. Memory on the socket that uses it, if the cluster run showed a loss on two sockets.
 4. The sweep in the order of shared rows, if the memory counters show the kernel rows coming from memory.
 5. The two copies outside the engine and the Newton solver, if a profile shows them.
@@ -387,7 +385,7 @@ The project's rule is to keep pushing past 10x only for free wins that keep the 
 What we would not do, and why:
 
 - A GPU port, unless the maintainers have GPU nodes and the runs to fill them: months of work and a second time step to maintain, for runs that take hours on one node.
-- MPI: one node holds 4096x4096, and with one engine and single precision also 8192x8192, inside the 7-day job limit.
+- MPI: one node holds 4096x4096, and with one engine and single precision also an 8192x8192 rate-and-state run, inside the 7-day job limit.
 - Fitted kernels or a coarser old history: they change the model and need research first.
 - More threading work for the 2D cases: it costs readability for runs that are not production.
 
@@ -406,7 +404,7 @@ Where the studies disagreed, and what the page took:
 | Question | Studies | Taken | Why |
 |---|---|---|---|
 | Time per step at 4096x4096, 64 threads | 0.18 to 0.65 s; 0.5 to 0.75 s; 0.5 to 1.2 s | 0.3 to 1.2 s | One study scaled a 64-thread measurement at 512x512, another a 16-thread one at 1024x1024 with the growth of the cost per point; neither can be checked without the cluster run |
-| One engine | 1.35x to 1.7x; 1.55x to 1.95x; about 2x on the engine | 1.3x to 1.9x | The law and the point loops do not halve |
+| One engine | 1.35x to 1.7x; 1.55x to 1.95x; about 2x on the engine | measured instead: 1.2x to 1.4x for rate and state on 16 cores, nothing for slip weakening | The law, the FFTs and the point loops do not halve, and slip weakening leaves the mirror at the first step |
 | Sweep in the order of shared rows | 0 to 15%; 12 to 25% | 0 to 25% | How much kernel traffic already hits the cache is unknown |
 | Memory on the right socket | 3 to 30%; 10 to 25%; 15 to 40% | 0 to 40% | Depends on the link between the sockets, never measured |
 | Sums of exponentials | 0.7x to 1.1x; 1.3x to 2x | 1x to 2x | The running sums can be updated once per block, which removes the reason for a loss; the term count is uncertain |

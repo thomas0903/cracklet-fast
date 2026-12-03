@@ -11,7 +11,8 @@ SpectralModel                      the model; derives from DataRegister
 │   └── FFT set-up                 displacements: forward transform; stresses: backward
 ├── InterfaceFields ×2             displacement and velocity jumps across the interface
 ├── U_top, U_bot                   spectrum of the current displacements of each side
-├── ModalConvolutionEngine ×2      history convolutions of the top and the bottom side
+├── ModalConvolutionEngine ×2      history convolutions of the top and the bottom side;
+│                                  one only, while the bottom mirrors the top (same material)
 │   └── PreintegratedKernels       kernel table, shared_ptr; one table for both sides
 │                                  when the two materials are the same
 └── InterfaceLaw (shared_ptr)      CohesiveLaw, CohesiveLawViscoelastic or RateAndStateLaw
@@ -21,7 +22,7 @@ SpectralModel                      the model; derives from DataRegister
 DataRegister (static members)      registered fields, parameters, computers, output files
 ```
 
-`SpectralModel` (`src/spectral_model.{hh,cc}`) holds the fields of both half-spaces as `CrackProfile`s and creates everything else in `initModel`. It owns the two convolution engines through raw pointers and deletes them in its destructor. Each engine holds a `shared_ptr` to its kernel table, so a homogeneous model, as in the production runs, has one table for both sides.
+`SpectralModel` (`src/spectral_model.{hh,cc}`) holds the fields of both half-spaces as `CrackProfile`s and creates everything else in `initModel`. It owns the convolution engines through raw pointers and deletes them in its destructor. Each engine holds a `shared_ptr` to its kernel table, so a homogeneous model, as in the production runs, has one table for both sides. Such a model starts with the top engine only: while the bottom spectrum is the mirror image of the top one (displacements along the interface with the opposite sign, the normal one the same), the bottom side takes the mirror image of the top convolutions, and `convolutions_bot` is null. The first push where it is not creates the bottom engine, filled with the mirror image of the top history, and the model has two engines from then on. Rate-and-state models keep one engine; cohesive models get the second at the first push. [design/convolution-engine.md](design/convolution-engine.md#one-engine-for-identical-materials) explains why this is exact.
 
 `ModalConvolutionEngine` (`src/modal_convolution_engine.{hh,cc}`) computes, for every Fourier mode of one side, the five convolutions of the displacement history with the kernels, in blocks of 16 time steps. It keeps the history of every mode in a ring, in upstream's values, and writes and reads upstream's restart file. [design/convolution-engine.md](design/convolution-engine.md) explains it. `PreintegratedKernels` (`src/preintegrated_kernels.{hh,cc}`) is the table of pre-integrated kernel values it reads: one row per kernel and distinct (modal number, history length), filled block by block as the histories grow, from the kernel functors that `SpectralModel` loads from the kernel files (`ConvolutionManager::KernelFunctor` and `H_33`, upstream classes).
 
@@ -41,7 +42,7 @@ The interface law (`src/interface_law.hh` and its subclasses) turns stresses int
 A driver advances the model with five calls. The examples call them in this order:
 
 1. `updateDisplacements()`: adds velocity times time step to the displacements of both sides and computes the displacement jumps.
-2. `fftOnDisplacements()`: forward FFT of the displacements of both sides into `U_top` and `U_bot`, then `ModalConvolutionEngine::push` stores the new sample of every mode in both engines. Every 16th push starts a block: the engine sweeps the history once for the 16 steps of the block.
+2. `fftOnDisplacements()`: forward FFT of the displacements of both sides into `U_top` and `U_bot`, then `ModalConvolutionEngine::push` stores the new sample of every mode in both engines (in a model with one engine, the bottom spectrum is first compared with the mirror image of the top one, and the bottom engine created if it is not one). Every 16th push starts a block: the engine sweeps the history once for the 16 steps of the block.
 3. `computeStress()`: `assembleTractionSpectrum` writes the traction spectrum of each side from the five convolutions and the current displacement spectrum, into the spectrum buffer of that side's stress profile; the backward FFT of each side follows, then the normalisation and the load are added in one pass over the points.
 4. `computeInterfaceFields()`: the interface law's `updateInterfaceConditions`, then the velocity jumps.
 5. `increaseTimeStep()`: the displacement and velocity jumps, the energy integrators (`computeAll`), and `it` is incremented.
@@ -59,9 +60,9 @@ A driver advances the model with five calls. The examples call them in this orde
 | `DataRegister::restart` | `restart_computers.cra` (energy integrators), `restart_{top,bottom}_{displacements,velocities,loading}.cra` |
 | `CohesiveLaw::restart` (also `CohesiveLawViscoelastic`) | `restart_normal_strength.cra`, `restart_shear_strength.cra`, and through its contact law, for `RegularizedCoulombLaw`, `restart_sigma_np1.cra` and `restart_contact_history.cra` |
 | `RateAndStateLaw::restart` | `restart_state.cra`, `restart_V0.cra` |
-| `ModalConvolutionEngine::writeRestart`, one per side | `restart_U_0.cra`, `restart_U_1.cra`: the convolution history in upstream's layout, then the number of pushes |
+| `ModalConvolutionEngine::writeRestart`, one per side | `restart_U_0.cra`, `restart_U_1.cra`: the convolution history in upstream's layout, then the number of pushes. With one engine, the top engine writes both, the second as the mirror image of its history; the bytes are those a bottom engine would write, up to the signs of some exact zeros |
 
-`restartModel(from_2dto3d)` reads the same files in the same order with the same objects, sets `it` to one more than the number of pushes in the history files (as upstream does; question 27 in [questions-for-maintainers.md](questions-for-maintainers.md#27-the-step-counter-after-a-restart-is-one-ahead) asks whether that is intended, and [upstream-bugs.md](upstream-bugs.md#27-the-step-counter-after-a-restart-is-one-ahead) describes what it shifts), and recomputes the jump fields. The files are upstream's, byte for byte in format, and load in both directions ([compatibility.md](compatibility.md#restart-and-output-files)). Nothing about blocks is written: after reading, the engine rebuilds the partial sums of the current block by replaying the same code the uninterrupted run executed, so a continued run gives the bits of an uninterrupted one ([design/convolution-engine.md](design/convolution-engine.md#restart-replay)).
+`restartModel(from_2dto3d)` reads the same files in the same order with the same objects, sets `it` to one more than the number of pushes in the history files (as upstream does; question 27 in [questions-for-maintainers.md](questions-for-maintainers.md#27-the-step-counter-after-a-restart-is-one-ahead) asks whether that is intended, and [upstream-bugs.md](upstream-bugs.md#27-the-step-counter-after-a-restart-is-one-ahead) describes what it shifts), and recomputes the jump fields. A model with one engine keeps it if the bottom history file is the mirror image of the top one, value by value, and creates the bottom engine otherwise. The files are upstream's, byte for byte in format, and load in both directions ([compatibility.md](compatibility.md#restart-and-output-files)). Nothing about blocks is written: after reading, the engine rebuilds the partial sums of the current block by replaying the same code the uninterrupted run executed, so a continued run gives the bits of an uninterrupted one ([design/convolution-engine.md](design/convolution-engine.md#restart-replay)).
 
 ## Threads
 

@@ -33,6 +33,7 @@
 #include "cRacklet_common.hh"
 #include <atomic>
 #include <complex>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -255,8 +256,10 @@ public:
 
   // Write the history in the layout of SpectralConvolutionManager::restart:
   // [component][mode][re|im][slot], sample j in slot (j-1) mod N, unused slots
-  // zero, followed by the number of pushes as UInt
-  void writeRestart(const std::string & filename) const;
+  // zero, followed by the number of pushes as UInt. With mirror_image, write
+  // the mirror image of the history instead (see setToMirrorImageOf): the
+  // file of an engine that received the mirror image of every sample.
+  void writeRestart(const std::string & filename, bool mirror_image = false) const;
   // Read such a file and rebuild the partial sums. Returns the number of pushes.
   // To load a 2D file into a 3D model, nb_2d_modes is the number of modes of the
   // 2D model (they are the first modes here) and scaling_2d is nz. As upstream,
@@ -268,6 +271,80 @@ public:
   // writes its stored values, which convert to double exactly, and rounds
   // each value it reads to HistoryValue.
   UInt readRestart(const std::string & filename, UInt nb_2d_modes = 0, Real scaling_2d = 1.);
+
+  /* The mirror image of an engine
+
+     When both half-spaces are of the same material, the bottom side often
+     moves as the mirror image of the top side: its displacements along the
+     interface (u1, u3) have the opposite sign and its normal displacement u2
+     is the same. The rate and state law always moves them so: it writes the
+     bottom velocities as minus the top ones and never writes u2.
+
+     An engine that receives the mirror image of every sample of another
+     engine with the same kernel rows computes the mirror image of every
+     convolution the other computes, bit for bit: the convolutions of uL and
+     uT with the opposite sign, those of u2 the same. Every value is a sum of
+     products of a kernel entry (or c, s) and a sample, and round-to-nearest
+     gives -x for the negated operands of x, with or without a fused
+     multiply-add. Exact zeros need care:
+      - A sum that cancels exactly is +0 on both sides. Every partial sum
+        starts at +0, and adding +0 or -0 to it changes nothing, so no sum
+        depends on the signs of the zeros it adds. The mirror image of a zero
+        convolution is the same zero (mirroredAlongInterface), and a sample
+        may be +0 on one side and -0 on the other without changing anything
+        the engine computes. The test for an input that is exactly zero
+        (input_zero) does not see the sign either. The FFT does give a few
+        such zeros: values that are exactly zero by symmetry, with the other
+        sign on the bottom side (seen with FFTW 3.3.10 on planes of 256x256
+        and 512x512 points, not traced in FFTW's code).
+      - A product or a sum whose exact value is not zero but rounds to zero
+        (underflow) gives +0 on one side and -0 on the other, and a partial
+        sum left at -0 that way would break the rule above; a product that
+        overflows gives infinities and NaNs whose signs need not mirror. Both
+        are excluded while every nonzero sample lies between 2^-500 and 2^500
+        in magnitude (mirrored_sample_bounds) and every nonzero kernel entry
+        between 2^-300 and 2^300. c and s are 0 or at least 2^-30 (grids of
+        up to 2^20 points along a side, elements less than 2^9 times longer
+        than wide), so uL = c*u1 + s*u3, even where it cancels, is 0 or at
+        least 2^-635 in magnitude, every product is 0 or between 2^-935 and
+        2^801, and every sum of fewer than 2^32 terms is exactly 0 or between
+        the smallest subnormal number and the largest double. The kernel
+        bound is checked by a unit test for the shipped kernel files only.
+        A sample outside the bounds, or a NaN, breaks the mirror.
+      - Single-precision storage (CRACKLET_SINGLE_PRECISION_HISTORY): rounding
+        to float commutes with negation, and the comparison looks at the
+        samples as the engine stores them.
+
+     So the history of the mirror image may differ from that of an engine
+     fed the bottom samples only in the signs of some exact zeros, which
+     change no result; a restart file written from the mirror image
+     (writeRestart(file, true)) may differ from that engine's file in the
+     same way. SpectralModel uses this to keep one engine for both sides
+     while the bottom spectrum is the mirror image of the top one. */
+
+  // The value a mirror image has where the original has value, for a
+  // displacement along the interface and for a convolution of uL or uT
+  static Real mirroredAlongInterface(Real value) { return (value == 0) ? value : -value; }
+  // The smallest and largest magnitude of a nonzero sample that may be
+  // mirrored (see above). With single-precision storage every finite nonzero
+  // sample is inside: floats lie between 2^-149 and 2^128.
+  static constexpr Real mirrored_sample_bounds[2] = {0x1p-500, 0x1p500};
+  // Whether mirror_spectrum is the mirror image of spectrum as the engine
+  // stores them, value by value: u1 and u3 with the opposite sign, u2 the
+  // same, +0 and -0 counted equal, every nonzero sample within
+  // mirrored_sample_bounds. Both are laid out as in push. On the threads for
+  // a large spectrum.
+  static bool isMirrorImage(const Real * spectrum, const Real * mirror_spectrum, UInt nb_modes);
+  // Make this engine, built with the same kernel table, history lengths and
+  // angles as other, hold the mirror image of everything other holds:
+  // history, block buffer, partial sums, zero-input flags and number of pushes
+  void setToMirrorImageOf(const ModalConvolutionEngine & other);
+  // Whether the restart file holds the mirror image of the history of this
+  // engine (compared as isMirrorImage does) and the same number of pushes, as
+  // read by readRestart(filename, nb_2d_modes, scaling_2d). False for a file
+  // of the wrong size as well (readRestart reports it).
+  bool restartFileIsMirrorImage(const std::string & filename, UInt nb_2d_modes,
+                                Real scaling_2d) const;
 
 private:
   // Pointers to the kernel rows of a mode, indexed by Kernel
@@ -284,6 +361,9 @@ private:
   // Partial sums of lane l of a mode, which hold the output of push
   // block_start+1+l: values_per_lane values, laid out [lane][mode][value]
   inline Real * laneOf(UInt mode, UInt l) {
+    return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
+  }
+  inline const Real * laneOf(UInt mode, UInt l) const {
     return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
   }
   // A mode keeps the samples of the current block in the block buffer when its
@@ -328,6 +408,15 @@ private:
   // before end only), restartBatchSize the number of values of a batch.
   UInt restartBatchEnd(UInt first, UInt end) const;
   Idx restartBatchSize(UInt first, UInt end) const;
+  // Read the history values of a restart file (of a 2D model with
+  // nb_2d_modes modes, whose values are multiplied by scaling_2d, if
+  // nb_2d_modes is not 0; see readRestart), calling visit(mode, index in the ring of
+  // the mode, value) for each, then the number of pushes into step. Stops
+  // when visit returns false (different).
+  enum class RestartFileOutcome { read, too_short, too_long, different };
+  template <class Visit>
+  RestartFileOutcome readRestartValues(std::ifstream & file, UInt nb_2d_modes,
+                                       Real scaling_2d, Visit visit, UInt & step) const;
 
   // Run body(engine, mode) for every mode of every engine, the modes being split
   // into contiguous ranges of equal total work(engine, mode); serial below the threshold
@@ -350,6 +439,8 @@ public:
   // sweep then skips its convolutions
   bool inputIsZero(Input which) const { return input_zero[which]; }
   UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
+  const std::vector<UInt> & getHistoryLengths() const { return history_length; }
+  const std::shared_ptr<PreintegratedKernels> & getKernels() const { return kernels; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
 
   /* ------------------------------------------------------------------------ */

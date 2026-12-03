@@ -15,6 +15,7 @@
 #include "interfacer.hh"
 #include "regularized_coulomb_law.hh"
 #include "spectral_model.hh"
+#include "model_test_children.hh"
 
 #include <gtest/gtest.h>
 
@@ -64,14 +65,8 @@ struct FieldReader : public DataRegister {
   }
 };
 
-/* -------------------------------------------------------------------------- */
-// Problems found by a check, written to std::cerr by runInChild
-using Failures = std::vector<std::string>;
-
-void expect(Failures &failures, bool condition, const std::string &what) {
-  if (!condition)
-    failures.push_back(what);
-}
+using model_tests::Failures;
+using model_tests::expect;
 
 /* -------------------------------------------------------------------------- */
 struct RunResult {
@@ -237,19 +232,6 @@ Failures compareThreadCounts(UInt nex, UInt nez, UInt nb_steps,
 }
 
 /* -------------------------------------------------------------------------- */
-// Runs a check in a child process started afresh (death test style
-// threadsafe: fork and exec). DataRegister is static, so a process can hold
-// one model at a time, and the OpenMP runtime of GCC does not survive a plain
-// fork once the parent has run a parallel region. Exits with 0 if the check
-// found no problem.
-void runInChild(Failures (*check)()) {
-  Failures failures = check();
-  for (const std::string &failure : failures)
-    std::cerr << "FAILED: " << failure << std::endl;
-  std::exit(failures.empty() ? 0 : 1);
-}
-
-/* -------------------------------------------------------------------------- */
 // A plane below 2^16 points: serial FFT plans (see CrackProfile::initFFT), so
 // that the transforms of the two sides can run on two threads
 Failures checkSerialPlans() {
@@ -273,8 +255,7 @@ TEST(SpectralModelThreads, PlaneWithSerialFFTPlans) {
 #if !defined(_OPENMP)
   GTEST_SKIP() << "built without OpenMP: nothing to compare";
 #endif
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  EXPECT_EXIT(runInChild(checkSerialPlans), ::testing::ExitedWithCode(0), "");
+  EXPECT_CHECK_PASSES(checkSerialPlans);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -282,8 +263,7 @@ TEST(SpectralModelThreads, PlaneWithThreadedFFTPlans) {
 #if !defined(_OPENMP)
   GTEST_SKIP() << "built without OpenMP: nothing to compare";
 #endif
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  EXPECT_EXIT(runInChild(checkThreadedPlans), ::testing::ExitedWithCode(0), "");
+  EXPECT_CHECK_PASSES(checkThreadedPlans);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -291,6 +271,5 @@ TEST(SpectralModelThreads, Line) {
 #if !defined(_OPENMP)
   GTEST_SKIP() << "built without OpenMP: nothing to compare";
 #endif
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  EXPECT_EXIT(runInChild(checkLine), ::testing::ExitedWithCode(0), "");
+  EXPECT_CHECK_PASSES(checkLine);
 }

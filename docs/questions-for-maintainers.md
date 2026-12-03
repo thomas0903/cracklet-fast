@@ -6,7 +6,7 @@ The numbers are fixed identifiers, not the reading order: code comments and othe
 
 ## Contents
 
-- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 54, 55, 51, 4, 5, 7, 10, 11, 20, 28, 29, 52, 53, 30, 8, 13, 14, 24
+- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 54, 55, 56, 57, 51, 4, 5, 7, 10, 11, 20, 28, 29, 52, 53, 30, 8, 13, 14, 24
 - [Notes on the examples and the set-up](#notes-on-the-examples-and-the-set-up)
 - [Answered](#answered): 1, 2, 3
 
@@ -32,7 +32,7 @@ Why it matters: it gives the speedup on the hardware you use, says whether inter
 
 Observed: a variant of the convolution engine stores the history of the normal displacement only for the modes where it is not exactly +0. With the rate and state law that displacement is +0 in every mode, so at 4096x4096 the rate-and-state production case needs about 208 GB (194 GiB) instead of about 283 GB. That fits the 235 GB (219 GiB) of a 32-core request on your cluster instead of a 64-core one. Results and restart files are byte-identical. The cost: in the cases where the normal displacement is not zero (slip weakening, the rough surface), runs are about 3 to 4% slower at 1 to 4 threads; at 16 threads the difference is within the noise of our machine. The slip-weakening case gains no memory, since its histories alone take about 225 GB. Rate-and-state runs are as fast or up to 5% faster. Nothing was measured at 32 or 64 threads or on two sockets. [design/convolution-engine.md](design/convolution-engine.md#tried-and-rejected) describes the trade, and the draft pull request has every measurement. [Measuring another commit of the fork](../benchmarks/cluster/README.md#measuring-another-commit-of-the-fork) gives the three `bench_node.sh` jobs that measure it on your nodes, the third optional.
 
-Fork: not merged, since the rules of this work forbid a slower step. The variant is kept ready as draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62): rebased on `main`, with byte-identical results, test outputs, field dumps and restart files, and all checks passing.
+Fork: not merged, since the rules of this work forbid a slower step. The variant is kept ready as draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62): rebased on `main`, with byte-identical results, test outputs, field dumps and restart files, and all checks passing. Since [#67](https://github.com/thomas0903/cracklet-fast/pull/67) the rate-and-state case fits the 32-core request without it (about 152 GB, question 56); with both, about 115 GB, against 117 GB for 16 cores, too close to count on from a projection.
 
 Needed: whether you want it, to be decided after the cluster run of question 6, which measures the fork at 32 and 64 threads on your nodes.
 
@@ -57,6 +57,22 @@ The cohesive laws call a point closed when its predicted opening is below the ma
 Needed: whether the test should use a tolerance in metres, for example a fraction of the critical opening, which changes `bimaterial_2d` by 1.8e-3 of the field scale, or stay as it is.
 
 Why it matters: the crack tip, the broken-node count and `launchCrack` depend on the flag, so a run whose openings are zero in exact arithmetic depends on roundoff for them.
+
+### 56. Do your rate-and-state runs ever treat the two sides differently?
+
+Observed: since [#67](https://github.com/thomas0903/cracklet-fast/pull/67) a model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, which the rate and state law always does. That halves the engine's memory, so the rate-and-state production case needs about 152 GB (142 GiB) at 4096x4096 instead of about 283 GB and fits a 32-core request (219 GiB), and a 3D step takes 0.72 to 0.89 of its time on our 16-core machine. Results are unchanged. A program that treats the two sides differently, for example with `setVelocities` or `setDisplacements` on one side, a load written into the bottom load field, or restart files whose two histories are not mirror images, gets the second engine at the first step where the bottom side stops being the mirror image, with the same results and the memory of before. Such a late switch adds about half the run's memory at that step, and after the first 16 steps the library prints one line on the standard error when it happens: size a job for two engines unless the program is known to keep the mirror for the whole run.
+
+Needed: whether your production programs do any of these. If not, they keep one engine for the whole run.
+
+Why it matters: it decides whether your 4096x4096 rate-and-state runs need 32 or 64 cores.
+
+### 57. Does FFTW on your nodes keep the mirror image?
+
+Observed: one engine relies on the forward FFT giving the bottom field, the mirror image of the top field, the mirror image of the top spectrum, bit for bit (apart from the signs of a few exact zeros, which change nothing). That holds with the FFTW 3.3.10 of Ubuntu 24.04 on our x86-64 and with Homebrew's on ARM. Another FFTW build (AVX-512 code, other alignments of the two sides' arrays) could round the two sides differently. Results stay the same either way; only the memory and speed gains would be lost, from the first step.
+
+Needed: the peak memory of one short run on one of your nodes, for example `/usr/bin/time -v ./bench_mode2_rate_state --nx 512 --nz 512 --steps 50` from the benchmark build with 16 threads: about 2.3 GB means FFTW there keeps the mirror, about 4.3 GB that it does not.
+
+Why it matters: it is the cheapest check that the 32-core request of question 56 applies on your nodes.
 
 ### 51. Should the K12 kernel files be repaired?
 
@@ -167,6 +183,13 @@ Fork: unchanged.
 Needed: is the small component intended, or would exact angles (0 at 90 degrees) be preferred?
 
 Why it matters: physically it is negligible. But since [#24](https://github.com/thomas0903/cracklet-fast/pull/24) the fork skips the convolutions of a displacement component that is exactly zero, and this component never is, so anti-plane runs pay for a convolution of values around 1e-20.
+
+It also decides two things for homogeneous slip-weakening runs. At a broken point the normal load opens the interface, the two sides move apart by about 6e-17 of their motion, and they stop being exact mirror images. With a normal load of exactly zero:
+
+- Slip-weakening runs would keep one convolution engine, as rate-and-state runs do since [#67](https://github.com/thomas0903/cracklet-fast/pull/67) (question 56). Tested in the fork: in 2D with `launchCrack` and in 3D, the model keeps one engine for the whole run and its results are bit for bit those of the same run with two engines. The memory saving is then that of rate and state, about half of the engine's, an estimated 152 GB instead of 283 GB at 4096x4096; the speed of slip weakening with one engine was not measured.
+- The single-precision option of question 54 keeps the crack states of the default build: [#66](https://github.com/thomas0903/cracklet-fast/pull/66) measured identical crack states and a completed `launchCrack` in 2D at 1024 points and in 3D at 256x256 and 512x512, with field differences of 3e-8 to 3e-7.
+
+The price: results change. #66 measured at most 4.5e-14 of a field's maximum on its cases, and our earlier measurement up to 6e-13 on a 3D slip-weakening run, both with the same crack states. One upstream reference file changes too: `test_constant_speed_writing_time_ctrl` prints the far-field normal load, 1.83697e-10 in its `.verified` file, which would print 0. The fork changes neither the library's load nor any reference file; that is your decision. A program can have the zero load today without any change to the library, by setting its load as a vector whose normal component is exactly zero (`setLoadingFromVector`), or by setting `getUniformLoading()[1]` to zero after `setLoadingCase`, in both cases before `initInterfaceFields`; the fork's test of the one engine uses the first.
 
 ### 13. `onset_of_sliding.cc` runs half its steps and divides by zero below 100 steps
 

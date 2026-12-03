@@ -348,6 +348,14 @@ Files: `benchmarks/`.
 
 [#31](https://github.com/thomas0903/cracklet-fast/pull/31) wrote the documentation of the first phase around the production cases; [#34](https://github.com/thomas0903/cracklet-fast/pull/34) replaced walls of numbers by figures drawn from small data files (`docs/figures/`) and moved every table to [benchmark-tables.md](benchmark-tables.md); [#54](https://github.com/thomas0903/cracklet-fast/pull/54) added [how-it-got-faster.md](how-it-got-faster.md), the plain-language explanation.
 
+## #67 One engine for identical materials
+
+A model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side (displacements along the interface with the opposite sign, the normal one the same), which the rate and state law always does. At every push the bottom spectrum is compared with the mirror image of the top one, value by value with +0 and −0 counted equal; while it is one, the bottom traction takes the mirror image of the top convolutions, and at the first push where it is not the bottom side gets an engine holding the mirror image of the top history. Restart files are those of two engines up to the signs of a few exact zeros. [design/convolution-engine.md](design/convolution-engine.md#one-engine-for-identical-materials) explains why the mirror image is exact, why the signs of zeros change nothing, and why the cohesive laws do not qualify.
+
+For a user: the homogeneous rate-and-state cases need about half the memory (0.54 of `main` at 256x256, 512x512 and 1024x1024), which projects the 4096x4096 production case from about 283 GB to about 152 GB, inside a 32-core request; a 3D step takes 0.72 to 0.89 of the time of `main`. Results, test outputs and field dumps are bitwise those of `main`, and restart files differ only in the signs of some exact zeros; cohesive and bimaterial cases run the same instructions within 0.01%. The pull request has the measurements.
+
+Files: `src/modal_convolution_engine.{hh,cc}`, `src/spectral_model.{hh,cc}`, `tests/unit/test_modal_convolution_engine.cc`, `tests/unit/test_spectral_model_mirror.cc`, `docs/`.
+
 ## Where the time goes in one step
 
 3D asperity case at 256x64. The sources differ in run length and state of the code, as noted per column; nobody has profiled the final state stage by stage yet.
