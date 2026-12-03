@@ -37,13 +37,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Without a build type, CMake compiles without optimisation. A new build
-# directory configured with a plain "cmake .." builds Release instead, unless
-# the build type is given on the command line or in the CMAKE_BUILD_TYPE
-# environment variable (which CMake reads from version 3.22 on; older
-# versions ignore it, and get the default). Not for generators with several
-# configurations, and not when cRacklet is a subproject: there the parent
-# project decides.
+# A plain "cmake .." builds Release. A build type given on the command line or
+# in the environment (read by CMake 3.22 and newer) wins; generators with
+# several configurations and parent projects decide for themselves.
 get_property(_cracklet_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
     AND NOT _cracklet_multi_config
@@ -118,11 +114,10 @@ include(cRackletTools)
 # Storage of the convolution history
 #===============================================================================
 option(CRACKLET_SINGLE_PRECISION_HISTORY
-  "Store the displacement history of the convolutions in single precision: about 0.58 of the memory of a 3D run, results within about 1e-6 of the default build. Homogeneous slip-weakening runs may flag broken points as in contact (crack state 3), which changes the crack tip and launchCrack, unless the normal load is exactly zero."
+  "Store the history of the convolutions in single precision: about 0.58 of the memory, results within about 1e-6 of the default build"
   OFF)
 if(CRACKLET_SINGLE_PRECISION_HISTORY)
-  message(STATUS "cRacklet: the convolution history is stored in single precision")
-  message(STATUS "cRacklet: homogeneous slip-weakening runs may flag broken points as in contact (crack state 3) unless the normal load is exactly zero; see docs/design/convolution-engine.md#single-precision-history")
+  message(STATUS "cRacklet: the convolution history is stored in single precision; homogeneous slip-weakening runs may flag broken points as in contact (crack state 3) unless the normal load is exactly zero")
 endif()
 
 #===============================================================================

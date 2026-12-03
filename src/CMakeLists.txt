@@ -128,8 +128,7 @@ if(CRACKLET_HAVE_OPENMP_SIMD)
 endif()
 
 if(CRACKLET_MULTI_THREADED)
-  # PUBLIC so that everything including the cRacklet headers (tests, examples,
-  # the Python module and downstream projects) is compiled with OpenMP as well
+  # PUBLIC: everything that includes the cRacklet headers needs OpenMP too
   target_link_libraries(cRacklet PUBLIC OpenMP::OpenMP_CXX)
   target_compile_definitions(cRacklet PUBLIC CRACKLET_USE_OPENMP)
 endif()
