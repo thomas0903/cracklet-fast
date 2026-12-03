@@ -193,30 +193,6 @@ function(add_external_package package)
   mark_as_advanced_prefix(${u_package})
 endfunction()
 # ------------------------------------------------------------------------------
-# Sets <output> to the flag that makes the C++ compiler generate code for the
-# CPU of the build machine, with all its instruction set extensions (AVX2 and
-# FMA on a recent x86-64), or to an empty string if the compiler takes none.
-# Used by the CRACKLET_OPTIMIZE_FOR_HOST_CPU option.
-function(cRacklet_host_cpu_flags output)
-  include(CheckCXXCompilerFlag)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86|x86)$")
-    set(_candidates "-march=native")
-  else()
-    # On ARM and POWER, GCC and Clang name the host CPU with -mcpu=native;
-    # -march=native is missing there or selects less.
-    set(_candidates "-mcpu=native" "-march=native")
-  endif()
-  foreach(_flag ${_candidates})
-    string(MAKE_C_IDENTIFIER "CRACKLET_CXX_ACCEPTS${_flag}" _accepted)
-    check_cxx_compiler_flag("${_flag}" ${_accepted})
-    if(${_accepted})
-      set(${output} "${_flag}" PARENT_SCOPE)
-      return()
-    endif()
-  endforeach()
-  set(${output} "" PARENT_SCOPE)
-endfunction()
-# ------------------------------------------------------------------------------
 function(cRacklet_set_global_compile_options)
   add_compile_options(-Wall -Wextra -Weffc++)
   string(TOLOWER "${CMAKE_BUILD_TYPE}" build_type )

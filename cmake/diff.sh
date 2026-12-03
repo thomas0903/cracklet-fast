@@ -45,8 +45,8 @@ if [ -n "${envi}" ]; then
     source ${envi}
 fi
 
-# The test fails if the program exits with a non-zero status (this includes
-# a crash or an abort) or if its output differs from the reference.
+# The test fails if a program exits with a non-zero status or if its output
+# differs from the reference.
 status=0
 
 if [ -n "${executable}" ]; then

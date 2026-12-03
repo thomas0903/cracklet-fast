@@ -1,8 +1,7 @@
 #!/bin/bash
 
-# Outside a git checkout of cRacklet (sources from an archive, or copied into
-# another repository), git would describe no repository or the wrong one, and
-# print errors at every build: write the blocks without git information.
+# Outside a git checkout of cRacklet (an archive, or a copy inside another
+# repository), git describes no repository or the wrong one.
 if [ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ]; then
   echo "#include <string>"
   echo "std::string cR_release_info =  \" \\n \\"
@@ -19,8 +18,7 @@ fi
 echo "#include <string>" 
 echo "std::string cR_release_info =  \" \\n \\" 
 echo "Remote origin info: \\n \\"
-# A remote URL can carry a user name and a password or token
-# (https://user:token@host/...): keep only the part after the @
+# Drop the credentials a remote URL can carry (https://user:token@host/...)
 git config --get remote.origin.url | sed 's#://[^/]*@#://#' | sed 's/\\/bed/g' | sed 's/$/ \\n\\/'
 git log origin/master -1 --pretty=fuller 2>/dev/null | sed 's/\\/bed/g' | sed 's/"/\\"/g' | sed 's/$/ \\n\\/'
 echo "\\n \\"
