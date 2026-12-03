@@ -592,11 +592,6 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
 }
 
 /* -------------------------------------------------------------------------- */
-void ModalConvolutionEngine::push(const Real * spectrum) {
-  push(std::vector<ModalConvolutionEngine *>{this}, std::vector<const Real *>{spectrum});
-}
-
-/* -------------------------------------------------------------------------- */
 void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & engines,
                                   const std::vector<const Real *> & spectra) {
 

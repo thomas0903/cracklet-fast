@@ -234,10 +234,9 @@ public:
   // Bytes allocated by an engine with these history lengths (kernel table not included)
   static Idx memoryInBytes(const std::vector<UInt> & history_lengths);
 
-  // Push the next sample of every mode. spectrum is laid out as
-  // [component][mode][re|im], like the output of CrackProfile::stridedFFT
-  void push(const Real * spectrum);
-  // Same for several engines (the two half-spaces) in one parallel loop.
+  // Push the next sample of every mode of several engines (the two
+  // half-spaces) in one parallel loop. Each spectrum is laid out as
+  // [component][mode][re|im], like the output of CrackProfile::stridedFFT.
   // All engines must have received the same number of pushes.
   static void push(const std::vector<ModalConvolutionEngine *> & engines,
                    const std::vector<const Real *> & spectra);
@@ -421,11 +420,6 @@ private:
 public:
   UInt getNbModes() const { return history_length.size(); }
   UInt getNbPushes() const { return nb_pushes; }
-  // True while input `which` has been exactly zero in every sample of every
-  // mode pushed so far, or, after a restart, in every sample in the rings; the
-  // sweep then skips its convolutions
-  bool inputIsZero(Input which) const { return input_zero[which]; }
-  UInt getHistoryLength(UInt mode) const { return history_length[mode]; }
   const std::vector<UInt> & getHistoryLengths() const { return history_length; }
   const std::shared_ptr<PreintegratedKernels> & getKernels() const { return kernels; }
   Idx memoryInBytes() const { return memoryInBytes(history_length); }
