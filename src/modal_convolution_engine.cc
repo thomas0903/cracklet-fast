@@ -1153,31 +1153,18 @@ bool ModalConvolutionEngine::restartFileIsMirrorImage(const std::string & filena
   std::ifstream file(filename, std::ios::in | std::ios::binary);
   if (!file.is_open() || (nb_2d_modes > getNbModes()))
     return false;
-  // The modes of a 3D model that a 2D file does not hold start from zero on
-  // both sides, as do the slots a file holds as zero
-  const BlockPosition last = lastPushPosition();
+  // Right after readRestart the rings hold the file this engine read. The
+  // modes of a 3D model that a 2D file does not hold start from zero on both
+  // sides, as do the slots a file holds as zero.
   UInt step;
   const RestartFileOutcome outcome = readRestartValues(
       file, nb_2d_modes, scaling_2d,
-      [this, last](UInt mode, Idx index, Real value) {
-        // What writeRestart writes: the ring, with the samples of the current
-        // block from the block buffer
-        HistoryValue here = historyOf(mode)[index];
-        if (nb_pushes > 0) {
-          const UInt N = history_length[mode];
-          const UInt slot = index / entry_size;
-          // The newest sample of the block in this slot: entry i <= lane with
-          // block_start+i = slot (mod N)
-          const UInt in_block = (slot + N - last.block_start % N) % N;
-          if (in_block <= last.lane) {
-            const UInt i = in_block + (last.lane - in_block) / N * N;
-            here = blockOf(mode)[(Idx)entry_size * i + index % entry_size];
-          }
-        }
+      [this](UInt mode, Idx index, Real value) {
         // index % entry_size is 2*component + part: u2 is component 1. The
         // value is compared as an engine reading the file would store it.
         const bool normal = (index % entry_size) / 2 == 1;
-        return mirrorsSample(here, HistoryValue(value), normal, mirrored_sample_bounds);
+        return mirrorsSample(historyOf(mode)[index], HistoryValue(value), normal,
+                             mirrored_sample_bounds);
       },
       step);
   return (outcome == RestartFileOutcome::read) && (step == nb_pushes);

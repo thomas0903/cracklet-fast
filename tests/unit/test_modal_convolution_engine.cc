@@ -1213,8 +1213,8 @@ TEST(ModalConvolutionEngine, MirrorImageBitwise) {
 }
 
 // The mirror image of a restart file is the file of the engine fed with the
-// mirrored samples, byte for byte where no zero has the other sign, and
-// restartFileIsMirrorImage recognises it
+// mirrored samples, byte for byte where no zero has the other sign, and an
+// engine restarted from the top file recognises it with restartFileIsMirrorImage
 TEST(ModalConvolutionEngine, MirrorImageRestartFiles) {
   RestartDirectory directory("engine_mirror_restart");
   const ModeSet modes = standardModes();
@@ -1239,15 +1239,17 @@ TEST(ModalConvolutionEngine, MirrorImageRestartFiles) {
       ASSERT_EQ(fileBytes(mirror_file), fileBytes(bottom_file)) << "push " << p + 1;
     else
       ASSERT_TRUE(sameUpToSignsOfZeros(mirror_file, bottom_file)) << "push " << p + 1;
-    EXPECT_TRUE(top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
-    // The top file itself is not a mirror image once u1 or u3 has a value other than zero
     top.writeRestart(top_file);
-    EXPECT_FALSE(top.restartFileIsMirrorImage(top_file, 0, 1.)) << "push " << p + 1;
+    Engine from_top(kernels, modes.lengths, modes.c, modes.s);
+    from_top.readRestart(top_file);
+    EXPECT_TRUE(from_top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
+    // The top file itself is not a mirror image once u1 or u3 has a value other than zero
+    EXPECT_FALSE(from_top.restartFileIsMirrorImage(top_file, 0, 1.)) << "push " << p + 1;
     // Nor is a file with another number of pushes
     RestartFile content = readFile(bottom_file);
     ++content.step;
     writeFile(mirror_file, content);
-    EXPECT_FALSE(top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
+    EXPECT_FALSE(from_top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
     // A pair of files holding a value beyond the bounds (an infinity, a
     // value whose products could overflow) and its mirror image is not
     // taken as a mirror image

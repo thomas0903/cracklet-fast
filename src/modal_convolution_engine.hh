@@ -277,7 +277,8 @@ public:
   // Make this engine hold the mirror image of other, built with the same kernels and modes
   void setToMirrorImageOf(const ModalConvolutionEngine & other);
   // Whether a restart file holds the mirror image of this engine and its
-  // number of pushes, read as readRestart would (false for a wrong size)
+  // number of pushes, read as readRestart would (false for a wrong size).
+  // Only right after readRestart, while the rings hold what the file held.
   bool restartFileIsMirrorImage(const std::string & filename, UInt nb_2d_modes,
                                 Real scaling_2d) const;
 
