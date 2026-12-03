@@ -6,8 +6,8 @@
 #                 OpenMP threads.
 #   linux-clang   clang Release without OpenMP, built with -Wall -Wextra. The
 #                 warnings are listed in the job summary.
-#   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan. Three
-#                 jobs, each running one third of the test suite.
+#   sanitizers    GCC RelWithDebInfo with AddressSanitizer and UBSan. Four
+#                 jobs, each running a part of the test suite.
 #   macos         Apple clang without OpenMP and with Homebrew libomp, and
 #                 Homebrew GCC with OpenMP, on ARM.
 #   avx512-sde    GCC Release with OpenMP, run under Intel SDE as an AVX2
@@ -266,22 +266,23 @@ jobs:
 
   sanitizers:
     # Under the sanitizers the whole suite takes 5 to 6 minutes on one runner,
-    # so it runs in three shards side by side, and every pull request
+    # so it runs in four shards side by side, and every pull request
     # sanitizes every test. Each shard is a range of ctest's test numbers
     # (ctest -N). The long tests are the upstream test programs, numbers 1 to
-    # 18, and the cuts fall between them so that the shards take about as
-    # long. The last range is open, so a test added later runs in a shard
-    # without an edit here. The Test step checks that the ranges cover every
-    # test exactly once.
-    name: Linux ASan and UBSan, shard ${{ matrix.shard }} of 3
+    # 18; the first cuts fall between them, and the last one splits the short
+    # unit tests that follow, so that the shards take about as long. The last
+    # range is open, so a test added later runs in a shard without an edit
+    # here. The Test step checks that the ranges cover every test exactly
+    # once.
+    name: Linux ASan and UBSan, shard ${{ matrix.shard }} of 4
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     env:
-      SHARDS: 1,12 13,17 18,
+      SHARDS: 1,12 13,17 18,40 41,
       SAN_FLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
       # Reports go to files under san/ instead of stderr. The test driver
       # cmake/diff.sh compares stdout with a reference and ignores both the
@@ -301,7 +302,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             g++ gfortran ccache libfftw3-dev libgsl-dev
 
-      # The three shards build the same objects, so only the first one saves
+      # The shards build the same objects, so only the first one saves
       # the cache (about 340 MB).
       - uses: actions/cache/restore@v6
         with:
@@ -354,7 +355,7 @@ jobs:
           fi
           read -r -a ranges <<< "$SHARDS"
           range=${ranges[${{ matrix.shard }} - 1]}
-          echo "Shard ${{ matrix.shard }} of 3: test numbers $range, $(numbers -I "$range" | wc -l) of $(numbers | wc -l) tests." \
+          echo "Shard ${{ matrix.shard }} of ${#ranges[@]}: test numbers $range, $(numbers -I "$range" | wc -l) of $(numbers | wc -l) tests." \
             | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$GITHUB_WORKSPACE/san"
           ctest --output-on-failure --timeout 1800 -I "$range"
