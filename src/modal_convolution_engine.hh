@@ -287,7 +287,6 @@ private:
   struct KernelRows {
     const Real * k[nb_kernels];
   };
-  const KernelRows & kernelRows(UInt mode) const { return kernel_rows[mode]; }
   // History ring of a mode: sample j (counted from 1) in entry (j-1) mod N
   inline HistoryValue * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
   inline const HistoryValue * historyOf(UInt mode) const {

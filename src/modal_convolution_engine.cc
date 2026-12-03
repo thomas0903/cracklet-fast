@@ -857,7 +857,7 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   const UInt newest = (block_start - 1) % N; // entry of sample block_start
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
-  const KernelRows & rows = kernelRows(mode);
+  const KernelRows & rows = kernel_rows[mode];
 
   // Lane l weights sample block_start-back with kernel index l+1+back, at most
   // N-1, which holds for every lane while back < N-B. After a restart at push
@@ -890,7 +890,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
   const UInt N = history_length[mode];
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
-  const KernelRows & rows = kernelRows(mode);
+  const KernelRows & rows = kernel_rows[mode];
   Real * lane = laneOf(mode, h);
   Real sums[values_per_lane];
   std::copy_n(lane, values_per_lane, sums);
