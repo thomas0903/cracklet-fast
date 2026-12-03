@@ -396,6 +396,55 @@ TEST(ModalConvolutionEngine, KernelRowsBitwiseEqualToUpstreamExpression) {
 }
 
 /* -------------------------------------------------------------------------- */
+// A table filled by one thread of a parallel region of the caller that
+// allows nested regions fills on that thread, opening no team of its own,
+// and gives the entries of a fill from serial code.
+TEST(PreintegratedKernels, FillInsideCallersRegionOpensNoTeam) {
+#if defined(_OPENMP)
+  // A TestKernel that records the deepest active parallel level it ran at
+  struct LevelKernel : public TestKernel {
+    LevelKernel(Real a, Real b, int * level) : TestKernel(a, b), level(level) {}
+    Real operator()(Real tau) override {
+      const int active = omp_get_active_level();
+#pragma omp critical(level_kernel)
+      *level = std::max(*level, active);
+      return TestKernel::operator()(tau);
+    }
+    int * level;
+  };
+  const ModeSet modes = standardModes();
+  auto fill = [&](int * level) {
+    auto table = std::make_unique<PreintegratedKernels>(modes.dx, modes.modal_numbers,
+                                                        modes.lengths, Engine::nb_kernels);
+    for (UInt k = 0; k < Engine::nb_kernels; ++k)
+      table->setFunctor(k, std::make_unique<LevelKernel>(kernel_a[k], kernel_b[k], level));
+    table->extendTo(modes.maxLength());
+    return table;
+  };
+  const int saved_threads = omp_get_max_threads();
+  const int saved_levels = omp_get_max_active_levels();
+  omp_set_num_threads(2);
+  int level_serial = 0, level_inside = 0;
+  auto serial = fill(&level_serial);
+  std::unique_ptr<PreintegratedKernels> inside;
+  omp_set_max_active_levels(2);
+#pragma omp parallel num_threads(2)
+  {
+#pragma omp single
+    inside = fill(&level_inside);
+  }
+  omp_set_max_active_levels(saved_levels);
+  omp_set_num_threads(saved_threads);
+  EXPECT_EQ(level_serial, 1); // the fill is large enough for threads
+  EXPECT_EQ(level_inside, 1); // the caller's region only
+  for (UInt k = 0; k < Engine::nb_kernels; ++k)
+    for (UInt mode = 0; mode < modes.size(); ++mode)
+      EXPECT_EQ(std::memcmp(serial->row(k, mode), inside->row(k, mode),
+                            modes.lengths[mode] * sizeof(Real)), 0)
+        << "kernel " << k << " mode " << mode;
+#endif
+}
+
 TEST(ModalConvolutionEngine, MatchesLegacyManager) {
   ModeSet modes = standardModes();
   auto kernels = makeKernels(modes);
@@ -1213,8 +1262,8 @@ TEST(ModalConvolutionEngine, MirrorImageBitwise) {
 }
 
 // The mirror image of a restart file is the file of the engine fed with the
-// mirrored samples, byte for byte where no zero has the other sign, and
-// restartFileIsMirrorImage recognises it
+// mirrored samples, byte for byte where no zero has the other sign, and an
+// engine restarted from the top file recognises it with restartFileIsMirrorImage
 TEST(ModalConvolutionEngine, MirrorImageRestartFiles) {
   RestartDirectory directory("engine_mirror_restart");
   const ModeSet modes = standardModes();
@@ -1239,15 +1288,17 @@ TEST(ModalConvolutionEngine, MirrorImageRestartFiles) {
       ASSERT_EQ(fileBytes(mirror_file), fileBytes(bottom_file)) << "push " << p + 1;
     else
       ASSERT_TRUE(sameUpToSignsOfZeros(mirror_file, bottom_file)) << "push " << p + 1;
-    EXPECT_TRUE(top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
-    // The top file itself is not a mirror image once u1 or u3 has a value other than zero
     top.writeRestart(top_file);
-    EXPECT_FALSE(top.restartFileIsMirrorImage(top_file, 0, 1.)) << "push " << p + 1;
+    Engine from_top(kernels, modes.lengths, modes.c, modes.s);
+    from_top.readRestart(top_file);
+    EXPECT_TRUE(from_top.restartFileIsMirrorImage(bottom_file, 0, 1.)) << "push " << p + 1;
+    // The top file itself is not a mirror image once u1 or u3 has a value other than zero
+    EXPECT_FALSE(from_top.restartFileIsMirrorImage(top_file, 0, 1.)) << "push " << p + 1;
     // Nor is a file with another number of pushes
     RestartFile content = readFile(bottom_file);
     ++content.step;
     writeFile(mirror_file, content);
-    EXPECT_FALSE(top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
+    EXPECT_FALSE(from_top.restartFileIsMirrorImage(mirror_file, 0, 1.)) << "push " << p + 1;
     // A pair of files holding a value beyond the bounds (an infinity, a
     // value whose products could overflow) and its mirror image is not
     // taken as a mirror image

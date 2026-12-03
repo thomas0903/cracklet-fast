@@ -6,7 +6,7 @@
  * teams larger than the 16 cores of the machines the fork was tuned on and,
  * on purpose, teams larger than the number of items to share:
  *  - the convolution engines of both half-spaces pushed together (the
- *    balanced split of ModalConvolutionEngine::forEachMode and the even split
+ *    dynamic schedule of ModalConvolutionEngine::forEachMode and the even split
  *    between block starts), with 200 modes per side and with 20, fewer than
  *    the threads;
  *  - the blocked FFT of CrackProfile on grids with fewer blocks of rows, or
