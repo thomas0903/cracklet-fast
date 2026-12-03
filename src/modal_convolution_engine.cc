@@ -395,11 +395,14 @@ inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool
 /* -------------------------------------------------------------------------- */
 // Main part of the block sweep: adds to sums ([lane][value]) the samples 0 to
 // nb_past-1 entries before entry newest of the ring (sample block_start), the
-// sample `back` entries before it with kernel index l+1+back in lane l, an
-// index within the history for every lane.
+// sample `back` entries before it with kernel index l+1+back in lane l. The
+// caller keeps nb_past <= N-B, so that every index is at most N-1.
 // This function takes most of the run time. It calls no other function on
 // purpose: GCC does not inline a baseline function into a clone compiled for
-// another instruction set, so the three passes are written out in full.
+// another instruction set, so the three passes are written out in full. Each
+// pass copies its sums into local arrays and back: in sums they are 10 values
+// apart and could alias the history and the kernels, which would keep the
+// compiler from holding them in registers across the samples.
 CRACKLET_SWEEP_ATTRIBUTES
 void modalConvolutionSweep(const HistoryValue * history, UInt N, UInt newest, UInt nb_past,
                            const Real * const * kernel_rows, Real c, Real s,
@@ -679,8 +682,9 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
     for (UInt k = 0; k < nb_kernels; ++k)
       kernel_rows[mode].k[k] = this->kernels->row(k, mode);
 
-  // Each mode is zeroed below by the thread that will process it, so that its
-  // memory pages land near that thread
+  // The modes are zeroed below on the threads, in ranges of equal total
+  // history length, so that the pages of each range are first touched, and
+  // placed, by the thread of that range
   history.reset(new HistoryValue[size]);
   pending.reset(new Real[(Idx)nb_modes * pending_values_per_mode]);
   const Idx block_size = (Idx)entry_size * B * nb_modes;
@@ -711,24 +715,25 @@ std::vector<UInt> ModalConvolutionEngine::historyLengths(Real time_cut, UInt nb_
   std::vector<UInt> lengths(modal_numbers.size());
   for (UInt mode = 0; mode < modal_numbers.size(); ++mode) {
     const Real steps_in_cut = time_cut / (dx * modal_numbers[mode]);
-    // Upstream converts this quotient to UInt, undefined for a NaN, an
-    // infinity, 2^32 or more, or -1 or less
+    // A NaN, an infinity or a quotient outside (-1, 2^32) cannot be
+    // converted to UInt
     if (!std::isfinite(steps_in_cut) || (steps_in_cut < 0)) {
       std::stringstream err;
       err << "The kernel cut-off time " << time_cut << " gives " << steps_in_cut
           << " time steps of history: this must be a finite non-negative number" << std::endl;
       cRacklet::error(err);
     }
-    // Upstream's min(nb_time_steps, (UInt)steps_in_cut - 1), where the
-    // subtraction wraps to UINT_MAX below one step, bounded before the narrowing
+    // min(nb_time_steps, (UInt)steps_in_cut - 1) of SpectralConvolutionManager::init,
+    // where the subtraction wraps to UINT_MAX below one step, bounded before
+    // the narrowing
     lengths[mode] = nb_time_steps;
     if (steps_in_cut >= 1) {
       const Real steps_kept = std::floor(steps_in_cut) - 1;
       if (steps_kept < (Real)nb_time_steps)
         lengths[mode] = (UInt)steps_kept;
     }
-    // Upstream divides by zero for a length of 0 and allocates 2^32 entries
-    // per mode for UINT_MAX
+    // A length of 0 would divide by zero and UINT_MAX would allocate 2^32
+    // entries per mode
     if ((lengths[mode] == 0) || (lengths[mode] == std::numeric_limits<UInt>::max())) {
       std::stringstream err;
       err << "The kernel cut-off time " << time_cut << " keeps "
@@ -790,7 +795,8 @@ void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & 
   else
     forEachModeEvenly(engines, 2 * nb_convolutions * B, push_mode);
 
-  // Only the sweep reads the flags, and it sums samples of earlier pushes
+  // The flags take the samples of this push only now: the sweep reads them at
+  // a later block start, and it sums only samples pushed before it
   for (auto * engine : engines) {
     engine->updateZeroInputs();
     ++engine->nb_pushes;
@@ -863,12 +869,14 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   // Lane l weights sample block_start-back with kernel index l+1+back, at most
   // N-1, which holds for every lane while back < N-B. After a restart at push
   // p = block_start+1+first_lane the ring holds the samples from p-N+1 on, and
-  // block_start-back >= p-N+1 for every sample read here.
+  // block_start-back >= p-N+1 for every sample read here: this part may fill
+  // every lane, and those before first_lane are cleared below.
   const UInt nb_common = (N > B) ? std::min(block_start, N - B) : 0;
   modalConvolutionSweep(ring, N, newest, nb_common, rows.k, c, s, input_zero, sums);
 
   // The remaining samples (at most B-1), for the lanes first_lane <= l <= N-2-back
-  // only, which still read samples from p-N+1 on, each lane in order
+  // only, each lane in order. A lane before first_lane could read an entry
+  // that a newer sample of the restart file has overwritten.
   const UInt nb_past = std::min(block_start, N - 1);
   for (UInt back = nb_common; back < nb_past; ++back) {
     const UInt last_lane = std::min(B - 1, N - 2 - back);
@@ -917,6 +925,8 @@ void ModalConvolutionEngine::rebuildPendingSums() {
     return;
   }
 
+  // Called right after readRestart: the rings hold the samples of the
+  // current block, as the file does
   const BlockPosition last = lastPushPosition();
   const UInt h = last.lane;
   const UInt block_start = last.block_start;
@@ -928,8 +938,8 @@ void ModalConvolutionEngine::rebuildPendingSums() {
   // The sweep and the completion of lane h of the uninterrupted run, for the
   // lanes h..B-1, which read no sample older than nb_pushes-N+1
   forEachMode({this}, work, [block_start, h](ModalConvolutionEngine * e, UInt, UInt mode) {
-    // The file holds the samples of the current block in the ring. In a ring
-    // shorter than the block, entries i < h+1-N get newer samples, unread.
+    // In a ring shorter than the block, the entries i < h+1-N get newer
+    // samples, which are never read
     const UInt N = e->history_length[mode];
     for (UInt i = 0; i <= h; ++i)
       std::copy_n(e->historyOf(mode) + (Idx)entry_size * ((block_start + i) % N), entry_size,
@@ -1056,6 +1066,8 @@ ModalConvolutionEngine::RestartFileOutcome
 ModalConvolutionEngine::readRestartValues(std::ifstream & file, UInt nb_2d_modes,
                                           Real scaling_2d, Visit visit, UInt & step) const {
 
+  // On disk: [component][mode][real ring, imaginary ring] as doubles, then
+  // the number of pushes as a UInt
   const bool from_2d = (nb_2d_modes != 0);
   const UInt nb_modes_in_file = from_2d ? nb_2d_modes : getNbModes();
   std::vector<Real> batch;
@@ -1199,8 +1211,7 @@ void ModalConvolutionEngine::setToMirrorImageOf(const ModalConvolutionEngine & o
       (other.cos_angle != cos_angle) || (other.sin_angle != sin_angle))
     cRacklet::error("ModalConvolutionEngine: a mirror image needs the same modes and kernels");
 
-  // Each mode is copied by the thread that zeroed it in the constructor, so
-  // that memory pages stay near that thread
+  // On the threads, in the ranges in which the constructor zeroed the modes
   forEachMode(
       {this},
       [](const ModalConvolutionEngine * e, UInt mode) -> Idx { return e->history_length[mode]; },

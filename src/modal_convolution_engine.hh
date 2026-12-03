@@ -159,7 +159,8 @@ inline const Real * PreintegratedKernels::row(UInt kernel_id, UInt mode) const {
  * The in-plane displacement is taken along and across the wavevector,
  * uL = c*u1 + s*u3 and uT = -s*u1 + c*u3 with c = k/q and s = m/q, so that the
  * traction needs five convolutions (H11*uL, H12*uL, H12*u2, H22*u2, H33*uT)
- * instead of eight. The history stays Cartesian, as in upstream's restart files.
+ * instead of eight. The history stays Cartesian, as in the restart files of
+ * SpectralConvolutionManager::restart.
  *
  * Time is cut into blocks of B = block_length pushes. In the block that starts
  * after p0 pushes, lane r holds the partial sums of output y_{p0+1+r}, and (1)
@@ -171,15 +172,17 @@ inline const Real * PreintegratedKernels::row(UInt kernel_id, UInt mode) const {
  * block, in one pass over the history: the history is read once per B steps
  * instead of eight times per step. Lane completion adds the second part to
  * lane h at push p0+1+h. Only lags up to N-1 are summed. These are the terms
- * of (1) in another order, so results differ from upstream at roundoff level.
+ * of (1) in another order, so results differ from ConvolutionManager::convolute
+ * at roundoff level.
  *
- * Restart files hold the history in upstream's layout. Reading one at push
- * p0+1+h replays the sweep for lanes h..B-1, which need only samples still in
- * the history, and completes lane h: the same terms in the same order, so a
- * restarted run continues bitwise as the uninterrupted one. Each mode is
- * processed by one thread, so results do not depend on the thread count. On
- * Linux the large arrays ask for transparent huge pages, unless the
- * environment variable CRACKLET_HUGE_PAGES is 0.
+ * Restart files hold the history in the layout of
+ * SpectralConvolutionManager::restart. Reading one at push p0+1+h replays the
+ * sweep for lanes h..B-1, which need only samples still in the history, and
+ * completes lane h: the same terms in the same order, so a restarted run
+ * continues bitwise as the uninterrupted one. Each mode is processed by one
+ * thread, so results do not depend on the thread count. On Linux the large
+ * arrays ask for transparent huge pages, unless the environment variable
+ * CRACKLET_HUGE_PAGES is 0.
  */
 class ModalConvolutionEngine {
 
@@ -207,7 +210,7 @@ public:
 #else
   using HistoryValue = double;
 #endif
-  // Test hooks; the library only reads them.
+  // Switches the library reads but never sets.
   // Below this amount of work (roughly in multiply-adds) a phase runs serially
   static Idx parallel_work_threshold;
   // Skip the sweep passes of an input that has been exactly zero so far (see input_zero)
@@ -232,7 +235,7 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
   // History length of each mode, as SpectralConvolutionManager::init computes it, with
-  // nb_time_steps = 0 meaning unknown; stops on lengths upstream leaves undefined
+  // nb_time_steps = 0 meaning unknown; stops on lengths that init leaves undefined
   static std::vector<UInt> historyLengths(Real time_cut, UInt nb_time_steps, Real dx,
                                           const std::vector<Real> & modal_numbers);
   // Bytes allocated by an engine with these history lengths (kernel table not included)
@@ -255,17 +258,13 @@ public:
   // the partial sums. Returns the number of pushes.
   UInt readRestart(const std::string & filename, UInt nb_2d_modes = 0, Real scaling_2d = 1.);
 
-  /* The mirror image. With the same material on both sides, the bottom side
-     often moves as the mirror image of the top: u1 and u3 with the opposite
-     sign, u2 the same. An engine fed the mirror image of every sample of
-     another with the same kernel rows then computes the mirror image of every
-     convolution, bit for bit: round-to-nearest gives -x for negated operands,
-     with or without a fused multiply-add, and sums start at +0, so the signs
-     of exact zeros in the samples change nothing. This needs no product to
-     underflow or overflow: every nonzero sample within mirrored_sample_bounds
-     and every nonzero kernel entry within 2^-300 and 2^300 (c and s are 0 or
-     at least 2^-30). The histories, and the restart files, may then differ
-     only in the signs of zeros. SpectralModel keeps one engine while this holds. */
+  /* The mirror image: u1 and u3 negated, u2 the same. An engine fed the mirror
+     image of every sample of another, with the same kernel rows, computes the
+     mirror image of every convolution bit for bit (rounding is odd, sums start
+     at +0), unless a product overflows (NaN) or underflows (a fused multiply-add
+     can then leave -0 against +0). mirrored_sample_bounds rules this out, given
+     kernel entries within 2^-300 and 2^300 and c and s 0 or at least 2^-30.
+     SpectralModel keeps one engine for both sides while this holds. */
 
   // A displacement along the interface, or a convolution of uL or uT, of the mirror image
   static Real mirroredAlongInterface(Real value) { return (value == 0) ? value : -value; }
@@ -315,7 +314,8 @@ private:
   void completeLane(UInt mode, UInt block_start, UInt h);
   // Move the last min(B, N) samples of the block that ended at block_start into the ring
   void moveBlockToHistory(UInt mode, UInt block_start);
-  // Rebuild the partial sums of the current block from the history (after a restart)
+  // Rebuild the partial sums of the current block from the history; right
+  // after readRestart, while the rings hold the samples of the current block
   void rebuildPendingSums();
   // Where the last push stored its sample ({0, 0} before the first push)
   struct BlockPosition {
@@ -389,7 +389,9 @@ private:
   // terms, which the sweep skips; the tail of the sweep and lane completion
   // still add them.
   bool input_zero[nb_inputs] = {true, true, true};
-  // Inputs found nonzero by the threads during a push, turned into input_zero after it
+  // Inputs found nonzero by the threads during a push, turned into input_zero
+  // after it. Relaxed loads and stores suffice: the end of the parallel region
+  // orders the threads' stores before updateZeroInputs reads the flags.
   std::atomic<bool> input_nonzero[nb_inputs] = {false, false, false};
   // Kernel rows of each mode, looked up once
   std::vector<KernelRows> kernel_rows;
