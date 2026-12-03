@@ -5,8 +5,8 @@
 // threads, that finalizing the FFTs of one profile
 // leaves the plans of the others usable, that setting up a profile twice and
 // copying a profile are safe, that every FFT set-up is released exactly once,
-// and that two profiles can run their transforms at the same time from two
-// threads.
+// that two profiles can run their transforms at the same time from two
+// threads, and that a transform without an FFT set-up stops with a message.
 #include "crack_profile.hh"
 
 #include <gtest/gtest.h>
@@ -331,6 +331,19 @@ TEST(CrackProfileFFT, MovedFromProfileHasNoFFTs) {
     EXPECT_TRUE(sameBits(forward(moved, g, input), expected));
     moved.finalizeFFT();
   }
+}
+
+/* -------------------------------------------------------------------------- */
+// Every transform of a profile without an FFT set-up stops with a message,
+// before it touches the spectrum.
+TEST(CrackProfileFFT, TransformsBeforeInitFFTStopWithAMessage) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const Grid g = {64, 16};
+  CrackProfile profile({g.nex, g.nez}, nbPoints(g) * dim);
+  std::vector<Real> spectrum(2 * dim * nbModes(g));
+  EXPECT_DEATH(profile.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
+  EXPECT_DEATH(profile.backwardFFT(), "backwardFFT called before initFFT");
+  EXPECT_DEATH(profile.backwardFFT(spectrum.data(), dim), "backwardFFT called before initFFT");
 }
 
 /* -------------------------------------------------------------------------- */

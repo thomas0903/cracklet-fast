@@ -227,6 +227,9 @@ void CrackProfile::stridedFFT(Real * output, UInt dim){
 /* -------------------------------------------------------------------------- */
 void CrackProfile::backwardFFT(Real * input, UInt dim) {
 
+  if(data_fft==NULL)
+    cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
+
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
 
   memcpy(data_fft, input, sizeof(Real)*3*n_fft_per_dim*2);
