@@ -45,9 +45,6 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <algorithm>
-#if defined(_OPENMP)
-#include <omp.h>
-#endif
 /* -------------------------------------------------------------------------- */
 namespace {
 
@@ -72,6 +69,11 @@ using cRacklet::internal::useThreads;
 constexpr ThreadThreshold points_threshold = cRacklet::point_loop_threshold;
 // The transforms of both sides at the same time, one on each of two threads
 constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
+// Work of assembleTractionSpectrum per mode and side, about 50 floating-point
+// operations. computeStress compares the work of the traction spectra with
+// the work threshold of the convolution engine (in multiply-adds) to decide
+// whether they run on threads.
+constexpr Idx traction_work_per_mode = 50;
 
 // True when the FFTs of the top and bottom profiles (n_points points each)
 // should run at the same time, one on each of two threads. Only when each
@@ -787,11 +789,8 @@ void SpectralModel::computeStress() {
   // thread's share of the modes and leave the others as the last backward
   // FFT left them.
   auto computeSpectraOfThisThread = [&]() {
-    Idx thread = 0, nb_threads = 1;
-#if defined(_OPENMP)
-    thread = omp_get_thread_num();
-    nb_threads = omp_get_num_threads();
-#endif
+    const Idx thread = cRacklet::internal::threadNumber();
+    const Idx nb_threads = cRacklet::internal::teamSize();
     computeSpectra(nb_modes*thread/nb_threads, nb_modes*(thread+1)/nb_threads);
   };
 
@@ -850,13 +849,11 @@ void SpectralModel::computeStress() {
     return;
   }
 
-  // Parallel loop over the modes if the model is large enough (about 50
-  // operations per mode)
-  bool parallel_spectra =
-    2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
-#if defined(_OPENMP)
-  parallel_spectra = parallel_spectra && omp_get_max_threads() > 1;
-#endif
+  // Parallel loop over the modes if the spectra of the two sides are as much
+  // work as a phase of the convolution engine that runs on threads
+  const bool parallel_spectra =
+    2*nb_modes*traction_work_per_mode >= ModalConvolutionEngine::parallel_work_threshold
+    && cRacklet::internal::maxTeamSize() > 1;
   if (parallel_spectra) {
 #pragma omp parallel
     computeSpectraOfThisThread();
