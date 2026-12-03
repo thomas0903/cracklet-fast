@@ -47,7 +47,7 @@ constexpr cRacklet::ThreadThreshold viscoelastic_point_threshold = {512, 512, 0}
 
 /* -------------------------------------------------------------------------- */
 CohesiveLawViscoelastic::CohesiveLawViscoelastic()
-  :CohesiveLaw(), visco_formulation(nullptr), visco_type(FormulationType::linear){
+  :CohesiveLaw(), visco_formulation(nullptr){
   
   UInt total_n_ele = n_ele[0]*n_ele[1];
   
@@ -75,19 +75,16 @@ CohesiveLawViscoelastic::CohesiveLawViscoelastic()
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initLinearFormulation() {
   visco_formulation = std::make_shared<ViscoelasticFormulation>();
-  visco_type = FormulationType::linear;
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initQuadraticFormulation() {
   visco_formulation = std::make_shared<ViscoelasticQuadraticFormulation>();
-  visco_type = FormulationType::quadratic;
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initPowerLawFormulation() {
   visco_formulation = std::make_shared<ViscoelasticPowerLawFormulation>();
-  visco_type = FormulationType::power_law;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -168,8 +165,8 @@ void CohesiveLawViscoelastic::updateStrengthOfPoints(UInt begin, UInt end,
 	Real rate_nor = ((*velocities[0])[i*dim+1]-(*velocities[1])[i*dim+1]);
 	Real rate_shr = sqrt( ( (*velocities[0])[i*dim+0]-(*velocities[1])[i*dim+0])*( (*velocities[0])[i*dim+0]-(*velocities[1])[i*dim+0]) + ( (*velocities[0])[i*dim+2]-(*velocities[1])[i*dim+2]) * ( (*velocities[0])[i*dim+2]-(*velocities[1])[i*dim+2]));
 	
-	nor_strength[i] = viscoStrength(max_nor_strength[i] * (1-this->op_eq[i]),rate_nor,lim_velocity[i]);
-	shr_strength[i] = viscoStrength(max_shr_strength[i] * (1-this->op_eq[i]),rate_shr,lim_velocity[i]);;
+	nor_strength[i] = visco_formulation->getStrength(max_nor_strength[i] * (1-this->op_eq[i]),rate_nor,lim_velocity[i]);
+	shr_strength[i] = visco_formulation->getStrength(max_shr_strength[i] * (1-this->op_eq[i]),rate_shr,lim_velocity[i]);;
       }
     }
   }    
