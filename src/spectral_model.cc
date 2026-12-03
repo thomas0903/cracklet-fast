@@ -33,7 +33,6 @@
 #include "spectral_model.hh"
 #include "point_threads.hh"
 #include "modal_convolution_engine.hh"
-#include "preintegrated_kernels.hh"
 #include <vector>
 #include <fstream>
 #include <iostream>

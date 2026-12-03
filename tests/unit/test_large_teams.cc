@@ -17,7 +17,6 @@
 #include <gtest/gtest.h>
 #include "crack_profile.hh"
 #include "modal_convolution_engine.hh"
-#include "preintegrated_kernels.hh"
 #include <algorithm>
 #include <cmath>
 #include <complex>

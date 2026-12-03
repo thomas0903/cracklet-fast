@@ -15,7 +15,6 @@
 /* -------------------------------------------------------------------------- */
 #include <gtest/gtest.h>
 #include "modal_convolution_engine.hh"
-#include "preintegrated_kernels.hh"
 #include "spectral_model.hh"
 #include <algorithm>
 #include <cmath>

@@ -44,7 +44,6 @@ set(cRacklet_SRC
   interfacer.cc
   convolution_manager.cc
   spectral_convolution_manager.cc
-  preintegrated_kernels.cc
   modal_convolution_engine.cc
   cohesive_law.cc
   cohesive_law_viscoelastic.cc

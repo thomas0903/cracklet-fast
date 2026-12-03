@@ -6,7 +6,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include <gtest/gtest.h>
-#include "preintegrated_kernels.hh"
+#include "modal_convolution_engine.hh"
 #include "spectral_convolution_manager.hh"
 #include <gsl/gsl_sf_bessel.h>
 #include <algorithm>
