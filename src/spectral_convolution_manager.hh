@@ -29,6 +29,9 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 /* -------------------------------------------------------------------------- */
+#ifndef __SPECTRAL_CONVOLUTION_MANAGER__
+#define __SPECTRAL_CONVOLUTION_MANAGER__
+/* -------------------------------------------------------------------------- */
 #include <limits>
 #include "convolution_manager.hh"
 #include "ring_buffer.hh"
@@ -110,3 +113,4 @@ private:
   std::vector<KernelFunctor *> functors;
 };
 
+#endif /* __SPECTRAL_CONVOLUTION_MANAGER__ */

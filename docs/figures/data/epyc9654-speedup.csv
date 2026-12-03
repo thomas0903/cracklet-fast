@@ -1,0 +1,4 @@
+case,grid,steps,threads,binding,upstream_s,fork_s
+rough_surface_3d,1024x1024,600,16,none,626.5,55.52
+rough_surface_3d,1024x1024,600,32,none,548.02,45.02
+rough_surface_3d,1024x1024,600,64,close,596.21,50.7

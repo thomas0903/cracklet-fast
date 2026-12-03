@@ -82,10 +82,12 @@ void PointsDumper::writeStagedText() {
   const UInt nb_points = points.size();
   const UInt nb_fields = fields.size();
 
+  // The stream loop below and the buffered loop after it must print the same
+  // characters; test_data_dumper_output.cc checks that they do.
   if (!cRacklet::text_output::streamMatchesFormatValue(file)) {
     for (UInt p = 0; p < nb_points; ++p) {
       for (UInt f = 0; f < nb_fields; ++f) {
-	const Real * values = &staged_values[staged_offset[f]+p*staged_size[f]];
+	const Real * values = stagedValues(p, f);
 	for (UInt i = 0; i < staged_size[f]; ++i) {
 	  if (staged_is_integer[f])
 	    file << (UInt)(values[i]) << " ";
@@ -100,7 +102,7 @@ void PointsDumper::writeStagedText() {
   ChunkWriter writer(*this);
   for (UInt p = 0; p < nb_points; ++p) {
     for (UInt f = 0; f < nb_fields; ++f) {
-      const Real * values = &staged_values[staged_offset[f]+p*staged_size[f]];
+      const Real * values = stagedValues(p, f);
       for (UInt i = 0; i < staged_size[f]; ++i) {
 	char * position = writer.reserve(cRacklet::text_output::max_value_chars + 1);
 	if (staged_is_integer[f])
@@ -129,7 +131,7 @@ void PointsDumper::writeStagedBinary() {
     for (UInt f = 0; f < nb_fields; ++f) {
       const std::size_t field_bytes = staged_size[f]*sizeof(Real);
       char * position = writer.reserve(field_bytes);
-      std::memcpy(position, &staged_values[staged_offset[f]+p*staged_size[f]], field_bytes);
+      std::memcpy(position, stagedValues(p, f), field_bytes);
       writer.commit(position + field_bytes);
     }
   }

@@ -144,6 +144,7 @@ public:
 
 protected:
   // Output current state of registered data of type Bed
+  // (kept because it is part of upstream's API; dump() no longer calls it)
   template<class Bed>
   inline void dump();
   // Call action(data) where data is the registered field, typed as
@@ -201,7 +202,7 @@ protected:
   //Stride to move within data while dumping
   UInt stride;
 private:
-  //Storage of the ChunkWriter, allocated at the first dump
+  //Storage of the ChunkWriter, allocated by the first ChunkWriter
   std::vector<char> output_buffer;
 };
 
@@ -228,6 +229,8 @@ public:
   // Output current state of registered data
   void dump();
 
+  // Write the size values of point start of data, as text or as Real binary.
+  // Kept because they are part of upstream's API; dump() no longer calls them.
   template<class Bed>
   inline void dump_text(Bed & data, UInt size);
   template<class Bed>
@@ -238,6 +241,10 @@ private:
   // file: point after point, and for each point field after field
   void writeStagedText();
   void writeStagedBinary();
+  // The staged values of field f at the p-th point. For a field without
+  // values at the end of the list, this is the end of staged_values, an
+  // address that staged_values[] must not be used to form.
+  inline const Real * stagedValues(UInt p, UInt f) const;
   
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */

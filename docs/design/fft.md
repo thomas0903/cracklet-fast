@@ -31,6 +31,45 @@ well.
 
 Which method a profile uses depends on its grid size only.
 
+## Buffers
+
+A profile owns two buffers, and its plans are made on them. With
+`n_modes = nez * (nex/2+1)` modes per component:
+
+| buffer | size | layout | owner |
+|---|---|---|---|
+| values, `getValues()` | `nex * nez * dim` Reals | `{x, y, z}` for each point, rows of `nex` points | the profile |
+| spectrum, `getSpectrum()` | `3 * n_modes` complex values | `[component][mode][re, im]`, each component starting with its mean (mode 0) | the profile, from `initFFT` to `finalizeFFT` or its destructor |
+| output of `stridedFFT(output, dim)` | `dim * (n_modes - 1)` complex values | as the spectrum, without the means | the caller |
+| input of `backwardFFT(input, dim)` | `3 * n_modes` complex values | as the spectrum, with the means set by the caller | the caller |
+
+`initFFT` allocates the spectrum for three components whatever `dim`, and
+the plans transform the first `dim` of them only. `backwardFFT(input, dim)`
+always copies three components; it does not use `dim`. After `stridedFFT`,
+`getSpectrum()` holds the spectrum of the `dim` components given to
+`initFFT`, means included; the forward transform never writes the other
+components of the buffer.
+
+`SpectralModel` uses both directions. The forward transform of the
+displacements goes through `stridedFFT` into the model's own arrays, which
+hold the modes from 1 on, the ones the convolutions use. For the backward
+transform the model writes the traction spectra straight into
+`getSpectrum()` of the stress profiles, sets the mean of each component to
+zero and calls `backwardFFT()`. Upstream filled a buffer of its own, set the
+means to zero there and passed it to `backwardFFT(input, dim)`.
+
+The plan for the whole grid keeps the addresses of both buffers, and the
+plans for blocks run on other blocks of the same buffers (see the next
+section). Values written in place keep the plans valid. Resizing the values
+through `getValues()` or `SetGridSize` may move them to new storage, and
+then the profile needs new plans: call `initFFT` again.
+
+A copy of a profile gets the values and the shape, without an FFT set-up.
+Moving a profile moves the storage of its values with it, so the plans move
+too and stay valid; the moved-from profile has no set-up left. Assigning to
+a profile releases its own set-up first, and the destructor releases what
+is left.
+
 ## Alignment
 
 A plan made on one block runs on the other blocks of its component through
@@ -118,7 +157,7 @@ sleep (256x64 on 16 threads with `OMP_WAIT_POLICY=passive`: 1.75 ms against
 0.61 ms). With the default wait policy it would win there (0.24 ms against
 0.62 ms on 16 threads). Since #23 the library reads the wait policy from the
 environment, but only to decide which thread computes which interface point
-(see [../compatibility.md](../compatibility.md#environment-variables-and-run-time-settings)). The FFT method is another matter: on some grids
+(see [threading.md](threading.md#idle-threads-that-sleep)). The FFT method is another matter: on some grids
 the two methods give different bits, so a method that followed the wait
 policy would make results depend on the environment. Those grids keep the
 plan for the whole grid.
@@ -147,4 +186,15 @@ on: all available threads for rows then columns (at most one per 2^12
 points), 1 for the plan for the whole grid. A transform started inside a
 parallel region runs on the calling thread and gives the same bits, so
 transforming the top and bottom fields side by side pays only for profiles
-whose `getFFTThreads()` is 1.
+whose `getFFTThreads()` is 1. When the two sides run side by side, and how the other
+stages of the time step use threads, is in [threading.md](threading.md).
+
+The number is fixed when `initFFT` runs, from `omp_get_max_threads()` at that
+moment, and `SpectralModel::initModel` calls `initFFT`. A program that raises
+the number of threads after building the model, with `omp_set_num_threads`,
+keeps the old number for the transforms of planes of 2^16 points or more:
+if it had one thread at `initModel`, each of these transforms runs on one
+thread, and the two sides can then run side by side on two threads. A lower
+number takes effect, since each transform runs in a parallel region of the
+current team. The results are the same in every case. To use all the threads
+for the FFTs, set their number before `initModel`.

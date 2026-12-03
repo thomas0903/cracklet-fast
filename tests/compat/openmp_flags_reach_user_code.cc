@@ -3,13 +3,14 @@
  *
  * @brief  Records a known difference with upstream cRacklet 64520a3
  *
- * Since PR #5, a target that links cRacklet built with OpenMP is compiled with
- * the OpenMP flags, so _OPENMP is defined in user code and OpenMP pragmas take
- * effect. Upstream passed -fopenmp to the linker only. As a consequence the
- * unchanged upstream examples/003_3d_asperity/single_asp_3d.cc (commit
+ * cRacklet built with OpenMP links OpenMP publicly, so a target that links
+ * cRacklet is compiled with the OpenMP flags: _OPENMP is defined in user code
+ * and OpenMP pragmas take effect. Upstream passed -fopenmp to the linker only.
+ * As a consequence the unchanged upstream
+ * examples/003_3d_asperity/single_asp_3d.cc (commit
  * 64520a3cec59c8c3db0bd5d5636395d969005c71) no longer compiles: it uses an
  * undeclared variable in code under `#if defined (_OPENMP)`. See
- * docs/compatibility.md.
+ * docs/compatibility.md#the-source-incompatibility-openmp-flags-reach-user-code.
  *
  * The test compat_openmp_flags_reach_user_code compiles this file in OpenMP
  * builds. It fails when the flags stop reaching user code; the difference is
