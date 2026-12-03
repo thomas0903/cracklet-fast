@@ -8,8 +8,8 @@
 #   estimate      print the expected run time, memory and core-hours of both jobs
 #   submit-check  submit the check below as a short SLURM job
 #   submit        submit the full job (build, check, then the measurements)
-#   pack          put the report, logs and results (without field dumps) into
-#                 one archive to send back
+#   pack          put the report, logs, results (without field dumps) and the
+#                 scheduler's view of the jobs into one archive to send back
 #   build         build both codes here and now, from scratch
 #   check         here and now: build if needed, tools, a smoke run of both
 #                 codes and their field comparison
@@ -43,13 +43,12 @@
 # SLURM account (sbatch --account) to charge. The scheduler takes a job
 # without it and charges your default account; set it to choose.
 : "${ACCOUNT:=}"
-# Wall time limit of the full job (HH:MM:SS or D-HH:MM:SS). submit compares it
-# with the estimate (bench_node.sh estimate) and refuses a limit that is too short.
+# Wall time limit of the full job (HH:MM:SS or D-HH:MM:SS). submit refuses a
+# limit below 1.5 times the estimate (bash bench_node.sh estimate).
 : "${TIME_LIMIT:=12:00:00}"
-# Memory per requested core (sbatch --mem-per-cpu, for example 6000M). Empty:
-# no memory option, so every core gets the partition's default, which on Jed
-# is also the largest amount a core may have. submit reads the default and the
-# limit from the scheduler before it submits anything.
+# Memory per requested core in MiB (sbatch --mem-per-cpu), for example 6000.
+# Empty: no memory option, so every core gets the partition's default, which
+# on Jed is also the most a core may have.
 : "${MEM_PER_CPU:=}"
 # 1: the full job asks for the whole node (sbatch --exclusive), so that no
 # other job shares its memory bandwidth and caches during the timings.
@@ -65,9 +64,15 @@
 : "${CMAKE_ARGS:=}"
 # Parallel build jobs; empty means one per usable core.
 : "${BUILD_JOBS:=}"
+# How much longer a run takes on the cluster's cores than on the reference
+# machine of the estimate (a 16-core AMD EPYC Milan). 1.3 is an assumption
+# from a 4-core Intel Ice Lake cloud machine, where upstream and the fork ran
+# up to 1.3 times longer. estimate replaces it with a measured value once a
+# job has timed upstream at 16 threads in this WORK_DIR.
+: "${CPU_FACTOR:=1.3}"
 # 1: submit even when a check before submission fails (memory or time limit
-# below the estimate, memory default unknown, a cracklet job already queued),
-# and let the job measure when it may use less memory than the estimate.
+# below what the estimate needs, a cracklet job already queued), and let the
+# job measure when it may use less memory than the estimate.
 : "${FORCE:=0}"
 # Commands put in front of builds, of timed runs and of untimed runs (field
 # dumps, smoke runs, comparisons). Empty on a cluster node that is yours
@@ -82,8 +87,9 @@
 : "${UPSTREAM_URL:=https://gitlab.com/cracklet/cracklet.git}"
 : "${UPSTREAM_COMMIT:=64520a3cec59c8c3db0bd5d5636395d969005c71}"
 : "${FORK_URL:=https://github.com/thomas0903/cracklet-fast.git}"
-# Branch, tag or commit of cracklet-fast; it must contain benchmarks/cases/mode2_*.cc.
-: "${FORK_COMMIT:=main}"
+# Tag, commit or branch of cracklet-fast; it must contain benchmarks/cases/mode2_*.cc.
+# The tag cluster-run-1 marks the commit this script was written for.
+: "${FORK_COMMIT:=cluster-run-1}"
 # Thread counts, one run each (OMP_NUM_THREADS); the job asks for the largest.
 : "${THREADS:=16 32 64}"
 # Benchmark cases (see benchmarks/README.md): the 3D production cases.
@@ -94,10 +100,12 @@
 : "${STEPS:=1000}"
 # Repetitions of every timed run.
 : "${REPS:=1}"
-# Variants, one row each in the report:
+# Variants, one row each in the report. Every timed run with N threads is
+# confined to the first N cores of the job, so that the variants differ only
+# in what they name:
 #   site         OMP_PROC_BIND and OMP_PLACES as the site sets them (as they
 #                were when this script started)
-#   bound        OMP_PROC_BIND=close OMP_PLACES=cores
+#   bound        OMP_PROC_BIND=close OMP_PLACES=cores: one thread per core
 #   interleave   bound, and memory interleaved over all NUMA nodes with
 #                numactl --interleave=all (skipped if numactl is missing)
 #   nohugepages  bound, with CRACKLET_HUGE_PAGES=0, which turns off the fork's
@@ -105,7 +113,7 @@
 # Each fork variant is compared with the upstream variant of the same binding.
 : "${UPSTREAM_VARIANTS:=site bound}"
 : "${FORK_VARIANTS:=site bound interleave nohugepages}"
-# Required speedup for the PASS line of each row (the project's goal is 10).
+# Speedup a row needs to meet the project's target (reported, not a failure).
 : "${MIN_SPEEDUP:=10}"
 # Seconds before a single run is killed.
 : "${RUN_TIMEOUT:=43200}"
@@ -115,6 +123,17 @@ set -uo pipefail
 MODE=${1:-}
 # This file. sbatch runs a copy of it, so submit passes the original path on.
 SCRIPT=${BENCH_NODE_SCRIPT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")}
+
+# Internal: run.py puts "bash bench_node.sh confine" in front of every timed
+# run. It runs the rest of the command line on the first OMP_NUM_THREADS
+# cores this process may use, the cores where bound threads go.
+if [ "$MODE" = confine ]; then
+  shift
+  cores=$(python3 -c 'import os, sys; c = sorted(os.sched_getaffinity(0)); print(",".join(map(str, c[:int(sys.argv[1])])))' \
+    "${OMP_NUM_THREADS:-1}") || exit 1
+  exec taskset -c "$cores" "$@"
+fi
+
 BASELINE=$WORK_DIR/baseline    # upstream clone and builds (build_baseline.sh layout)
 FORK=$WORK_DIR/fork            # cracklet-fast clone
 FORK_BUILD=$WORK_DIR/fork-build
@@ -125,10 +144,10 @@ FAILURES=$WORK_DIR/failures.txt  # every failure of every invocation, never empt
 NOTES=$WORK_DIR/notes.txt      # notes of the last invocation
 REPORT=$WORK_DIR/report.txt
 RESULTS=""                     # set by the job: one directory per fork commit, grid and core count
-BUILT_COMMIT=""                # set by the job: the fork commit its binaries were built from
 JOB_STATE=""                   # "complete" once the job has made every run
-STEP=""                        # what the job is doing, for the message when it is stopped
+STEP=""                        # what the job is doing, for the message when it stops
 CHILD=""                       # the long command the script is waiting for
+RUN_LOG="" RUN_LOG_OFFSET=0 RUN_LABEL=""  # the run.py log being written, see record_failed_runs
 # This invocation, as run.py's session name and as the tag of its failure lines.
 # Runs timed in different jobs or on different nodes never share a session.
 if [ -n "${SLURM_JOB_ID:-}" ]; then
@@ -142,9 +161,10 @@ SITE_BIND_SET=${OMP_PROC_BIND+1}; SITE_BIND=${OMP_PROC_BIND-}
 SITE_PLACES_SET=${OMP_PLACES+1}; SITE_PLACES=${OMP_PLACES-}
 
 say() { echo "[$(date '+%F %T')] $*" | tee -a "$LOGS/bench_node.log"; }
-# One line per failure, kept for the report; the job goes on. Failures during
-# the measurements are also kept in the results directory, so that a job that
-# continues it reports the failures of the jobs before it.
+# One line per failure (a crash, a missing run, an error, a stop), kept for the
+# report; the job goes on. Failures during the measurements are also kept in
+# the results directory, so that a job that continues it reports the failures
+# of the jobs before it.
 failed() {
   local line
   line="[$SESSION $MODE] $*"
@@ -157,27 +177,26 @@ die() { failed "$*"; JOB_STATE="stopped by an error"; exit 1; }
 note() { say "NOTE: $*"; echo "$*" >> "$NOTES"; }
 # run WRAPPER_VARIABLE_CONTENT CMD...: CMD behind the wrapper (word-split on purpose)
 run() { local wrapper=$1; shift; ${wrapper:+$wrapper} "$@"; }
-# run_long WRAPPER CMD...: like run, but in the background while the script
-# waits, so that a signal (time limit, scancel) is handled at once.
-run_long() { run "$@" & CHILD=$!; wait "$CHILD"; local status=$?; CHILD=""; return "$status"; }
-descendants() { local p; for p in $(pgrep -P "$1" 2> /dev/null); do echo "$p"; descendants "$p"; done; }
-# Stop a process and everything it started, parents first, so that run.py
-# ends before it can record the stopped case as a failed run.
-stop_tree() {
-  local pids
-  read -r -a pids <<< "$1 $(descendants "$1" | tr '\n' ' ')"
-  kill "${pids[@]}" 2> /dev/null
+# run_long LOG WRAPPER CMD...: CMD behind the wrapper, output appended to LOG,
+# in a process group of its own and in the background while the script waits,
+# so that a signal (time limit, scancel, Ctrl-C) is handled at once and stops
+# CMD with everything it started.
+run_long() {
+  local log=$1 wrapper=$2 status
+  shift 2
+  # shellcheck disable=SC2086  # the wrapper is word-split on purpose
+  setsid $wrapper "$@" >> "$log" 2>&1 &
+  CHILD=$!
+  wait "$CHILD"
+  status=$?
+  CHILD=""
+  return "$status"
 }
 max_threads() { local m=0 t; for t in $THREADS; do [ "$t" -gt "$m" ] && m=$t; done; echo "$m"; }
 comma() { echo "$*" | tr ' ' ','; }
 usable_cpus() { python3 -c 'import os; print(len(os.sched_getaffinity(0)))' 2> /dev/null || getconf _NPROCESSORS_ONLN; }
-# Memory size (7000M, 7G, 6800; SLURM's default unit is MiB) in MiB.
-to_mib() {
-  python3 -c 'import sys; v = sys.argv[1].upper().rstrip("B"); u = v[-1] if v[-1] in "KMGT" else "M"; print(round(float(v.rstrip("KMGT")) * {"K": 2**-10, "M": 1, "G": 2**10, "T": 2**20}[u]))' "$1"
-}
 
 setup_dirs() { mkdir -p "$WORK_DIR" "$LOGS" && touch "$FAILURES" "$NOTES"; }
-exec 3>&1 4>&2  # the script's own output, for the signal handlers
 
 # --------------------------------------------------------------------------
 # Modules
@@ -202,6 +221,7 @@ load_modules() {
     note "no module command here; using the compilers and libraries on PATH"
     return 0
   fi
+  STEP="loading modules"
   [ "$MODULE_PURGE" = 1 ] && module purge
   local entry m log
   for entry in $MODULES; do
@@ -213,6 +233,7 @@ load_modules() {
     fi
     say "module load $m"
   done
+  STEP=""
 }
 
 # --------------------------------------------------------------------------
@@ -224,14 +245,13 @@ active_jobs() {
   squeue -h -u "${USER:-$(id -un)}" -o "%i %j %T" 2> /dev/null | grep -E "^[^ ]+ cracklet-(check|job) "
 }
 
-# A per-core memory setting of the scheduler (DefMemPerCPU or MaxMemPerCPU)
-# for PARTITION in MiB, from the partition or else the cluster configuration.
-# Empty when it is not set or cannot be read.
-scheduler_mem_setting() {
+# The default memory per core of PARTITION in MiB (DefMemPerCPU), from the
+# partition or else the cluster configuration; empty when it cannot be read.
+default_mem_per_core() {
   local value
-  value=$(scontrol show partition "$PARTITION" 2> /dev/null | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1)
+  value=$(scontrol show partition "$PARTITION" 2> /dev/null | tr ' ' '\n' | sed -n 's/^DefMemPerCPU=//p' | head -1)
   case $value in ""|0|UNLIMITED)
-    value=$(scontrol show config 2> /dev/null | sed -n "s/^$1 *= *//p" | head -1) ;;
+    value=$(scontrol show config 2> /dev/null | sed -n 's/^DefMemPerCPU *= *//p' | head -1) ;;
   esac
   value=${value%M}
   case $value in ""|0|*[!0-9]*) ;; *) echo "$value" ;; esac
@@ -305,10 +325,10 @@ prepare() {
   if [ ! -d "$FORK/.git" ]; then
     git clone --quiet "$FORK_URL" "$FORK" || die "git clone $FORK_URL (no internet access here?)"
   fi
-  git -C "$FORK" fetch --quiet origin || failed "git fetch in $FORK"
+  git -C "$FORK" fetch --quiet --tags origin || failed "git fetch in $FORK"
   git -C "$FORK" checkout --quiet --detach "origin/$FORK_COMMIT" 2> /dev/null \
     || git -C "$FORK" checkout --quiet --detach "$FORK_COMMIT" || die "no commit $FORK_COMMIT in $FORK_URL"
-  say "cracklet-fast at $(git -C "$FORK" rev-parse HEAD)"
+  say "cracklet-fast $FORK_COMMIT is $(git -C "$FORK" rev-parse HEAD)"
   [ -f "$FORK/benchmarks/cases/mode2_rate_state.cc" ] || die "$FORK_COMMIT has no benchmarks/cases/mode2_rate_state.cc"
 
   say "fetching upstream $UPSTREAM_COMMIT from $UPSTREAM_URL"
@@ -371,10 +391,11 @@ build() {
   start=$(date +%s)
   STEP="building upstream"
   say "building upstream $UPSTREAM_COMMIT and the cases against it ($gen, $jobs jobs, log: $LOGS/build-upstream.log)"
+  : > "$LOGS/build-upstream.log"
   # build_baseline.sh passes -G Ninja itself when ninja is installed; otherwise
   # CMAKE_GENERATOR names the generator chosen here.
-  if ! UPSTREAM_URL=$UPSTREAM_URL CMAKE_ARGS=$CMAKE_ARGS CMAKE_GENERATOR=$gen run_long "$BUILD_WRAPPER" \
-      bash "$FORK/benchmarks/build_baseline.sh" "$BASELINE" "$jobs" > "$LOGS/build-upstream.log" 2>&1; then
+  if ! run_long "$LOGS/build-upstream.log" "$BUILD_WRAPPER" env UPSTREAM_URL="$UPSTREAM_URL" CMAKE_ARGS="$CMAKE_ARGS" \
+      CMAKE_GENERATOR="$gen" bash "$FORK/benchmarks/build_baseline.sh" "$BASELINE" "$jobs"; then
     if grep -q "FFTW_OPENMP_LIBRARY-NOTFOUND\|FFTW_OPENMP_LIBRARY.*NOTFOUND" "$LOGS/build-upstream.log"; then
       die "upstream needs FFTW's OpenMP library (libfftw3_omp), which CMake did not find: load the OpenMP build of FFTW (on Jed fftw/<version>-openmp, see module spider fftw) and run again"
     fi
@@ -386,10 +407,11 @@ build() {
   start=$(date +%s)
   STEP="building cracklet-fast"
   say "building cracklet-fast $(git -C "$FORK" rev-parse HEAD) with the benchmark cases ($gen, $jobs jobs, log: $LOGS/build-fork.log)"
-  { run "$BUILD_WRAPPER" cmake -S "$FORK" -B "$FORK_BUILD" -G "$gen" ${cmake_args[@]+"${cmake_args[@]}"} \
+  : > "$LOGS/build-fork.log"
+  { run_long "$LOGS/build-fork.log" "$BUILD_WRAPPER" cmake -S "$FORK" -B "$FORK_BUILD" -G "$gen" ${cmake_args[@]+"${cmake_args[@]}"} \
       -DCMAKE_BUILD_TYPE=Release -DCRACKLET_MULTI_THREADED=ON -DCRACKLET_BENCHMARKS=ON -DCRACKLET_EXAMPLES=OFF \
-      -DCRACKLET_TESTS=OFF -DCRACKLET_PYTHON_INTERFACE=OFF > "$LOGS/build-fork.log" 2>&1 &&
-    run_long "$BUILD_WRAPPER" cmake --build "$FORK_BUILD" -j "$jobs" >> "$LOGS/build-fork.log" 2>&1; } \
+      -DCRACKLET_TESTS=OFF -DCRACKLET_PYTHON_INTERFACE=OFF &&
+    run_long "$LOGS/build-fork.log" "$BUILD_WRAPPER" cmake --build "$FORK_BUILD" -j "$jobs"; } \
     || die "cracklet-fast build failed, see $LOGS/build-fork.log"
   say "cracklet-fast built in $(( $(date +%s) - start )) s"
   build_inputs > "$BUILD_STAMP"
@@ -406,66 +428,96 @@ ensure_builds() {
   fi
 }
 
-# Stop when the fork's clone no longer holds the commit its binaries were built
-# from (prepare ran during the job): run.py would record the wrong commit.
-require_built_commit() {
-  [ "$(git -C "$FORK" rev-parse HEAD)" = "$(built_fork_commit)" ] \
-    || die "the cracklet-fast clone moved to $(git -C "$FORK" rev-parse HEAD) after the build from $(built_fork_commit); the results would carry the wrong commit. Run the job again"
-}
-
 # --------------------------------------------------------------------------
-# Memory per grid point and time per grid point and step, measured with
-# benchmarks/run.py on a 16-core AMD EPYC Milan (GCC 13.3), see README.md.
-# estimate                       print the estimate for both jobs
-# estimate MEM_GIB [HOURS [CORES]]  also exit 3 if the runs need more than
-#                                MEM_GIB, 4 if the job needs more than HOURS
-#                                (CORES: cores billed, for the cost line)
+# estimate                         print the estimate for both jobs
+# estimate MEM_GIB [HOURS [CORES]] also exit 3 if the runs need more than
+#                                  MEM_GIB, 4 if HOURS is less than 1.5 times
+#                                  the estimated wall time (CORES: cores
+#                                  billed, for the cost line)
 estimate() {
   python3 - "$NX" "$NZ" "$STEPS" "$CASES" "$THREADS" "$UPSTREAM_VARIANTS" "$FORK_VARIANTS" "$REPS" \
-    "$CHECK_CPUS" "$CHECK_QOS" "$CHECK_TIME" "$TIME_LIMIT" "$(limit_hours "$TIME_LIMIT")" "$@" << 'EOF'
-import sys
+    "$CHECK_CPUS" "$CHECK_QOS" "$CHECK_TIME" "$TIME_LIMIT" "$(limit_hours "$TIME_LIMIT")" "$CPU_FACTOR" \
+    "$WORK_DIR/results" "$@" << 'EOF'
+import json, sys
+from pathlib import Path
 nx, nz, steps = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 cases, threads = sys.argv[4].split(), sys.argv[5].split()
 up_variants, fork_variants, reps = sys.argv[6].split(), sys.argv[7].split(), int(sys.argv[8])
-check_cpus, check_qos, check_time, time_limit, limit_h = sys.argv[9:14]
-limit_h = float(limit_h)
-mem_limit = float(sys.argv[14]) if len(sys.argv) > 14 and sys.argv[14] else None
-hours_limit = float(sys.argv[15]) if len(sys.argv) > 15 and sys.argv[15] else None
-billed = int(sys.argv[16]) if len(sys.argv) > 16 and sys.argv[16] else None
-# per case: peak RSS in KiB per grid point (upstream, cracklet-fast), and
-# microseconds per grid point and step with full histories at 16 threads
-# (upstream, cracklet-fast)
-MEASURED = {
-    "mode2_slip_weakening_3d": (22.1, 16.5, 1.13, 0.077),
-    "mode2_rate_state_3d": (22.1, 16.5, 1.27, 0.081),
-}
-points = nx * nz
-# Mean convolution cost relative to full histories over the run (tcut 100,
-# beta 0.2; about 1 - 80/t at step t, independent of the grid).
-fill = sum(t / 318 if t < 159 else 1 - 79.6 / t for t in range(1, steps + 1)) / steps
-# timed runs plus one field dump run per code and case
-up_runs = len(threads) * len(up_variants) * reps + 1
+check_cpus, check_qos, check_time, time_limit = sys.argv[9:13]
+limit_h, cpu_factor, results = float(sys.argv[13]), float(sys.argv[14]), Path(sys.argv[15])
+extra = sys.argv[16:] + [""] * 3
+mem_limit = float(extra[0]) if extra[0] else None
+hours_limit = float(extra[1]) if extra[1] else None
+billed = int(extra[2]) if extra[2] else None
+TIME_MARGIN = 1.5  # the time limit must be this many times the estimate
+MEMORY_MARGIN = 1.1
+
+def fill_sum(n):
+    """Sum over the steps of how full the convolution histories are (tcut 100,
+    beta 0.2: about 1 - 80/t at step t, independent of the grid)."""
+    return sum(t / 318 if t < 159 else 1 - 79.6 / t for t in range(1, n + 1))
+
+# Whole-run seconds at 16 threads on the reference machine (16-core AMD EPYC
+# Milan, GCC 13.3), from the rows in docs/benchmark-tables.md. Upstream: per
+# grid point, C0 per step plus C1 per step weighted by how full the histories
+# are; this fits the six 16-thread rows (256x256 1000 steps, 512x512 500,
+# 1024x1024 400) within 0.4%. cracklet-fast: per point and step, the largest
+# value of its 16-thread rows; its cost per point grows with the grid, which
+# the two-term form cannot follow, so this overestimates its rows by up to 40%.
+UPSTREAM = {"mode2_slip_weakening_3d": (0.7299e-6, 0.4456e-6), "mode2_rate_state_3d": (0.9000e-6, 0.2980e-6)}
+FORK = {"mode2_slip_weakening_3d": 0.0615e-6, "mode2_rate_state_3d": 0.0730e-6}
+# Peak RSS in KiB per grid point (upstream, cracklet-fast), measured at 256x256 to 1024x1024.
+MEMORY = {"mode2_slip_weakening_3d": (22.1, 16.5), "mode2_rate_state_3d": (22.1, 16.5)}
+
+def reference_s(code, case, nx, nz, n):
+    if code == "upstream":
+        c0, c1 = UPSTREAM[case]
+        return nx * nz * (c0 * n + c1 * fill_sum(n))
+    return nx * nz * n * FORK[case]
+
+# Calibration: upstream rows at 16 threads timed by earlier jobs in this
+# WORK_DIR (256x256 or larger) give this machine's factor; the largest wins.
+ratios = []
+for path in sorted(results.glob("*/upstream-*/results.json")):
+    try:
+        summary = json.loads(path.read_text()).get("summary", [])
+    except (OSError, ValueError):
+        continue
+    for s in summary:
+        if s.get("threads") == 16 and s.get("wall_median_s") and s["case"] in UPSTREAM and s["nx"] * s["nz"] >= 65536:
+            ratios.append((s["wall_median_s"] / reference_s("upstream", s["case"], s["nx"], s["nz"], s["steps"]),
+                           f"{path.parent.parent.name}/{path.parent.name}"))
+if ratios:
+    factor, where = max(ratios)
+    print(f"calibrated on {len(ratios)} upstream row(s) at 16 threads timed here: runs take {factor:.2f} times "
+          f"as long as on the reference machine (largest ratio, in results/{where})")
+else:
+    factor = cpu_factor
+    print(f"no upstream run at 16 threads timed here yet: assuming runs take {factor:.2f} times as long as on "
+          f"the reference machine (CPU_FACTOR)")
+
+up_runs = len(threads) * len(up_variants) * reps + 1  # timed runs plus one field dump run
 fork_runs = len(threads) * len(fork_variants) * reps + 1
-print(f"grid {nx}x{nz} ({points} points), {steps} steps, convolution histories {fill:.0%} full on average")
+print(f"grid {nx}x{nz}, {steps} steps")
 total, memory = 0.0, 0.0
 for c in cases:
-    if c not in MEASURED:
+    if c not in UPSTREAM:
         print(f"  {c}: no measurement to estimate from")
         continue
-    up_kib, fork_kib, up_us, fork_us = MEASURED[c]
-    up_s, fork_s = (points * steps * fill * us * 1e-6 for us in (up_us, fork_us))
-    memory = max(memory, points * max(up_kib, fork_kib) / 2**20)
-    print(f"  {c}: peak memory upstream {points * up_kib / 2**20:.1f} GiB, cracklet-fast "
-          f"{points * fork_kib / 2**20:.1f} GiB; one run at 16 threads on the reference machine: "
-          f"upstream {up_s / 3600:.2f} h, cracklet-fast {fork_s / 3600:.2f} h")
+    up_s, fork_s = (factor * reference_s(code, c, nx, nz, steps) for code in ("upstream", "fork"))
+    up_kib, fork_kib = MEMORY[c]
+    memory = max(memory, nx * nz * max(up_kib, fork_kib) / 2**20)
+    print(f"  {c}: peak memory upstream {nx * nz * up_kib / 2**20:.1f} GiB, cracklet-fast "
+          f"{nx * nz * fork_kib / 2**20:.1f} GiB; one run at 16 threads: upstream {up_s / 3600:.2f} h, "
+          f"cracklet-fast {fork_s / 3600:.2f} h")
     total += up_runs * up_s + fork_runs * fork_s
 hours = total / 3600 + 0.5  # plus about half an hour for the builds and the check
 print(f"check job (submit-check): {check_cpus} cores, QOS {check_qos}, time limit {check_time}; two builds and "
       f"a smoke run of a few seconds, a few minutes in all" + ("; the debug QOS is free on Jed" if check_qos == "debug" else ""))
-print(f"full job (submit): {up_runs} upstream and {fork_runs} cracklet-fast runs per case, about {hours:.1f} h "
-      f"with builds and check, time limit {time_limit} ({limit_h:.1f} h). This assumes every run takes as long "
-      f"as at 16 threads, which is close for upstream: it barely gets faster beyond 16 threads "
-      f"(benchmarks/results/many-threads-epyc9654.md)")
+print(f"full job (submit): {up_runs} upstream and {fork_runs} cracklet-fast runs per case, about {hours:.1f} h with "
+      f"builds and check, if runs at 32 and 64 threads take as long as at 16 (close for upstream, which barely "
+      f"gets faster beyond 16 threads); time limit {time_limit} ({limit_h:.1f} h), at least "
+      f"{TIME_MARGIN * hours:.1f} h needed ({TIME_MARGIN} x the estimate)")
 if billed:
     print(f"  cost: {billed} cores billed x {hours:.1f} h = about {billed * hours:.0f} core-hours; "
           f"at most {billed} x {limit_h:.1f} h = {billed * limit_h:.0f} core-hours if it runs until the time limit")
@@ -474,9 +526,9 @@ else:
           f"x {hours:.1f} h, at most x {limit_h:.1f} h")
 if mem_limit is not None:
     print(f"  memory: the largest run needs about {memory:.1f} GiB; the job may use {mem_limit:.1f} GiB")
-    if memory * 1.1 > mem_limit:
+    if memory * MEMORY_MARGIN > mem_limit:
         sys.exit(3)
-if hours_limit is not None and hours > hours_limit:
+if hours_limit is not None and hours_limit < TIME_MARGIN * hours:
     sys.exit(4)
 EOF
 }
@@ -497,27 +549,11 @@ EOF
 }
 
 # --------------------------------------------------------------------------
-cpu_level() {
-  # Whether the CPU has what the fork's AVX2 sweep needs.
-  local dir
-  dir=$(mktemp -d "$WORK_DIR/cpu.XXXXXX")
-  cat > "$dir/level.c" << 'EOF'
-#include <stdio.h>
-int main(void) {
-  __builtin_cpu_init();
-  if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) puts("AVX2 and FMA: the AVX2 version runs where it was built");
-  else puts("no AVX2: the baseline version runs");
-  return 0;
-}
-EOF
-  if ${CC:-cc} -O0 "$dir/level.c" -o "$dir/level" > /dev/null 2>&1; then "$dir/level"; else echo "unknown (could not compile the probe)"; fi
-  rm -rf "$dir"
-}
-
 check() {
   local ok=1 tool fc
+  STEP="checking tools"
   say "checking tools"
-  for tool in c++ cmake python3 git; do
+  for tool in c++ cmake python3 git setsid taskset; do
     command -v "$tool" > /dev/null || { failed "$tool not found"; ok=0; }
   done
   # Both CMake projects enable Fortran; CMake looks for these names, FC first.
@@ -544,9 +580,10 @@ check() {
   for side in upstream fork; do
     b=$BASELINE/bench-build
     [ "$side" = fork ] && b=$FORK_BUILD
-    run_long "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/run.py" --build "$b" --out "$CHECK_DIR/$side" \
-      --cases "$(comma "$CASES")" --grid 64,64,300 --threads "$t" --reps 1 --reps-top 1 --dump-threads all \
-      --label "$side" --session "$SESSION" --timeout 1800 > "$LOGS/check-$side.log" 2>&1 \
+    : > "$LOGS/check-$side.log"
+    run_long "$LOGS/check-$side.log" "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/run.py" --build "$b" \
+      --out "$CHECK_DIR/$side" --cases "$(comma "$CASES")" --grid 64,64,300 --threads "$t" --reps 1 --reps-top 1 \
+      --dump-threads all --label "$side" --session "$SESSION" --timeout 1800 \
       || die "smoke run of $side failed, see $LOGS/check-$side.log"
   done
   # A difference in the fields is reported but does not stop the job: the
@@ -563,7 +600,7 @@ check() {
   say "smoke comparison: $(cat "$CHECK_DIR/verdict.txt")"
   estimate | tee -a "$LOGS/bench_node.log"
   STEP=""
-  say "check passed"
+  say "check done"
 }
 
 # Stop before hours of runs that would be killed for lack of memory.
@@ -595,7 +632,7 @@ set_variant() {
   unset OMP_PROC_BIND OMP_PLACES CRACKLET_HUGE_PAGES
   [ -n "$SITE_BIND_SET" ] && export OMP_PROC_BIND=$SITE_BIND
   [ -n "$SITE_PLACES_SET" ] && export OMP_PLACES=$SITE_PLACES
-  VARIANT_PREFIX=$TIMING_WRAPPER
+  VARIANT_PREFIX="${TIMING_WRAPPER:+$TIMING_WRAPPER }bash $(printf %q "$SCRIPT") confine"
   case $1 in
     site) ;;
     bound) export OMP_PROC_BIND=close OMP_PLACES=cores ;;
@@ -605,7 +642,7 @@ set_variant() {
         return 1
       fi
       export OMP_PROC_BIND=close OMP_PLACES=cores
-      VARIANT_PREFIX="${TIMING_WRAPPER:+$TIMING_WRAPPER }numactl --interleave=all" ;;
+      VARIANT_PREFIX="$VARIANT_PREFIX numactl --interleave=all" ;;
     nohugepages) export OMP_PROC_BIND=close OMP_PLACES=cores CRACKLET_HUGE_PAGES=0 ;;
     *) failed "unknown variant $1 (use site, bound, interleave or nohugepages)"; return 1 ;;
   esac
@@ -621,13 +658,24 @@ upstream_reference() {
   esac
 }
 
+# One failure line for each run that run.py reported as failed in RUN_LOG
+# since RUN_LOG_OFFSET, so that the report keeps every crash even when a later
+# job makes the run again. Called after each variant and when a signal stops one.
+record_failed_runs() {
+  local line
+  [ -n "$RUN_LOG" ] || return 0
+  while IFS= read -r line; do
+    failed "$RUN_LABEL: $(echo "$line" | sed 's/^ *//; s/  */ /g') (log: $RUN_LOG)"
+  done < <(tail -c +$((RUN_LOG_OFFSET + 1)) "$RUN_LOG" 2> /dev/null | grep "FAILED rc=")
+  RUN_LOG=""
+}
+
 # measure_variant SIDE VARIANT DUMPS: time one code in one variant at every thread count.
 measure_variant() {
-  local side=$1 variant=$2 dumps=$3 b=$BASELINE/bench-build out log offset status line
+  local side=$1 variant=$2 dumps=$3 b=$BASELINE/bench-build out log new status last all earlier
   out=$RESULTS/$side-$variant
   [ "$side" = fork ] && b=$FORK_BUILD
   set_variant "$variant" || return 1
-  require_built_commit
   # A directory without results.json holds only the logs of a first run that
   # was stopped (time limit, scancel), and run.py cannot continue it.
   if [ -d "$out" ] && [ ! -f "$out/results.json" ]; then
@@ -635,34 +683,73 @@ measure_variant() {
     note "$out held only a stopped first run; moved aside, its runs are made again"
   fi
   log=$LOGS/run-$(basename "$RESULTS")-$side-$variant.log
-  offset=0
-  [ -f "$log" ] && offset=$(wc -c < "$log")
+  touch "$log"
+  RUN_LOG=$log RUN_LOG_OFFSET=$(wc -c < "$log") RUN_LABEL="$side, variant $variant"
   STEP="$side, variant $variant"
   say "$side, variant $variant: $(comma "$CASES") at ${NX}x${NZ}, $STEPS steps, threads $THREADS"
-  run_long "" python3 "$FORK/benchmarks/run.py" --build "$b" --out "$out" --resume \
+  run_long "$log" "" python3 "$FORK/benchmarks/run.py" --build "$b" --out "$out" --resume \
     --cases "$(comma "$CASES")" --grid "$NX,$NZ,$STEPS" --threads "$(comma "$THREADS")" \
     --reps "$REPS" --reps-top "$REPS" --dump-threads "$dumps" --label "$side $variant" --session "$SESSION" \
-    --timeout "$RUN_TIMEOUT" --exclusive-prefix "$VARIANT_PREFIX" --shared-prefix "$UNTIMED_WRAPPER" \
-    >> "$log" 2>&1
+    --timeout "$RUN_TIMEOUT" --exclusive-prefix "$VARIANT_PREFIX" --shared-prefix "$UNTIMED_WRAPPER"
   status=$?
   STEP=""
   set_variant site
-  if tail -c +$((offset + 1)) "$log" | grep -q "refusing to resume"; then
+  new=$(tail -c +$((RUN_LOG_OFFSET + 1)) "$log")
+  if echo "$new" | grep -q "refusing to resume"; then
     die "run.py refused to continue $out: the build or the machine changed since its first runs (see $log); delete that directory or use another WORK_DIR"
   fi
-  # One failure line per failed run, so that the report keeps every crash
-  # even when a later job repeats the run successfully.
-  while IFS= read -r line; do
-    failed "$side, variant $variant: $(echo "$line" | sed 's/^ *//; s/  */ /g') (log: $log)"
-  done < <(tail -c +$((offset + 1)) "$log" | grep "FAILED rc=")
-  if [ "$status" != 0 ] && ! tail -c +$((offset + 1)) "$log" | grep -q "FAILED rc="; then
+  record_failed_runs
+  # run.py also exits 1 when the only failed runs on record are from earlier
+  # jobs, which recorded them: its last line then ends with
+  # "N failed runs (N of them in earlier sessions)".
+  last=$(echo "$new" | tail -1)
+  all=$(echo "$last" | sed -n 's/.*, \([0-9]*\) failed runs.*/\1/p')
+  earlier=$(echo "$last" | sed -n 's/.*(\([0-9]*\) of them in earlier sessions).*/\1/p')
+  if [ "$status" != 0 ] && ! echo "$new" | grep -q "FAILED rc=" && { [ -z "$all" ] || [ "$all" != "$earlier" ]; }; then
     failed "run.py, $side variant $variant, exited with $status, see $log"
   fi
   report
 }
 
+# compare_variant VARIANT REF FIELDS: compare.py for one fork variant against
+# its upstream reference. Fields differing and missing runs are failures. Rows
+# below MIN_SPEEDUP, with a failed CPU time check, or with a failed repetition
+# (a crash, recorded as a failure by the job it happened in) are listed in the
+# report's section of rows, which reads them from the JSON.
+compare_variant() {
+  local variant=$1 ref=$2 fields=$3 what=(--timing-only) line
+  [ "$fields" = yes ] && what=()
+  run "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/compare.py" "$RESULTS/upstream-$ref" "$RESULTS/fork-$variant" \
+    "${what[@]}" --min-speedup "$MIN_SPEEDUP" --markdown "$RESULTS/compare-$variant.md" \
+    --json "$RESULTS/compare-$variant.json" > "$LOGS/compare-$variant.log" 2>&1
+  case $? in
+    0|1) ;;
+    *) failed "compare.py, fork $variant against upstream $ref could not compare, see $LOGS/compare-$variant.log"; return ;;
+  esac
+  while IFS= read -r line; do
+    failed "compare.py, fork $variant against upstream $ref: $line (see $RESULTS/compare-$variant.md)"
+  done < <(python3 - "$RESULTS/compare-$variant.json" << 'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+def listed_with_rows(problem):
+    """Speed verdicts, invalid timings, and the trace of a crash in the row (the
+    crash itself is a failure line, written from run.py's log by its job)."""
+    return (problem.startswith(("speedup ", "last-fifth speedup ")) or "CPU time check" in problem
+            or "failed repetition" in problem or "no successful repetition" in problem)
+for r in d.get("correctness") or []:
+    if not r.get("pass"):
+        bad = [f["field"] for f in r.get("fields", []) + r.get("observables", []) if not f.get("pass")]
+        print(f"{r['case']} {r['size']}: " + "; ".join(r.get("problems", []) + ([f"differs from upstream: {', '.join(bad)}"] if bad else [])))
+for r in d.get("timing") or []:
+    for p in r.get("problems", []):
+        if not listed_with_rows(p):
+            print(f"{r['case']} {r['size']}, {r['threads']} threads: {p}")
+EOF
+  )
+}
+
 measure() {
-  local variant ref done_up=" " up_dumps fork_dumps what
+  local variant ref done_up=" " up_dumps fork_dumps fields
   # Field dumps (one extra untimed run per code and case at the largest thread
   # count) only in the first variant of each code; variants do not change results.
   up_dumps=$(max_threads)
@@ -674,17 +761,10 @@ measure() {
       *) measure_variant upstream "$ref" "$up_dumps"; up_dumps=none; done_up="$done_up$ref " ;;
     esac
     measure_variant fork "$variant" "$fork_dumps" || continue
-    what=(--timing-only)
-    [ "$fork_dumps" != none ] && what=()
+    fields=no
+    [ "$fork_dumps" != none ] && fields=yes
     fork_dumps=none
-    run "$UNTIMED_WRAPPER" python3 "$FORK/benchmarks/compare.py" "$RESULTS/upstream-$ref" "$RESULTS/fork-$variant" \
-      "${what[@]}" --min-speedup "$MIN_SPEEDUP" --markdown "$RESULTS/compare-$variant.md" \
-      --json "$RESULTS/compare-$variant.json" > "$LOGS/compare-$variant.log" 2>&1
-    case $? in
-      0) ;;
-      1) failed "compare.py, fork $variant against upstream $ref: a row is below $MIN_SPEEDUP x or a check failed, see $RESULTS/compare-$variant.md" ;;
-      *) failed "compare.py, fork $variant against upstream $ref could not compare, see $LOGS/compare-$variant.log" ;;
-    esac
+    compare_variant "$variant" "$ref" "$fields"
   done
   # Upstream variants no fork variant asked for, for completeness.
   for variant in $UPSTREAM_VARIANTS; do
@@ -692,6 +772,9 @@ measure() {
   done
 }
 
+# --------------------------------------------------------------------------
+# Report
+# --------------------------------------------------------------------------
 # Which versions of the fork's convolution sweep the build has (the configure
 # step of cracklet-fast prints one line about it) and what the CPU offers.
 sweep_info() {
@@ -699,11 +782,15 @@ sweep_info() {
   line=$(grep -h "cRacklet: convolution sweep built for\|cRacklet: note: the AVX2 version" "$LOGS/build-fork.log" 2> /dev/null \
            | head -1 | sed 's/^-- //')
   echo "configure: ${line:-not reported (fork commit from before that line existed, or no build in this directory)}"
-  echo "CPU: $(cpu_level)"
+  if grep -qw avx2 /proc/cpuinfo 2> /dev/null && grep -qw fma /proc/cpuinfo; then
+    echo "CPU: AVX2 and FMA, so the AVX2 version runs where it was built"
+  else
+    echo "CPU: no AVX2 and FMA in /proc/cpuinfo, so the baseline version runs"
+  fi
 }
 
 # The cores this process may use, their NUMA nodes, and the nodes that the
-# first N of them (where OMP_PROC_BIND=close OMP_PLACES=cores puts N threads) cover.
+# first N of them (where each run with N threads is confined) cover.
 cores_and_nodes() {
   python3 - "$THREADS" << 'EOF'
 import os, sys
@@ -734,14 +821,14 @@ print(f"cores this job may use: {len(cpus)} ({ranges(cpus)}); {nodes(cpus)}")
 for n in sys.argv[1].split():
     n = int(n)
     if n <= len(cpus):
-        print(f"bound, {n} threads: cores {ranges(cpus[:n])}; {nodes(cpus[:n])}")
+        print(f"runs with {n} threads: cores {ranges(cpus[:n])}; {nodes(cpus[:n])}")
     else:
-        print(f"bound, {n} threads: more threads than cores ({len(cpus)})")
+        print(f"runs with {n} threads: more threads than cores ({len(cpus)})")
 EOF
 }
 
 report() {
-  local status now earlier="" n_now n_earlier built
+  local status now earlier="" n_now n_earlier built pairs="" v
   now=$(grep -F "[$SESSION " "$FAILURES" 2> /dev/null)
   [ -n "$RESULTS" ] && earlier=$(grep -vF "[$SESSION " "$RESULTS/failures.txt" 2> /dev/null)
   n_now=$(printf '%s' "$now" | grep -c .)
@@ -749,14 +836,15 @@ report() {
   case $JOB_STATE in
     complete) status="complete" ;;
     check) status="check only, no measurements" ;;
-    *) status="INCOMPLETE: ${JOB_STATE:-stopped before the end}; the table holds the runs made so far" ;;
+    *) status="INCOMPLETE: ${JOB_STATE:-stopped before the end}; the tables hold the runs made so far" ;;
   esac
-  [ "$n_now" -gt 0 ] && status="$status; $n_now failure(s) in this job"
-  [ "$n_earlier" -gt 0 ] && status="$status; $n_earlier failure(s) in earlier jobs on the same results"
-  built=${BUILT_COMMIT:-$(built_fork_commit)}
+  if [ "$n_now" -gt 0 ]; then status="$status; $n_now failure(s) in this job"; else status="$status; no failures"; fi
+  [ "$n_earlier" -gt 0 ] && status="$status; $n_earlier failure(s) recorded by earlier jobs on the same results"
+  built=$(built_fork_commit)
+  for v in $FORK_VARIANTS; do pairs="$pairs $v:$(upstream_reference "$v")"; done
   {
     echo "STATUS: $status"
-    echo "cRacklet upstream ($UPSTREAM_COMMIT) against cracklet-fast (binaries built from ${built:-nothing yet: no build})"
+    echo "cRacklet upstream $UPSTREAM_COMMIT against cracklet-fast $FORK_COMMIT, binaries built from ${built:-nothing yet: no build}"
     echo "written $(date -u '+%F %T UTC'), session $SESSION, results in ${RESULTS:-none}"
     echo "grid ${NX}x${NZ}, $STEPS steps, cases $CASES, threads $THREADS, $REPS repetition(s)"
     echo "variants: upstream $UPSTREAM_VARIANTS; cracklet-fast $FORK_VARIANTS"
@@ -779,28 +867,30 @@ report() {
     echo
     echo "== Compiler"; c++ --version 2> /dev/null | head -1
     echo "== CMake"; cmake --version 2> /dev/null | head -1; echo "generator: $(generator)"
-    echo "== Modules"; { type module > /dev/null 2>&1 && module list 2>&1; } || echo "none"
+    # In a subshell: a broken module command must not end the report.
+    echo "== Modules"; { type module > /dev/null 2>&1 && (module list) 2>&1; } || echo "none"
     echo "== Convolution sweep of cracklet-fast"; sweep_info
-    echo
-    echo "== Wall time in seconds (median over repetitions), set-up, time loop, last fifth of the steps, peak RSS"
-    echo "cpu/wall: CPU seconds per wall second, near the thread count when every thread had a core of its own;"
-    echo "!: run.py's CPU time check failed (far fewer CPU seconds than threads x wall time, or too many): not a valid timing"
-    echo "speedup: upstream with the same binding divided by cracklet-fast, whole run and last fifth"
     if [ -n "$RESULTS" ]; then
-      python3 - "$RESULTS" "$UPSTREAM_VARIANTS" "$FORK_VARIANTS" << 'EOF'
+      echo
+      python3 - "$RESULTS" "$UPSTREAM_VARIANTS" "$FORK_VARIANTS" "$pairs" "$MIN_SPEEDUP" << 'EOF'
 import json, sys
 from pathlib import Path
 results, up_variants, fork_variants = Path(sys.argv[1]), sys.argv[2].split(), sys.argv[3].split()
-def read(side, variant):
-    path = results / f"{side}-{variant}" / "results.json"
+ref = dict(p.split(":") for p in sys.argv[4].split())
+target = sys.argv[5]
+def read(name):
+    path = results / name
     return json.loads(path.read_text()) if path.exists() else {}
 def load(side, variant):
-    return {(s["case"], s["threads"]): s for s in read(side, variant).get("summary", [])}
+    return {(s["case"], s["threads"]): s for s in read(f"{side}-{variant}/results.json").get("summary", [])}
 def sessions(side, variant):
-    return [s.get("session") for s in read(side, variant).get("sessions", [])]
-def ref(variant):
-    want = "site" if variant == "site" else "bound"
-    return want if want in up_variants else up_variants[0]
+    return [s.get("session") for s in read(f"{side}-{variant}/results.json").get("sessions", [])]
+def label(side, variant):
+    return f"{'upstream' if side == 'upstream' else 'cracklet-fast'} {variant}"
+print("== Wall time in seconds (median over repetitions), set-up, time loop, last fifth of the steps, peak RSS")
+print("cpu/wall: CPU seconds per wall second, near the thread count when every thread had a core of its own;")
+print("!: run.py's CPU time check failed (far fewer CPU seconds than threads x wall time, or too many): not a valid timing")
+print("speedup: upstream with the same binding divided by cracklet-fast, whole run and last fifth")
 rows = [("upstream", v, load("upstream", v)) for v in up_variants] + [("fork", v, load("fork", v)) for v in fork_variants]
 for case, threads in sorted({k for _, _, d in rows for k in d}):
     print(f"\n{case}, {threads} threads")
@@ -808,51 +898,62 @@ for case, threads in sorted({k for _, _, d in rows for k in d}):
           f"{'cpu/wall':>9s} {'speedup':>7s} {'last 5th':>8s}")
     for side, variant, d in rows:
         s = d.get((case, threads))
-        name = f"{'upstream' if side == 'upstream' else 'cracklet-fast'} {variant}"
         if s is None:
-            print(f"  {name:26s} not run")
+            print(f"  {label(side, variant):26s} not run")
             continue
         if "wall_median_s" not in s:
-            print(f"  {name:26s} failed")
+            print(f"  {label(side, variant):26s} failed")
             continue
         f = lambda x, w, p: f"{x:{w}.{p}f}" if x is not None else f"{'':{w}s}"
         flag = "!" if s.get("cpu_check_flags") else " "
-        line = (f"  {name:26s} {f(s.get('wall_median_s'), 8, 1)} {f(s.get('setup_s_median'), 7, 1)} "
+        line = (f"  {label(side, variant):26s} {f(s.get('wall_median_s'), 8, 1)} {f(s.get('setup_s_median'), 7, 1)} "
                 f"{f(s.get('solve_s_median'), 8, 1)} {f(s.get('tail_s_median'), 8, 1)} {s['max_rss_mib'] / 1024:7.2f} "
                 f"{f(s.get('cpu_per_wall_median'), 8, 1)}{flag}")
         if side == "fork":
-            u = load("upstream", ref(variant)).get((case, threads), {})
+            u = load("upstream", ref[variant]).get((case, threads), {})
             if "wall_median_s" in u:
                 line += f" {u['wall_median_s'] / s['wall_median_s']:7.2f}"
                 if u.get("tail_s_median") and s.get("tail_s_median"):
                     line += f" {u['tail_s_median'] / s['tail_s_median']:8.2f}"
         print(line)
+print(f"\n== Rows below the {target}x target, without a valid timing, or with a crashed run (listed under failures)")
+below = []
+for v in fork_variants:
+    for r in read(f"compare-{v}.json").get("timing") or []:
+        verdicts = [p for p in r.get("problems", [])
+                    if p.startswith(("speedup ", "last-fifth speedup ")) or "CPU time check" in p
+                    or "failed repetition" in p or "no successful repetition" in p]
+        if verdicts:
+            below.append(f"cracklet-fast {v} against upstream {ref[v]}, {r['case']}, {r['threads']} threads: {'; '.join(verdicts)}")
+print("\n".join(below) if below else "none")
+print("\n== Field comparison (cracklet-fast against upstream, same thread count)")
+verdicts = [f"compare-{v}.md: correctness {'PASS' if d.get('correctness_pass') else 'FAIL'}"
+            for v in fork_variants for d in [read(f"compare-{v}.json")] if d.get("correctness") is not None]
+print("\n".join(verdicts) if verdicts else "not available")
+print(f"full reports: {results}/compare-*.md")
 print("\n== Sessions: the jobs that made the runs of each row (slurm-job-<id>, or local-<start time>)")
 for side, variant, _ in rows:
     names = sessions(side, variant)
     if not names:
         continue
-    line = f"{'upstream' if side == 'upstream' else 'cracklet-fast'} {variant}: {', '.join(names)}"
-    if side == "fork" and sessions("upstream", ref(variant)) and not set(names) & set(sessions("upstream", ref(variant))):
-        line += f" (upstream {ref(variant)} was timed in other jobs, possibly on another node)"
+    line = f"{label(side, variant)}: {', '.join(names)}"
+    if side == "fork" and sessions("upstream", ref[variant]) and not set(names) & set(sessions("upstream", ref[variant])):
+        line += f" (upstream {ref[variant]} was timed in other jobs, possibly on another node)"
     print(line)
 EOF
-      echo
-      echo "== Field comparison (cracklet-fast against upstream, same thread count)"
-      grep -H "^Result:.*correctness" "$RESULTS"/compare-*.md 2> /dev/null | sed "s|^$RESULTS/||" || echo "not available"
-      echo "full reports: $RESULTS/compare-*.md"
     else
+      echo
       echo "(no measurements in this invocation)"
     fi
     echo
     echo "== Notes"
     if [ -s "$NOTES" ]; then cat "$NOTES"; else echo "none"; fi
     echo
-    echo "== Failures in this job"
+    echo "== Failures in this job (crashes, missing runs, errors, stops)"
     if [ -n "$now" ]; then echo "$now"; else echo "none"; fi
     if [ -n "$earlier" ]; then
       echo
-      echo "== Failures recorded by earlier jobs on the same results directory (this job made their failed runs again)"
+      echo "== Failures recorded by earlier jobs on the same results directory"
       echo "$earlier"
     fi
   } > "$REPORT.tmp" 2>&1
@@ -880,9 +981,10 @@ EOF
 }
 
 submit() { # submit MODE CPUS QOS TIME
-  local mode=$1 cpus=$2 qos=$3 time=$4 jobs max per_core mem_gib hours status what out id
+  local mode=$1 cpus=$2 qos=$3 time=$4 jobs per_core mem_gib="" status what out id
   command -v sbatch > /dev/null || die "sbatch not found: run 'bash $SCRIPT $mode' on the node instead"
   [ -d "$FORK/.git" ] && [ -d "$BASELINE/cracklet/.git" ] || die "no sources in $WORK_DIR: run 'bash $SCRIPT prepare' first"
+  case $MEM_PER_CPU in *[!0-9]*) die "MEM_PER_CPU=$MEM_PER_CPU: give a number of MiB, for example 6000, or leave it empty" ;; esac
   jobs=$(active_jobs)
   if [ -n "$jobs" ]; then
     if [ "$FORCE" = 1 ]; then
@@ -892,49 +994,36 @@ submit() { # submit MODE CPUS QOS TIME
     fi
   fi
 
-  # Memory: a request above the partition's limit per core is refused, so
-  # check it here, where the message can say what to change.
-  max=$(scheduler_mem_setting MaxMemPerCPU)
-  if [ -n "$MEM_PER_CPU" ] && [ -n "$max" ] && [ "$(to_mib "$MEM_PER_CPU")" -gt "$max" ]; then
-    die "MEM_PER_CPU=$MEM_PER_CPU is more than the $max MiB per core that partition $PARTITION allows; the scheduler would refuse the job. Leave MEM_PER_CPU empty (each core then gets the partition's default) or set it to at most ${max}M"
-  fi
-  if [ -n "$MEM_PER_CPU" ]; then per_core=$(to_mib "$MEM_PER_CPU"); else per_core=$(scheduler_mem_setting DefMemPerCPU); fi
-
   if [ "$mode" = job ]; then
-    hours=$(limit_hours "$time")
+    per_core=${MEM_PER_CPU:-$(default_mem_per_core)}
     if [ -n "$per_core" ]; then
       mem_gib=$(python3 -c "print($cpus * $per_core / 1024)")
     else
-      mem_gib=""
-      what="the scheduler does not say how much memory a core gets in partition $PARTITION (no DefMemPerCPU in 'scontrol show partition $PARTITION' or 'scontrol show config')"
-      if [ "$FORCE" = 1 ]; then
-        note "$what; submitting anyway because FORCE=1, and the job checks its memory when it starts"
-      else
-        die "$what: set MEM_PER_CPU to the memory per core your site documents (on Jed's standard nodes 7000M) and submit again"
-      fi
+      note "the scheduler does not show the default memory per core of partition $PARTITION; the job checks the memory it gets before measuring"
     fi
-    estimate "$mem_gib" "$hours" "$(billed_cores "$cpus")"
-    status=$?
-    if [ "$status" = 3 ] || [ "$status" = 4 ]; then
-      what="memory ($cpus cores x $per_core MiB)"
-      [ "$status" = 4 ] && what="time limit ($time)"
-      if [ "$FORCE" = 1 ]; then
-        note "the estimate exceeds the $what; submitting anyway because FORCE=1"
-      else
-        die "the estimate exceeds the $what: raise it, use a smaller grid or fewer steps, or set FORCE=1"
-      fi
-    elif [ "$status" != 0 ]; then
-      die "the estimate failed (exit $status)"
-    fi
+    estimate "$mem_gib" "$(limit_hours "$time")" "$(billed_cores "$cpus")" | tee -a "$LOGS/bench_node.log"
+    status=${PIPESTATUS[0]}
+    case $status in
+      0) ;;
+      3|4)
+        what="the memory of $cpus cores x $per_core MiB is less than 1.1 times what the largest run needs"
+        [ "$status" = 4 ] && what="the time limit $time is less than 1.5 times the estimated wall time, which leaves no room for slower cores than assumed; raise TIME_LIMIT to the value printed above"
+        if [ "$FORCE" = 1 ]; then
+          note "$what; submitting anyway because FORCE=1"
+        else
+          die "$what (or use a smaller grid, fewer steps, or FORCE=1)"
+        fi ;;
+      *) die "the estimate failed (exit $status), see above" ;;
+    esac
   fi
 
   # --signal: SIGUSR1 to this script 5 minutes before the time limit, so that
   # it can stop the running case and write the report before SLURM kills the job.
-  local args=(--job-name "cracklet-$mode" --nodes 1 --ntasks 1 --cpus-per-task "$cpus"
-              --partition "$PARTITION" --qos "$qos" --time "$time" --output "$LOGS/slurm-%j.out"
-              --export ALL --signal B:USR1@300)
-  [ -n "$MEM_PER_CPU" ] && args+=(--mem-per-cpu "$MEM_PER_CPU")
-  [ -n "$ACCOUNT" ] && args+=(--account "$ACCOUNT")
+  local args=(--job-name="cracklet-$mode" --nodes=1 --ntasks=1 --cpus-per-task="$cpus"
+              --partition="$PARTITION" --qos="$qos" --time="$time" --output="$LOGS/slurm-%j.out"
+              --export=ALL --signal=B:USR1@300)
+  [ -n "$MEM_PER_CPU" ] && args+=(--mem-per-cpu="$MEM_PER_CPU")
+  [ -n "$ACCOUNT" ] && args+=(--account="$ACCOUNT")
   [ "$mode" = job ] && [ "$EXCLUSIVE" = 1 ] && args+=(--exclusive)
 
   say "asking the scheduler whether it would accept: sbatch --test-only ${args[*]} $SCRIPT $mode"
@@ -944,10 +1033,10 @@ submit() { # submit MODE CPUS QOS TIME
   fi
   say "scheduler: $out"
 
-  # The job sees the settings of this shell (--export ALL).
-  export BENCH_NODE_SCRIPT=$SCRIPT WORK_DIR MODULES MODULE_PURGE CHECK_THREADS CMAKE_ARGS BUILD_JOBS UPSTREAM_URL UPSTREAM_COMMIT FORK_URL \
-    FORK_COMMIT THREADS CASES NX NZ STEPS REPS UPSTREAM_VARIANTS FORK_VARIANTS MIN_SPEEDUP RUN_TIMEOUT FORCE \
-    BUILD_WRAPPER TIMING_WRAPPER UNTIMED_WRAPPER
+  # The job sees the settings of this shell (--export=ALL).
+  export BENCH_NODE_SCRIPT=$SCRIPT WORK_DIR MODULES MODULE_PURGE CHECK_THREADS CMAKE_ARGS BUILD_JOBS UPSTREAM_URL \
+    UPSTREAM_COMMIT FORK_URL FORK_COMMIT THREADS CASES NX NZ STEPS REPS UPSTREAM_VARIANTS FORK_VARIANTS MIN_SPEEDUP \
+    RUN_TIMEOUT FORCE CPU_FACTOR BUILD_WRAPPER TIMING_WRAPPER UNTIMED_WRAPPER
   say "sbatch ${args[*]} $SCRIPT $mode"
   if ! out=$(sbatch "${args[@]}" "$SCRIPT" "$mode" 2>&1); then
     explain_refusal "$out" "$qos" | tee -a "$LOGS/bench_node.log"
@@ -955,7 +1044,7 @@ submit() { # submit MODE CPUS QOS TIME
   fi
   say "$out"
   id=$(echo "$out" | sed -n 's/.*Submitted batch job \([0-9][0-9]*\).*/\1/p')
-  cat << EOF
+  tee -a "$LOGS/bench_node.log" << EOF
 Submitted. While it waits or runs: squeue -u ${USER:-\$USER} (to stop it: scancel ${id:-<job id>})
 Its output: $LOGS/slurm-${id:-<job id>}.out
 When it has ended: $REPORT (first line STATUS), then bash $SCRIPT pack
@@ -964,30 +1053,51 @@ EOF
 
 # --------------------------------------------------------------------------
 # One archive with what to send back: the report, the failure record, logs,
-# result files and comparisons, without the field dumps (large and only
-# needed to compare again).
+# result files and comparisons without the field dumps (large, and only
+# needed to compare again), and the scheduler's view of the jobs.
 pack() {
-  local out items=() item
-  out=$WORK_DIR/cracklet-bench-$(date -u '+%Y%m%d-%H%M').tar.gz
+  local out items=() item ids f
+  ids=$( { for f in "$LOGS"/slurm-*.out; do [ -e "$f" ] && basename "$f" | tr -dc '0-9'; echo; done
+           cat "$FAILURES" "$WORK_DIR"/results/*/failures.txt 2> /dev/null | grep -o 'slurm-job-[0-9]*' | sed 's/slurm-job-//'
+         } | sort -un | paste -sd, -)
+  {
+    echo "== sacct -j ${ids:-none}"
+    [ -n "$ids" ] && sacct -j "$ids" --format=JobID,JobName,State,Elapsed,AllocCPUS,ReqMem,MaxRSS,ExitCode 2>&1
+    echo; echo "== scontrol show partition $PARTITION"; scontrol show partition "$PARTITION" 2>&1
+    echo; echo "== sinfo -s"; sinfo -s 2>&1
+  } > "$LOGS/cluster-info.txt"
   for item in report.txt failures.txt notes.txt build-stamp.txt logs check results; do
     [ -e "$WORK_DIR/$item" ] && items+=("$item")
   done
+  out=$WORK_DIR/cracklet-bench-$(date -u '+%Y%m%d-%H%M').tar.gz
   tar -C "$WORK_DIR" -czf "$out" --exclude=dumps --exclude=work "${items[@]}" || die "tar failed"
   say "wrote $out ($(du -h "$out" | cut -f1)); send this file back"
 }
 
 # --------------------------------------------------------------------------
-# A signal ends the script: stop the command it waits for, record why, and
-# write the report (the EXIT trap).
+# A signal ends the script: stop the command it waits for, record the runs
+# that failed before, record why it stopped, and write the report (EXIT trap).
 stopped() {
-  exec 1>&3 2>&4  # the signal may arrive while output goes to a run's log
-  [ -n "$CHILD" ] && stop_tree "$CHILD"
+  [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null
+  record_failed_runs
   JOB_STATE="$1${STEP:+ during $STEP}"
   failed "$JOB_STATE"
   exit "$2"
 }
 on_usr1() { stopped "stopped 5 minutes before the time limit; resubmit to continue (finished runs are kept)" 138; }
 on_term() { stopped "stopped by SIGTERM (scancel, or the time limit); resubmit to continue (finished runs are kept)" 143; }
+on_int() { stopped "interrupted (Ctrl-C); run again to continue (finished runs are kept)" 130; }
+# The EXIT trap: an exit the script did not decide on (an unset variable, a
+# command that killed the shell) is recorded too, then the report is written.
+on_exit() {
+  local status=$?
+  if [ "$JOB_STATE" = running ]; then
+    [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null
+    JOB_STATE="ended unexpectedly with exit status $status${STEP:+ during $STEP}"
+    failed "$JOB_STATE; see $LOGS/bench_node.log and the job's output file"
+  fi
+  report
+}
 
 case $MODE in
   prepare|estimate|build|check|job|submit-check|submit|pack) setup_dirs ;;
@@ -997,14 +1107,15 @@ case $MODE in prepare|build|check|job) : > "$NOTES" ;; esac
 case $MODE in
   prepare) prepare ;;
   estimate)
-    estimate "" "" "$(billed_cores "$(max_threads)")"
+    estimate "" "" "$(billed_cores "$(max_threads)")" || exit 1
     echo "the full job asks for $(max_threads) cores$([ "$EXCLUSIVE" = 1 ] && echo ", and the whole node (EXCLUSIVE=1)"), memory per core: ${MEM_PER_CPU:-the default of partition $PARTITION}" ;;
   build) load_modules; build ;;
   check|job)
     JOB_STATE=running
-    trap report EXIT
+    trap on_exit EXIT
     trap on_term TERM
     trap on_usr1 USR1
+    trap on_int INT
     report  # replaces any older report at once
     load_modules
     check
@@ -1012,10 +1123,9 @@ case $MODE in
       JOB_STATE=check
     else
       check_job_memory
-      BUILT_COMMIT=$(built_fork_commit)
       # One results directory per fork commit, grid and core count: a job with
       # the same settings continues it, a job with other settings starts afresh.
-      RESULTS=$WORK_DIR/results/${NX}x${NZ}_s${STEPS}_$(usable_cpus)cores_${BUILT_COMMIT:0:7}
+      RESULTS=$WORK_DIR/results/${NX}x${NZ}_s${STEPS}_$(usable_cpus)cores_$(built_fork_commit | cut -c1-7)
       mkdir -p "$RESULTS"
       touch "$RESULTS/failures.txt"
       say "results go to $RESULTS"
