@@ -63,7 +63,11 @@ def check_affinity(build):
         print("selftest_run: affinity skipped, fewer than 2 usable CPUs")
         return None
     threads = min(4, cpus)
-    env = dict(os.environ, OMP_PROC_BIND="close", OMP_PLACES="cores")
+    # Idle threads that sleep lower the CPU seconds per wall second this check
+    # measures, the more so on a loaded machine, so the case gets threads that
+    # spin. libgomp ignores OMP_WAIT_POLICY=active while GOMP_SPINCOUNT=0 is set.
+    env = dict(os.environ, OMP_PROC_BIND="close", OMP_PLACES="cores", OMP_WAIT_POLICY="active")
+    env.pop("GOMP_SPINCOUNT", None)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "res"
         cmd = [sys.executable, str(RUN_PY), "--build", build, "--out", str(out),
