@@ -44,9 +44,11 @@ A profile owns two buffers, and its plans are made on them. With
 | input of `backwardFFT(input, dim)` | `3 * n_modes` complex values | as the spectrum, with the means set by the caller | the caller |
 
 `initFFT` allocates the spectrum for three components whatever `dim`, and
-`backwardFFT(input, dim)` always copies three components; it does not use
-`dim`. `stridedFFT` leaves the full spectrum, means included, in
-`getSpectrum()`.
+the plans transform the first `dim` of them only. `backwardFFT(input, dim)`
+always copies three components; it does not use `dim`. After `stridedFFT`,
+`getSpectrum()` holds the spectrum of the `dim` components given to
+`initFFT`, means included; the forward transform never writes the other
+components of the buffer.
 
 `SpectralModel` uses both directions. The forward transform of the
 displacements goes through `stridedFFT` into the model's own arrays, which
