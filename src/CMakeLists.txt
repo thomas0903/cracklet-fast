@@ -109,6 +109,12 @@ if(CRACKLET_MULTI_THREADED)
   target_compile_definitions(cRacklet PUBLIC CRACKLET_USE_OPENMP)
 endif()
 
+if(CRACKLET_SINGLE_PRECISION_HISTORY)
+  # PUBLIC so that the unit tests, which include the engine's private header,
+  # see the same storage type as the library
+  target_compile_definitions(cRacklet PUBLIC CRACKLET_SINGLE_PRECISION_HISTORY)
+endif()
+
 #target_include_directories(cRacklet
 #  PUBLIC ${CRACKLET_INCLUDE_DIRS}
 #  )

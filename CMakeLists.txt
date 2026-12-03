@@ -132,6 +132,16 @@ if(CRACKLET_OPTIMIZE_FOR_HOST_CPU)
 endif()
 
 #===============================================================================
+# Storage of the convolution history
+#===============================================================================
+option(CRACKLET_SINGLE_PRECISION_HISTORY
+  "Store the displacement history of the convolutions in single precision. Halves the largest array of a run; results differ from the default build by about 1e-7 of the field scale."
+  OFF)
+if(CRACKLET_SINGLE_PRECISION_HISTORY)
+  message(STATUS "cRacklet: the convolution history is stored in single precision")
+endif()
+
+#===============================================================================
 # Python interface
 #===============================================================================
 option(CRACKLET_PYTHON_INTERFACE "Activate python binding" OFF)

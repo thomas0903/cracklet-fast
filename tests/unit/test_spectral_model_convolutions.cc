@@ -111,7 +111,12 @@ public:
     displacements[1].getValues() = displ_bot;
     for (UInt side = 0; side < 2; ++side) {
       displacements[side].stridedFFT(U[side].data(), 3);
-      managers[side]->storeFields(U[side].data());
+      // The history holds the samples rounded as the engine stores them
+      // (unchanged in the default build); the instantaneous term uses U
+      std::vector<Real> stored = U[side];
+      for (Real & value : stored)
+        value = ModalConvolutionEngine::HistoryValue(value);
+      managers[side]->storeFields(stored.data());
     }
   }
   // computeStress without the loads

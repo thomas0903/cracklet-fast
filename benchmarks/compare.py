@@ -11,7 +11,8 @@ count, same compiler, build type and OpenMP setting, same OpenMP environment
 and the same tier, and the cases of each set must have loaded the libcRacklet
 of their own build (not one from LD_LIBRARY_PATH). Otherwise compare.py
 refuses (exit 2) unless --allow-mismatch is given. The report notes
-differences in flags, libraries, machine settings and CRACKLET_* variables,
+differences in flags, libraries, machine settings, CRACKLET_* variables and
+the storage of the convolution history (CRACKLET_SINGLE_PRECISION_HISTORY),
 and says so when both sets loaded the same libcRacklet.
 
 Timing: per row, the speedup baseline/candidate of the median wall time and
@@ -118,7 +119,7 @@ def comparability(base, cand):
               ("build", "compiler_version"), ("build", "build_type"), ("build", "multi_threaded")]
     notes = [("machine", "memory_gib"), ("machine", "kernel"), ("machine", "os"),
              ("machine", "transparent_hugepages"), ("machine", "smt"),
-             ("build", "cxx_flags"), ("build", "libraries")]
+             ("build", "cxx_flags"), ("build", "libraries"), ("build", "single_precision_history")]
     for (section, key), out in [(c, refuse) for c in checks] + [(n, note) for n in notes]:
         a, b = base.get(section, {}).get(key), cand.get(section, {}).get(key)
         if a is not None and b is not None and a != b:

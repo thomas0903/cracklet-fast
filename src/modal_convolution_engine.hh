@@ -131,6 +131,8 @@ class PreintegratedKernels;
  *    docs/design/convolution-engine.md#known-limits.
  *  - The history ring of each mode: N entries of six values (u1, u2, u3,
  *    real and imaginary parts), sample j in entry (j-1) mod N, as upstream.
+ *    The values are HistoryValue: double, or float in a library built with
+ *    CRACKLET_SINGLE_PRECISION_HISTORY (docs/design/convolution-engine.md#single-precision-history).
  *  - The samples of the current block: for a mode longer than a block, in
  *    the block buffer, B entries per mode, laid out mode after mode. Every
  *    push writes the new sample there and lane completion reads the block's
@@ -184,6 +186,17 @@ public:
   static constexpr UInt lag_tile = 256;
   // A history entry: one sample (u1, u2, u3), real and imaginary parts
   static constexpr UInt entry_size = 6;
+  // Type of the stored samples (history rings and block buffer): double, or
+  // float in a library built with the CMake option
+  // CRACKLET_SINGLE_PRECISION_HISTORY, which halves the engine's largest
+  // arrays. A sample is rounded once, when it is pushed or read from a
+  // restart file, and has that value wherever it is read; every read converts
+  // it to double exactly, and all sums, kernels and outputs stay double.
+#if defined(CRACKLET_SINGLE_PRECISION_HISTORY)
+  using HistoryValue = float;
+#else
+  using HistoryValue = double;
+#endif
   // The three settings below are static so that tests can change them; the
   // library only reads them.
   // Below this amount of work (roughly in multiply-adds) a phase runs serially
@@ -248,7 +261,10 @@ public:
   // this assumes that the imported modes have the same history lengths in both
   // models (same dxmin, beta, cut-off and number of time steps); a different
   // length shifts the data, which is only detected when the file size differs.
-  // A file whose size does not match the model is rejected.
+  // A file whose size does not match the model is rejected. The file holds
+  // doubles in every build; a library storing the history in single precision
+  // writes its stored values, which convert to double exactly, and rounds
+  // each value it reads to HistoryValue.
   UInt readRestart(const std::string & filename, UInt nb_2d_modes = 0, Real scaling_2d = 1.);
 
 private:
@@ -259,8 +275,10 @@ private:
   const KernelRows & kernelRows(UInt mode) const { return kernel_rows[mode]; }
   // History ring of a mode: N entries of entry_size values, sample j (counted
   // from 1) in entry (j-1) mod N
-  inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
-  inline const Real * historyOf(UInt mode) const { return history.get() + history_offset[mode]; }
+  inline HistoryValue * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
+  inline const HistoryValue * historyOf(UInt mode) const {
+    return history.get() + history_offset[mode];
+  }
   // Partial sums of lane l of a mode, which hold the output of push
   // block_start+1+l: values_per_lane values, laid out [lane][mode][value]
   inline Real * laneOf(UInt mode, UInt l) {
@@ -274,8 +292,8 @@ private:
   }
   // Block buffer of a mode: B entries of entry_size values, sample
   // block_start+1+i in entry i
-  inline Real * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
-  inline const Real * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
+  inline HistoryValue * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
+  inline const HistoryValue * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
 
   // Phase of a push for one mode: block sweep if a block starts, store, in-block update
   void pushMode(UInt mode, const Real * spectrum);
@@ -352,7 +370,7 @@ private:
   // Position of the history of each mode in history
   std::vector<Idx> history_offset;
   // History ring of each mode: N entries of entry_size values, sample j in entry (j-1) mod N
-  std::unique_ptr<Real[]> history;
+  std::unique_ptr<HistoryValue[]> history;
   // Partial sums of the current block, laid out [lane][mode][real or imaginary
   // part of a convolution]: a push reads and writes one lane of every mode, so
   // the modes of a lane are adjacent
@@ -361,7 +379,7 @@ private:
   // block buffer (sample block_start+1+i in entry i). Pushes and lane completion
   // then walk through memory in order; the rings are only written at block starts.
   std::vector<Idx> block_offset;
-  std::unique_ptr<Real[]> block;
+  std::unique_ptr<HistoryValue[]> block;
   // False for an engine with fewer modes than min_modes_for_block_buffer
   bool use_block_buffer;
   // Inputs of the convolutions (uL, u2, uT) that have been exactly zero in
