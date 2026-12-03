@@ -51,9 +51,39 @@ By hand: one 4096x4096 run of 1000 steps takes about 16 times the `upstream boun
 
 The factor 16 is an extrapolation. Upstream's time per grid point stayed the same from 256x256 to 1024x1024, but no 4096x4096 run has been made: its working set of about 354 GiB spans the memory of both sockets, and the 64-thread run is assumed to take as long as a 16-thread one. Once the default job has measured the speed of a core, the factor 1.5 on the time limit covers this extrapolation and nothing else. One case per job means that if it is wrong, the time limit costs the runs of one case only.
 
+### Measuring another commit of the fork
+
+Draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62) (branch `memory-sparse-normal-history`) needs less memory in rate-and-state runs and may be a few percent slower in others. Two jobs measure it, after the default job has ended. Neither runs upstream (`UPSTREAM_VARIANTS=none`), which still builds and runs in the check, as the reference of the smoke fields. Each job gets a `WORK_DIR` of its own, and `submit` refuses while another job of this script is queued, so submit the second job after the first has ended.
+
+A, the speed: `main` (the tag) and the branch in one job on one node. `FORK2_COMMIT` builds the branch next to `FORK_COMMIT`, and the job times both in turn, one repetition at a time in alternating order, so that both see the same node in the same state:
+
+```sh
+export WORK_DIR=$SCRATCH/cracklet-bench-ab FORK2_COMMIT=memory-sparse-normal-history UPSTREAM_VARIANTS=none
+export FORK_VARIANTS=bound REPS=3 TIME_LIMIT=03:00:00
+bash bench_node.sh prepare
+ACCOUNT=<lab account> bash bench_node.sh submit-check   # report: both lines under == Check end in PASS
+ACCOUNT=<lab account> bash bench_node.sh submit
+```
+
+Both cases at 1024x1024, 16, 32 and 64 threads, 10 runs per case of each commit. The estimate is 1.5 h, about 109 core-hours on the whole node, 216 at most. In the report each case and thread count has a `cracklet-fast bound` row and a `second commit bound` row, and the speedup of the second is main's time divided by the branch's: below 1, the branch is slower. `compare-fork2-bound.md` in the results directory has the full comparison, and the field comparison says whether the branch gave the same fields. If the sessions section lists two jobs for a row, the job was stopped and resumed, perhaps on another node, and a difference of a few percent means little.
+
+B, the memory: the branch alone, rate and state, 4096x4096, 32 threads on a 32-core request with the default memory, 32 x 7000 MiB = 219 GiB. `FORK_KIB_PER_POINT=12.1` gives the estimate and the memory checks the branch's 12.1 KiB per grid point instead of 16.5:
+
+```sh
+export WORK_DIR=$SCRATCH/cracklet-bench-sparse FORK_COMMIT=memory-sparse-normal-history UPSTREAM_VARIANTS=none
+export FORK_VARIANTS=bound CASES=mode2_rate_state_3d NX=4096 NZ=4096 THREADS=32 EXCLUSIVE=0
+export FORK_KIB_PER_POINT=12.1 TIME_LIMIT=03:00:00
+bash bench_node.sh prepare
+ACCOUNT=<lab account> bash bench_node.sh submit
+```
+
+One run, a peak of 193.6 GiB by the estimate, 0.9 h, about 30 core-hours, 96 at most. The time limit is twice what `submit` requires, because the fork's time at 4096x4096 has never been measured and may be up to twice the estimate. The report's row gives the peak RSS, to read against "Memory this job may use", and the time loop, which divided by 1000 is the time per step; `sacct` in the archive of `pack` gives MaxRSS too. A new `WORK_DIR` holds no upstream timings, so `estimate` there assumes `CPU_FACTOR`; both time limits leave room for that.
+
+For the branch: B completes with its peak at least 5% under 219 GiB, and A shows slip weakening within about 2% of `main` at 32 and 64 threads, and rate and state the same or faster. Against it: slip weakening clearly slower at 32 or 64 threads, or B killed for lack of memory or with its peak close to the limit. Whether the time per step of B on 32 cores is worth it against `main` on 64 cores (the fork row of the 4096x4096 rate-and-state job above) is for you to judge.
+
 ## What it does
 
-- `prepare` clones cracklet-fast at `FORK_COMMIT` into `WORK_DIR/fork` and upstream at 64520a3 into `WORK_DIR/baseline/cracklet`, and prints the commit `FORK_COMMIT` resolved to. It needs internet access, which the Jed documentation shows only from login nodes, and builds nothing, because login nodes are shared. It refuses to run while a job of this script is queued or running, because the job builds and measures whatever the clone holds when it starts.
+- `prepare` clones cracklet-fast at `FORK_COMMIT` into `WORK_DIR/fork` (and at `FORK2_COMMIT` into `WORK_DIR/fork2`, if set) and upstream at 64520a3 into `WORK_DIR/baseline/cracklet`, and prints the commit `FORK_COMMIT` resolved to. It needs internet access, which the Jed documentation shows only from login nodes, and builds nothing, because login nodes are shared. It refuses to run while a job of this script is queued or running, because the job builds and measures whatever the clone holds when it starts.
 - `estimate` prints the memory one run needs, the expected wall time of the check job and of the full job, the time limit the full job needs, and the core-hours it is billed for (see [Run time, memory and cost](#run-time-memory-and-cost)). It needs nothing but Python.
 - `submit-check` and `submit` hand `check` and `job` to `sbatch` with the SLURM settings below; the script itself has no `#SBATCH` lines. The job runs a copy of the script that `submit` writes to `WORK_DIR/bench_node.sh`, so the downloaded file may be moved, replaced or deleted once the job is submitted. Before submitting anything they compare the job's memory and time limit with the estimate and ask the scheduler with `sbatch --test-only` whether it would accept the job. If either fails, nothing is submitted and the script says what to change (see [Memory and time limit](#memory-and-time-limit)). They refuse while another job of this script is queued or running, since two jobs in one `WORK_DIR` would overwrite each other's builds: submit the full job after the check job has ended. Their output goes to `logs/bench_node.log` too.
 - `build` loads the modules and builds, from scratch, upstream (Release, OpenMP, with `benchmarks/build_baseline.sh` from the fork) with the case programs against it, and cracklet-fast with the cases (`-DCRACKLET_BENCHMARKS=ON`, no examples, tests or Python module), with one build job per core it may use. Both builds use Ninja when it is installed and Unix Makefiles otherwise. It needs no network. After a successful build it writes `build-stamp.txt`: both commits, any local change in the fork's clone, the generator, `CMAKE_ARGS`, the paths and versions of CMake and the compilers, and the loaded modules. On the project's 16-core benchmark machine with 4 build jobs it took 14 s for upstream and 15 s for cracklet-fast.
@@ -91,7 +121,8 @@ Everything is written under `WORK_DIR`:
 | `notes.txt` | the notes of the last invocation |
 | `build-stamp.txt` | what the current builds were made from (see `build` above) |
 | `bench_node.sh` | the copy of the script that submitted jobs run |
-| `results/<grid>_s<steps>_<cores>cores_<fork commit>/` | one directory per grid, step count, core count and fork commit (the commit the binaries were built from): `<code>-<variant>/` with the `run.py` output (`results.json`, logs, field dumps), `compare-<variant>.md` and `.json`, the full `compare.py` reports, and `failures.txt`, the failures of every job that worked on this directory |
+| `fork2/`, `fork2-build/` | with `FORK2_COMMIT`: the clone and build of the second commit |
+| `results/<grid>_s<steps>_<cores>cores_<fork commit>/` | one directory per grid, step count, core count and fork commit (the commit the binaries were built from): `<code>-<variant>/` with the `run.py` output (`results.json`, logs, field dumps), `compare-<variant>.md` and `.json`, the full `compare.py` reports, and `failures.txt`, the failures of every job that worked on this directory. With `FORK2_COMMIT` the name ends in `_and_<second commit>`, the second commit's runs are in `fork2-<variant>/` and its comparisons with `FORK_COMMIT` in `compare-fork2-<variant>.md` and `.json` |
 | `check/` | the smoke runs of the check and their comparison |
 | `logs/` | build logs, module logs, run logs (appended to by every job), the script's own log including the output of `submit-check` and `submit`, `slurm-<job>.out`, and `cluster-info.txt` (written by `pack`) |
 | `baseline/`, `fork/`, `fork-build/` | the clones and builds |
@@ -134,11 +165,13 @@ Inside the job, the script reads the memory it may really use before the first m
 | `BUILD_WRAPPER`, `TIMING_WRAPPER`, `UNTIMED_WRAPPER` | empty | commands put in front of builds, timed runs and untimed runs, for shared machines (a lock, for example) |
 | `UPSTREAM_URL`, `UPSTREAM_COMMIT` | GitLab, `64520a3...` | upstream |
 | `FORK_URL`, `FORK_COMMIT` | GitHub, `cluster-run-1` | cracklet-fast; a tag, commit or branch that contains `benchmarks/cases/mode2_*.cc` |
+| `FORK2_COMMIT` | empty | a second commit of cracklet-fast, cloned into `fork2/`, built and timed in the same job as `FORK_COMMIT` and compared with it (see [Measuring another commit of the fork](#measuring-another-commit-of-the-fork)); needs `UPSTREAM_VARIANTS=none` |
 | `THREADS` | `16 32 64` | thread counts; the job asks for as many cores as the largest |
 | `CASES` | `mode2_slip_weakening_3d mode2_rate_state_3d` | cases to run |
 | `NX`, `NZ`, `STEPS` | `1024`, `1024`, `1000` | grid and number of time steps |
 | `REPS` | `1` | repetitions of each timed run |
-| `UPSTREAM_VARIANTS`, `FORK_VARIANTS` | `site bound`, `site bound interleave nohugepages` | the variants above |
+| `UPSTREAM_VARIANTS`, `FORK_VARIANTS` | `site bound`, `site bound interleave nohugepages` | the variants above; `UPSTREAM_VARIANTS=none` times cracklet-fast only (upstream still runs in the check); empty means the default |
+| `FORK_KIB_PER_POINT` | empty | peak memory of cracklet-fast in KiB per grid point, for the estimate and the memory checks, the largest of the commits measured; empty: 16.5, measured for both cases |
 | `MIN_SPEEDUP` | `10` | the target speedup; rows below it are listed in the report, not counted as failures |
 | `RUN_TIMEOUT` | `43200` | seconds before one run is killed |
 
@@ -244,6 +277,8 @@ Not documented, or documented two ways, with what the script does if the assumpt
 The script has never run under SLURM. On the project's Linux benchmark machine (one socket, one NUMA node, ninja and no make, no SLURM, no module command), restricted to 4 cores, at 64x64 with 1 and 2 threads, for real: `prepare` (including a `FORK_COMMIT` that does not exist), `estimate`, `build`, `check`, `job` with all four variants, `prepare` at another fork commit followed by `job` (both codes rebuilt, results directory and `run.py`'s recorded commit both name the new commit), a changed `CMAKE_ARGS` (rebuilt), Ctrl-C and SIGTERM during a job (stopped, no process left behind), an unexpected exit of the shell during module loading (recorded with its exit status and step), the thread placement of the `site` and `bound` variants (`OMP_DISPLAY_AFFINITY`: unbound on the first N cores, one per core), and `pack`. The estimate's self-calibration was tried on a results file with a known ratio.
 
 Against stub `sbatch`, `squeue`, `scontrol`, `sinfo` and `sacct` commands written for the test, which print what the real ones print and run the job in the foreground with `SLURM_JOB_ID` set: `submit-check` and `submit`; refusals by `sbatch --test-only` and by the real submission; no `DefMemPerCPU` shown (noted, submitted); a time limit below 1.5 times the estimate; a job of the script already queued (`submit` and `prepare` refuse); a job given less memory than the estimate (stopped before measuring); a timed run that crashed, followed by the time limit later in the same variant (SIGUSR1 to the batch shell, then SIGTERM and SIGKILL to the job), and two resubmissions, after which the crash and the stop were still in the report, in `failures.txt` and in the results directory's `failures.txt`; and the time limit during the first run of a variant, followed by a resubmission that moved the directory aside and completed. The crash scenarios ran with the `run.py` of `main` and with the one that keeps failed runs on record across a resume; with the latter, a job after a crash reports no failure of its own, lists the crash under the earlier jobs, and lists the row with its crashed run.
+
+The settings `UPSTREAM_VARIANTS=none`, `FORK2_COMMIT` and `FORK_KIB_PER_POINT` were tested the same way on a 4-core machine with the same CPU, with `FORK_COMMIT=main` and `FORK2_COMMIT=memory-sparse-normal-history`: `prepare`, `check` (three builds, both smoke comparisons PASS), `job` with two variants and two repetitions (runs in the order fork, fork2, fork2, fork; the branch's fields the same as main's), `pack`, and the job of B scaled down to 128x128. Against the stub commands: `submit-check` and `submit` for A, with the downloaded script deleted before the job started and a crash of the first timed run (recorded, the job completed from the copy in `WORK_DIR`); the time limit during a timed run of the second commit (recorded with that step, no process left), then a resubmission that completed the directory; an exit the script did not decide on as the second commit's runs started (recorded with its exit status); and `submit` for B at 4096x4096 on 32 cores, refused without `FORK_KIB_PER_POINT` and with `MEM_PER_CPU=6000`, accepted with `FORK_KIB_PER_POINT=12.1`, after which the job stopped before measuring because the machine has 8 GB. The default job made the same report, files and log lines with the script before and after these settings were added, apart from the timings.
 
 ## When something fails
 
