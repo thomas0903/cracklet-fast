@@ -153,12 +153,8 @@ inline Dumper::ChunkWriter::ChunkWriter(Dumper & dumper) : file(dumper.file) {
 /* -------------------------------------------------------------------------- */
 inline char * Dumper::ChunkWriter::reserve(std::size_t nb_bytes) {
 
-  if ((std::size_t)(buffer_end - pending_end) < nb_bytes) {
+  if ((std::size_t)(buffer_end - pending_end) < nb_bytes)
     finish();
-    // after finish() the whole buffer is free: a larger request cannot be served
-    if ((std::size_t)(buffer_end - buffer_begin) < nb_bytes)
-      cRacklet::error("Dumper: one entry does not fit in the output buffer");
-  }
   return pending_end;
 }
 

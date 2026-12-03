@@ -72,28 +72,23 @@ static std::vector<std::string> standard_energy_names =
   {"Normal fracture energy", "Shear fracture energy", "Frictional energy", "Radiated energy"};
 
 /* -------------------------------------------------------------------------- */
-// Formatting of numbers in text output files.
-//
-// Text dumps print each value as `stream << std::scientific << std::setprecision(9)
-// << value << " "`. Going through the stream for every value is slow, so dumpers
-// format the values into a buffer with the functions below and write the buffer
-// in large pieces. The characters are the same: both libstdc++ and libc++ print
-// a double in this mode with snprintf("%.9e") in the "C" locale, and
-// std::to_chars is specified to give that same result for finite values. The
-// unit test test_text_output_format.cc checks the equivalence on edge cases and
-// random values.
+// Formatting of numbers in text output files. Inserting each value into the
+// stream is slow, so dumpers format values into a buffer with these functions.
+// The characters are the same: the standard streams print a double in this
+// mode with snprintf("%.9e") in the "C" locale, and std::to_chars gives the
+// same result for finite values.
 namespace cRacklet {
 namespace text_output {
   // Upper bound on the number of characters formatValue writes for one value
   static const UInt max_value_chars = 32;
   // Write value as a stream in std::scientific mode with precision 9 prints it
-  // in the classic locale. Returns a pointer past the last character written.
+  // in the classic locale; returns a pointer past the last character written
   inline char * formatValue(char * out, Real value);
-  // Write value as a stream prints an unsigned integer in decimal base
+  // Write value as a stream prints an unsigned integer
   inline char * formatValue(char * out, UInt value);
-  // True if stream, already set to std::scientific and precision 9, prints
-  // numbers exactly as formatValue does: no other format flag, no field width
-  // and the classic locale. Otherwise dumpers fall back to stream insertion.
+  // True if stream, set to std::scientific and precision 9, prints numbers as
+  // formatValue does (no other flag, no width, the classic locale). Otherwise
+  // dumpers insert each value into the stream.
   inline bool streamMatchesFormatValue(const std::ostream & stream);
 }
 }
@@ -153,16 +148,15 @@ protected:
   inline void forFieldData(DataFields field, Action && action);
 
   // Collects the bytes of a dump in output_buffer and writes them to file in
-  // pieces of output_chunk_size bytes. A dump then costs a few write calls
-  // instead of one stream operation per value, and the memory used does not
-  // grow with the size of the field.
+  // pieces of output_chunk_size bytes: a few write calls per dump instead of
+  // one stream operation per value, in memory that does not grow with the field
   class ChunkWriter {
   public:
     inline ChunkWriter(Dumper & dumper);
-    // Position where up to nb_bytes can be written, writing out the pending
-    // bytes first if the buffer is too full
+    // Position where nb_bytes can be written, writing out the pending bytes
+    // first if the buffer is too full
     inline char * reserve(std::size_t nb_bytes);
-    // Mark the bytes up to end (as returned by reserve, plus what was written) as pending
+    // Mark the bytes up to end as pending
     inline void commit(char * end) { pending_end = end; }
     // Write out the pending bytes
     inline void finish();
@@ -202,7 +196,7 @@ protected:
   //Stride to move within data while dumping
   UInt stride;
 private:
-  //Storage of the ChunkWriter, allocated by the first ChunkWriter
+  //Storage of the ChunkWriter, allocated by the first one
   std::vector<char> output_buffer;
 };
 
