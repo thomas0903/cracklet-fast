@@ -701,10 +701,10 @@ def time_saved(speedup_factor):
 
 def fig_improvements_effort(data, theme):
     rows = data["further-improvements"]
-    title = ("Among exact changes, one engine gains most for weeks of work; "
+    title = ("Among exact code changes, one engine gains most (rate and state); "
              "larger factors take months and other hardware")
-    subtitle = ("Estimated speedup of a 4096x4096 production run, grouped by the effort of one person "
-                "without AI. Bar: the range; marker: its middle. Estimates, not measurements.")
+    subtitle = ("Speedup of a 4096x4096 production run, grouped by the effort of one person without AI. "
+                "Bar: the range; marker: its middle. Estimates, except one engine (16 cores).")
     # One line per idea, under a heading line per effort group, sorted by the middle of the range
     lines = []  # (label, row or None for a heading)
     for group, heading in EFFORT_GROUPS.items():
@@ -770,8 +770,8 @@ def fig_memory_options_4096(data, theme):
         sixteen = "exact changes only reach the edge of 16 cores"
     else:
         sixteen = "16 cores need an approximation"
-    title = f"With one engine both laws fit the 32-core request; {sixteen}"
-    subtitle = (f"Estimated peak memory at 4096x4096 (today and single precision extrapolated from measured runs), "
+    title = f"With one engine rate and state fits the 32-core request; {sixteen}"
+    subtitle = (f"Estimated peak memory at 4096x4096 (today, single precision and one engine projected from measured runs), "
                 f"against what 16, 32 or 64 cores give at {MIB_PER_CORE} MiB per core.")
     fig, (ax,) = new_figure(theme, title, subtitle, height=5.9, legend_rows=2.4, left=2.2, right=0.2)
     for y, row in enumerate(rows):

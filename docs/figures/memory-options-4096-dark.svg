@@ -2,7 +2,7 @@
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
 <svg xmlns:xlink="http://www.w3.org/1999/xlink" width="360pt" height="424.8pt" viewBox="0 0 360 424.8" xmlns="http://www.w3.org/2000/svg" version="1.1">
- <title>With one engine both laws fit the 32-core request; exact changes only reach the edge of 16 cores</title>
+ <title>With one engine rate and state fits the 32-core request; exact changes only reach the edge of 16 cores</title>
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -137,7 +137,8 @@ L 0 3
     <g id="ytick_4">
      <g id="line2d_12"/>
      <g id="text_10">
-      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #f0f6fc" x="154.9" y="247.901258" transform="rotate(-0 154.9 247.901258)">one engine</text>
+      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(101.799453 242.675423)">one engine</text>
+      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(57.098984 254.078021)">(rate and state only)</text>
      </g>
     </g>
     <g id="ytick_5">
@@ -150,7 +151,8 @@ L 0 3
     <g id="ytick_6">
      <g id="line2d_14"/>
      <g id="text_12">
-      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #f0f6fc" x="154.9" y="295.213258" transform="rotate(-0 154.9 295.213258)">one engine + single precision</text>
+      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(13.799766 289.987423)">one engine + single precision</text>
+      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(57.098984 301.390021)">(rate and state only)</text>
      </g>
     </g>
     <g id="ytick_7">
@@ -198,8 +200,8 @@ z
    </g>
    <g id="patch_6">
     <path d="M 158.4 237.1952 
-L 216.833839 237.1952 
-L 216.833839 251.3888 
+L 216.642253 237.1952 
+L 216.642253 251.3888 
 L 158.4 251.3888 
 z
 " clip-path="url(#p7a223ef438)" style="fill: #338ced"/>
@@ -301,14 +303,14 @@ z
    </g>
    <g id="text_22">
     <g id="patch_16">
-     <path d="M 220.441771 250.142 
-L 288.263802 250.142 
-L 288.263802 238.442 
-L 220.441771 238.442 
+     <path d="M 219.292253 250.142352 
+L 284.007878 250.142352 
+L 284.007878 238.441648 
+L 219.292253 238.441648 
 z
 " style="fill: #0d1117"/>
     </g>
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #f0f6fc" x="221.791771" y="246.629891" transform="rotate(-0 221.791771 246.629891)">150 to 155 GB</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #f0f6fc" x="220.642253" y="246.630242" transform="rotate(-0 220.642253 246.630242)">about 152 GB</text>
    </g>
    <g id="text_23">
     <g id="patch_17">
@@ -367,14 +369,14 @@ z
    </g>
   </g>
   <g id="text_28">
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(7.2 21.292891)">With one engine both laws fit the 32-core</text>
+   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(7.2 21.292891)">With one engine rate and state fits the 32-core</text>
    <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(7.2 36.917891)">request; exact changes only reach the edge of</text>
    <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #f0f6fc" transform="translate(7.2 53.686445)">16 cores</text>
   </g>
   <g id="text_29">
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #9198a1" transform="translate(7.2 74.669375)">Estimated peak memory at 4096x4096 (today and single precision</text>
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #9198a1" transform="translate(7.2 88.169375)">extrapolated from measured runs), against what 16, 32 or 64 cores</text>
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #9198a1" transform="translate(7.2 101.669375)">give at 7000 MiB per core.</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #9198a1" transform="translate(7.2 74.669375)">Estimated peak memory at 4096x4096 (today, single precision and</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #9198a1" transform="translate(7.2 88.169375)">one engine projected from measured runs), against what 16, 32 or</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #9198a1" transform="translate(7.2 101.669375)">64 cores give at 7000 MiB per core.</text>
   </g>
   <g id="legend_1">
    <g id="patch_22">

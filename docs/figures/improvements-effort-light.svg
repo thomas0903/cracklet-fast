@@ -2,7 +2,7 @@
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
 <svg xmlns:xlink="http://www.w3.org/1999/xlink" width="360pt" height="567.36pt" viewBox="0 0 360 567.36" xmlns="http://www.w3.org/2000/svg" version="1.1">
- <title>Among exact changes, one engine gains most for weeks of work; larger factors take months and other hardware</title>
+ <title>Among exact code changes, one engine gains most (rate and state); larger factors take months and other hardware</title>
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -209,13 +209,13 @@ L 328.594975 139.32
     <g id="ytick_12">
      <g id="line2d_24"/>
      <g id="text_19">
-      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #1f2328" x="154.9" y="341.147538" transform="rotate(-0 154.9 341.147538)">one engine</text>
+      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #1f2328" x="154.9" y="341.147538" transform="rotate(-0 154.9 341.147538)">cut-off 50</text>
      </g>
     </g>
     <g id="ytick_13">
      <g id="line2d_25"/>
      <g id="text_20">
-      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #1f2328" x="154.9" y="358.235321" transform="rotate(-0 154.9 358.235321)">cut-off 50</text>
+      <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #1f2328" x="154.9" y="358.235321" transform="rotate(-0 154.9 358.235321)">one engine (rate and state)</text>
      </g>
     </g>
     <g id="ytick_14">
@@ -373,24 +373,24 @@ L 0 -4.5
    </g>
    <g id="line2d_51">
     <path d="M 198.47731 337.538281 
-L 240.663951 337.538281 
-" clip-path="url(#pbf63eca5be)" style="fill: none; stroke: #257de0; stroke-opacity: 0.45; stroke-width: 5"/>
+L 223.525628 337.538281 
+" clip-path="url(#pbf63eca5be)" style="fill: none; stroke: #f47230; stroke-opacity: 0.45; stroke-width: 5"/>
    </g>
    <g id="line2d_52">
     <g clip-path="url(#pbf63eca5be)">
-     <use xlink:href="#m9a7f109fba" x="198.47731" y="337.538281" style="fill: #257de0; stroke: #257de0; stroke-width: 1.5"/>
-     <use xlink:href="#m9a7f109fba" x="240.663951" y="337.538281" style="fill: #257de0; stroke: #257de0; stroke-width: 1.5"/>
+     <use xlink:href="#mec1ed8ac12" x="198.47731" y="337.538281" style="fill: #f47230; stroke: #f47230; stroke-width: 1.5"/>
+     <use xlink:href="#mec1ed8ac12" x="223.525628" y="337.538281" style="fill: #f47230; stroke: #f47230; stroke-width: 1.5"/>
     </g>
    </g>
    <g id="line2d_53">
     <path d="M 198.47731 354.626063 
-L 223.525628 354.626063 
-" clip-path="url(#pbf63eca5be)" style="fill: none; stroke: #f47230; stroke-opacity: 0.45; stroke-width: 5"/>
+L 208.019526 354.626063 
+" clip-path="url(#pbf63eca5be)" style="fill: none; stroke: #257de0; stroke-opacity: 0.45; stroke-width: 5"/>
    </g>
    <g id="line2d_54">
     <g clip-path="url(#pbf63eca5be)">
-     <use xlink:href="#mec1ed8ac12" x="198.47731" y="354.626063" style="fill: #f47230; stroke: #f47230; stroke-width: 1.5"/>
-     <use xlink:href="#mec1ed8ac12" x="223.525628" y="354.626063" style="fill: #f47230; stroke: #f47230; stroke-width: 1.5"/>
+     <use xlink:href="#m9a7f109fba" x="198.47731" y="354.626063" style="fill: #257de0; stroke: #257de0; stroke-width: 1.5"/>
+     <use xlink:href="#m9a7f109fba" x="208.019526" y="354.626063" style="fill: #257de0; stroke: #257de0; stroke-width: 1.5"/>
     </g>
    </g>
    <g id="line2d_55">
@@ -554,12 +554,12 @@ z
    </g>
    <g id="line2d_79">
     <g clip-path="url(#pbf63eca5be)">
-     <use xlink:href="#m45f70ed758" x="219.57063" y="337.538281" style="fill: #257de0; stroke: #ffffff; stroke-width: 1.2"/>
+     <use xlink:href="#m40ffc1d22b" x="211.001469" y="337.538281" style="fill: #ffffff; stroke: #f47230; stroke-width: 1.8"/>
     </g>
    </g>
    <g id="line2d_80">
     <g clip-path="url(#pbf63eca5be)">
-     <use xlink:href="#m40ffc1d22b" x="211.001469" y="354.626063" style="fill: #ffffff; stroke: #f47230; stroke-width: 1.8"/>
+     <use xlink:href="#m45f70ed758" x="203.248418" y="354.626063" style="fill: #257de0; stroke: #ffffff; stroke-width: 1.2"/>
     </g>
    </g>
    <g id="line2d_81">
@@ -623,14 +623,14 @@ z
    </g>
   </g>
   <g id="text_32">
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 21.292891)">Among exact changes, one engine gains most</text>
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 36.917891)">for weeks of work; larger factors take months</text>
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 53.802656)">and other hardware</text>
+   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 21.292891)">Among exact code changes, one engine gains</text>
+   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 36.917891)">most (rate and state); larger factors take</text>
+   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 53.802656)">months and other hardware</text>
   </g>
   <g id="text_33">
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 74.669375)">Estimated speedup of a 4096x4096 production run, grouped by the</text>
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 88.169375)">effort of one person without AI. Bar: the range; marker: its middle.</text>
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 102.127969)">Estimates, not measurements.</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 74.669375)">Speedup of a 4096x4096 production run, grouped by the effort of</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 88.169375)">one person without AI. Bar: the range; marker: its middle. Estimates,</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 101.669375)">except one engine (16 cores).</text>
   </g>
   <g id="legend_1">
    <g id="line2d_89">
