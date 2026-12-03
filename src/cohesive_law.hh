@@ -121,8 +121,8 @@ protected:
   virtual void computeVelocities();
   /** Update the strength of the points [begin, end) from the cohesive law */
   virtual void updateStrengthOfPoints(UInt begin, UInt end,
-				      const CrackProfile & nor_opening,
-				      const CrackProfile & shr_opening);
+				      const CrackProfile * nor_opening,
+				      const CrackProfile * shr_opening);
   /** Compute the velocities of the points [begin, end) */
   virtual void computeVelocitiesOfPoints(UInt begin, UInt end);
   /** Loop of computeVelocitiesOfPoints, with the per-point methods of Law

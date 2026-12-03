@@ -73,8 +73,8 @@ protected:
   void computeVelocities() override;
   /** Update the strength of the points [begin, end) */
   void updateStrengthOfPoints(UInt begin, UInt end,
-                              const CrackProfile & nor_opening,
-                              const CrackProfile & shr_opening) override;
+                              const CrackProfile * nor_opening,
+                              const CrackProfile * shr_opening) override;
   /** Compute the velocities of the points [begin, end) */
   void computeVelocitiesOfPoints(UInt begin, UInt end) override;
   /** True when the object is exactly a CohesiveLawViscoelastic and its contact
