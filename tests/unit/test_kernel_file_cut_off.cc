@@ -93,7 +93,10 @@ TEST(KernelFileCutOff, CoversTauMatchesTheInterpolation) {
   // The interpolation at the last covered tau reads the last two samples
   EXPECT_TRUE(std::isfinite((*kernel)(last)));
 
-  EXPECT_FALSE(KernelFunctor().coversTau(0.)) << "no file loaded";
+  KernelFunctor without_file;
+  EXPECT_FALSE(without_file.coversTau(0.));
+  EXPECT_EQ(without_file.getLastSampleTau(), 0.);
+  EXPECT_TRUE(without_file.getFileName().empty());
 }
 
 TEST(KernelFileCutOff, RowEndingAtTheLastCoveredTauIsFilled) {
@@ -146,7 +149,8 @@ TEST(KernelFileCutOffDeathTest, CutOffOneBeyondTheFileIsRejected) {
   Rows rows = modelRows(101, 0);
   PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1, 0);
   EXPECT_DEATH(table.setFunctor(0, fileKernel()),
-               "the file ends at tau = 100\\. Use a cut-off time of at most 100\\.");
+               "the file ends at tau = 100\\. Use a cut-off time of at most 100, or give the model "
+               "a number of time steps small enough");
 }
 
 TEST(KernelFileCutOffDeathTest, SpectralModelStopsAtSetUp) {

@@ -246,7 +246,9 @@ void PreintegratedKernels::checkFileCoversRows(const KernelFunctor & kernel) con
   err << "The kernel cut-off time is longer than the kernel file " << kernel.getFileName()
       << " covers: the convolution history needs the kernel up to tau = " << largest_tau
       << ", and the file ends at tau = " << kernel.getLastSampleTau()
-      << ". Use a cut-off time of at most " << kernel.getLastSampleTau() << ".";
+      << ". Use a cut-off time of at most " << kernel.getLastSampleTau()
+      << ", or give the model a number of time steps small enough that the history"
+      << " stays inside the file.";
   cRacklet::error(err);
 }
 
