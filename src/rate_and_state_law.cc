@@ -476,7 +476,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
   const NewtonConstants newton = {accoust / (2 * sigma_0), 2 * sigma_0};
   // Lowest index of an element that failed in the current pass, in the block
   // of each thread, n_ele if none
-  first_failed_in_blocks.resize(cRacklet::internal::maxTeamSize());
+  std::vector<UInt> first_failed_in_blocks(cRacklet::internal::maxTeamSize(), n_ele);
 
 #if defined (_OPENMP)
 #pragma omp parallel if (cRacklet::internal::useThreads(n_ele, element_loop_threshold))
