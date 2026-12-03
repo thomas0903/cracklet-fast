@@ -101,15 +101,43 @@ struct HybridStateEvolution : public StateEvolution {
 };
 
 /* -------------------------------------------------------------------------- */
+/* A friction formulation defines, by overriding the virtual methods below:
+     stateLog            the term of the friction coefficient that depends on
+                         the state alone (a logarithm of the state)
+     frictionAtStateLog  the friction coefficient, from the slip rate and
+                         stateLog
+     tangentAtStateLog   its derivative with respect to the slip rate
+     getSteadyTangent    the derivative of the steady-state friction
+                         coefficient with respect to the steady slip rate
+     getStableState      the state at which the friction balances a traction
+   The Newton iterations on the slip rate keep the state fixed, so they
+   compute stateLog once per solve and call the two others in every
+   iteration. operator() and getTangent, the friction coefficient and its
+   derivative from the state itself, are built from these methods and are
+   final: a formulation that overrides them, as upstream's formulations did,
+   would not be used by the solver, and the final makes that a compile
+   error. Callers of operator() and getTangent get the same values as
+   before. */
 struct RandSFormulation {
   RandSFormulation(){};
   virtual ~RandSFormulation(){};
   virtual inline Real operator()(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
-    return f0 + a*log(1+rate/rate_st)+b*f0*log(1+state/state_st);
+				 Real f0, Real rate_st, Real state_st) final {
+    return frictionAtStateLog(rate, stateLog(state, state_st), a, b, f0, rate_st);
   }
   virtual inline Real getTangent(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
+				 Real f0, Real rate_st, Real state_st) final {
+    return tangentAtStateLog(rate, stateLog(state, state_st), a, b, f0, rate_st);
+  }
+  virtual inline Real stateLog(Real state, Real state_st){
+    return log(1+state/state_st);
+  }
+  virtual inline Real frictionAtStateLog(Real rate, Real state_log, Real a, Real b,
+					 Real f0, Real rate_st){
+    return f0 + a*log(1+rate/rate_st)+b*f0*state_log;
+  }
+  virtual inline Real tangentAtStateLog(Real rate, Real state_log, Real a, Real b,
+					Real f0, Real rate_st){
     return a/(rate_st+rate);
   }
   virtual inline Real getSteadyTangent(Real rate, Real state, Real a, Real b, Real D,
@@ -126,13 +154,15 @@ struct RandSFormulation {
 struct WeakeningRandSFormulation : public RandSFormulation {
   WeakeningRandSFormulation(){};
   virtual ~WeakeningRandSFormulation(){};
-  virtual inline Real operator()(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
-    return f0 + a*log(rate/rate_st)+b*f0*log(state/state_st);
+  virtual inline Real stateLog(Real state, Real state_st){
+    return log(state/state_st);
   }
-    
-  virtual inline Real getTangent(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
+  virtual inline Real frictionAtStateLog(Real rate, Real state_log, Real a, Real b,
+					 Real f0, Real rate_st){
+    return f0 + a*log(rate/rate_st)+b*f0*state_log;
+  }
+  virtual inline Real tangentAtStateLog(Real rate, Real state_log, Real a, Real b,
+					Real f0, Real rate_st){
     return a/rate;
   }
   virtual inline Real getSteadyTangent(Real rate, Real state, Real a, Real b, Real D,
@@ -156,25 +186,23 @@ struct RegularizedRandSFormulation : public RandSFormulation {
   /** Standard destructor
    */
   virtual ~RegularizedRandSFormulation(){};
-  /** Compute the friction coefficient 
+  /** Compute the friction coefficient, with state_log = log(1+state/state_st)
    */
-  virtual inline Real operator()(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
-    return (1+b*log(1+state/state_st))*(f0/sqrt(1+v0*v0/(rate*rate))+a*log(1+rate/rate_st));
+  virtual inline Real frictionAtStateLog(Real rate, Real state_log, Real a, Real b,
+					 Real f0, Real rate_st){
+    return (1+b*state_log)*(f0/sqrt(1+v0*v0/(rate*rate))+a*log(1+rate/rate_st));
   }
   /** Compute and return the slope of the friction law
       @param rate - sliding velocity of a point
-      @param state - state variable of a point
+      @param state_log - log(1+state/state_st), with state the state variable of a point
       @param a - R&S parameter 
       @param b - R&S parameter 
-      @param D - R&S parameter 
       @param f0 - R&S parameter 
       @param rate_st - R&S parameter 
-      @param state_st - R&S parameter 
    */
-  virtual inline Real getTangent(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
-    return (1+b*log(1+state/state_st))*(f0*v0*v0/(pow(rate*rate+v0*v0,1.5))+a/(rate+rate_st));
+  virtual inline Real tangentAtStateLog(Real rate, Real state_log, Real a, Real b,
+					Real f0, Real rate_st){
+    return (1+b*state_log)*(f0*v0*v0/(pow(rate*rate+v0*v0,1.5))+a/(rate+rate_st));
   }
   /** Compute and return the slope of the steady state friction law
    */
@@ -208,25 +236,28 @@ struct RegularizedWeakeningRandSFormulation : public RandSFormulation {
   /** Standard destructor
    */
   virtual ~RegularizedWeakeningRandSFormulation(){};
-  /** Compute the friction coefficient 
+  /** The logarithm of the state in the friction coefficient
    */
-  virtual inline Real operator()(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
-    return (1+b*log(state/state_st))*(f0/sqrt(1+v0*v0/(rate*rate))+a*log(1+rate/rate_st));
+  virtual inline Real stateLog(Real state, Real state_st){
+    return log(state/state_st);
+  }
+  /** Compute the friction coefficient, with state_log = log(state/state_st)
+   */
+  virtual inline Real frictionAtStateLog(Real rate, Real state_log, Real a, Real b,
+					 Real f0, Real rate_st){
+    return (1+b*state_log)*(f0/sqrt(1+v0*v0/(rate*rate))+a*log(1+rate/rate_st));
   }
   /** Compute and return the slope of the friction law
       @param rate - sliding velocity of a point
-      @param state - state variable of a point
+      @param state_log - log(state/state_st), with state the state variable of a point
       @param a - R&S parameter 
       @param b - R&S parameter 
-      @param D - R&S parameter 
       @param f0 - R&S parameter 
       @param rate_st - R&S parameter 
-      @param state_st - R&S parameter 
    */
-  virtual inline Real getTangent(Real rate, Real state, Real a, Real b, Real D,
-				 Real f0, Real rate_st, Real state_st){
-    return (1+b*log(state/state_st))*(f0*v0*v0/(pow(rate*rate+v0*v0,1.5))+a/(rate+rate_st));
+  virtual inline Real tangentAtStateLog(Real rate, Real state_log, Real a, Real b,
+					Real f0, Real rate_st){
+    return (1+b*state_log)*(f0*v0*v0/(pow(rate*rate+v0*v0,1.5))+a/(rate+rate_st));
   }
   /** Compute and return the slope of the steady state friction law
    */
