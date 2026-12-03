@@ -203,9 +203,10 @@ jobs:
       # step above, with tolerances that fit the option's measured difference
       # of about 1e-7 of the field scale (docs/design/convolution-engine.md,
       # "Single-precision history"). mode2_slip_weakening_2d is left out: its
-      # crack launch depends on a test of an opening that is exactly zero, and
-      # the option decides it the other way (same page). GoogleTest is taken
-      # from the build above instead of a second download.
+      # crack launch depends on a test of an opening that is zero in exact
+      # arithmetic (upstream bug 55), and the option decides it the other way
+      # (same page). GoogleTest is taken from the build above instead of a
+      # second download.
       - name: Single-precision history build, unit tests and smoke comparison
         if: matrix.omp_threads == 1
         run: |

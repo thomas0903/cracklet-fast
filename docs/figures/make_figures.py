@@ -53,7 +53,9 @@ OTHER_3D = ["asperity_3d", "asperity_restart_3d", "asperity_restart_3d_output",
 CASES_2D = ["mode2_slip_weakening_2d", "mode2_rate_state_2d", "bimaterial_2d",
             "rate_state_2d", "viscoelastic_2d"]
 INTEL_CASES = PRODUCTION_3D + ["asperity_3d", "rate_state_3d"]
-# Cases of the single-precision history figure, at the grid of their longest run
+# Cases of the single-precision history figure, each from one run with field
+# dumps at several steps (slip weakening at 512x512, where the crack grows for
+# the whole run)
 SINGLE_PRECISION_CASES = ["viscoelastic_2d", "mode2_slip_weakening_3d", "rough_surface_3d",
                           "mode2_rate_state_3d", "mode2_rate_state_2d"]
 FIELD_TOLERANCE = 1e-9  # benchmarks/compare.py --field-tol default
@@ -652,19 +654,12 @@ def fig_speedup_progress(data, theme):
 
 def fig_single_precision_history(data, theme):
     rows = data["single-precision-history"]
-    worst = max(r["max_rel"] for r in rows)
-    bound_exponent = math.ceil(math.log10(worst))
-    growing = []  # cases whose difference at the end is more than twice their first value
-    for case in SINGLE_PRECISION_CASES:
-        series = sorted(rows_of(rows, case=case), key=lambda r: r["step"])
-        if series and series[-1]["max_rel"] > 2 * series[0]["max_rel"]:
-            growing.append(case)
-    title = f"Single-precision history: below 1e{bound_exponent} of the default build"
-    if growing:
-        title += ", growing in " + (" and ".join(growing) if len(growing) < 3
-                                    else ", ".join(growing[:-1]) + " and " + growing[-1])
-    else:
-        title += ", not growing with the run"
+    def short(value):  # 9.8e-07 -> "1e-6"
+        mantissa, exponent = f"{value:.0e}".split("e")
+        return f"{mantissa}e{int(exponent)}"
+    lowest = min(r["max_rel"] for r in rows)
+    highest = max(r["max_rel"] for r in rows)
+    title = f"Single-precision history: {short(lowest)} to {short(highest)} of the default build over the runs"
     subtitle = ("Largest difference over each field, relative to the field's largest value, "
                 "at several steps of one run of each case. Dashed: the 1e-9 tolerance; dotted: "
                 "the default build against upstream.")
@@ -776,7 +771,7 @@ def fig_memory_options_4096(data, theme):
     else:
         sixteen = "16 cores need an approximation"
     title = f"With one engine both laws fit the 32-core request; {sixteen}"
-    subtitle = (f"Estimated peak memory at 4096x4096 (only today's figure is extrapolated from measured runs), "
+    subtitle = (f"Estimated peak memory at 4096x4096 (today and single precision extrapolated from measured runs), "
                 f"against what 16, 32 or 64 cores give at {MIB_PER_CORE} MiB per core.")
     fig, (ax,) = new_figure(theme, title, subtitle, height=5.9, legend_rows=2.4, left=2.2, right=0.2)
     for y, row in enumerate(rows):

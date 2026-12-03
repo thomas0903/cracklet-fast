@@ -135,10 +135,11 @@ endif()
 # Storage of the convolution history
 #===============================================================================
 option(CRACKLET_SINGLE_PRECISION_HISTORY
-  "Store the displacement history of the convolutions in single precision. Halves the largest array of a run; results differ from the default build by about 1e-7 of the field scale."
+  "Store the displacement history of the convolutions in single precision: about 0.58 of the memory of a 3D run, results within about 1e-6 of the default build. Homogeneous slip-weakening runs may flag broken points as in contact (crack state 3), which changes the crack tip and launchCrack, unless the normal load is exactly zero."
   OFF)
 if(CRACKLET_SINGLE_PRECISION_HISTORY)
   message(STATUS "cRacklet: the convolution history is stored in single precision")
+  message(STATUS "cRacklet: homogeneous slip-weakening runs may flag broken points as in contact (crack state 3) unless the normal load is exactly zero; see docs/design/convolution-engine.md#single-precision-history")
 endif()
 
 #===============================================================================

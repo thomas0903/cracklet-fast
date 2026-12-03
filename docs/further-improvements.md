@@ -34,7 +34,7 @@ Speed is for a production run at 4096x4096 on 32 to 64 threads, against the fork
 | *Ready or in progress* | | | | | |
 | [One engine for identical materials](#one-engine-for-identical-materials) | 1.3x to 1.9x | −130 GB | same (rate and state: bit for bit so far) | 1 to 3 weeks | do first among code changes |
 | [Normal history only where it is not zero](#normal-history-only-where-it-is-not-zero) (draft #62) | rate and state: same to 8% faster; others: about 3 to 4% slower at 1 to 16 threads (measured on 16 cores) | −75 GB, rate and state only | bit for bit (measured) | ready | the maintainers' choice after the cluster run |
-| [History in single precision](#history-in-single-precision) (option) | 1.1x to 1.4x | −112 GB | change, about 1e-7 expected | 1 to 2 weeks | an option for memory, after one engine |
+| [History in single precision](#history-in-single-precision) (option, #66) | measured on 16 cores: same at 1 and 4 threads, 10 to 20% faster at 16; 1.1x to 1.4x expected at 32 to 64 | −119 GB (measured, extrapolated) | change: 1e-11 to 1e-6 of the field scale (measured); crack state 3 in homogeneous slip weakening | ready | an option for memory, for the maintainers to accept |
 | *Small exact changes* | | | | | |
 | [Sweep in the order of shared kernel rows](#sweep-in-the-order-of-shared-kernel-rows) | 1.0x to 1.25x | none | bit for bit | 3 to 5 days | measure first |
 | [Memory on the socket that uses it](#memory-on-the-socket-that-uses-it) | 1.0x to 1.4x, two sockets only | none | bit for bit | 2 to 4 days | only if the cluster run shows a two-socket loss |
@@ -70,7 +70,7 @@ A request on the maintainers' cluster gives 7000 MiB of memory per core, so 16, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/memory-options-4096-dark.svg">
-  <img alt="Estimated peak memory at 4096x4096 against the 117, 235 and 470 GB of a 16, 32 or 64-core request: about 283 GB today; about 208 GB with the normal history stored only where needed (rate and state); about 170 GB in single precision; 150 to 155 GB with one engine; about 115 GB with one engine and the normal history (rate and state), at the edge of the 16-core limit; 95 to 100 GB with one engine and single precision; about 160 GB with a cut-off of 50; 190 to 195 GB with a time step of 0.33; 65 to 80 GB with sums of exponentials" src="figures/memory-options-4096-light.svg">
+  <img alt="Estimated peak memory at 4096x4096 against the 117, 235 and 470 GB of a 16, 32 or 64-core request: about 283 GB today; about 208 GB with the normal history stored only where needed (rate and state); about 164 GB in single precision (measured at 1024x1024, extrapolated); 150 to 155 GB with one engine; about 115 GB with one engine and the normal history (rate and state), at the edge of the 16-core limit; 95 to 100 GB with one engine and single precision; about 160 GB with a cut-off of 50; 190 to 195 GB with a time step of 0.33; 65 to 80 GB with sums of exponentials" src="figures/memory-options-4096-light.svg">
 </picture>
 
 ## Ready or in progress
@@ -126,26 +126,24 @@ Verdict: the maintainers' choice (question 35), after the cluster run. Once one 
 
 ### History in single precision
 
-What it is. The history is stored in 32-bit floats and widened to double when the sweep reads it; sums, kernels and everything else stay in double. This halves the history memory and the bytes the sweep reads from memory.
+What it is. The history is stored in 32-bit floats and widened to double when the sweep reads it; sums, kernels and everything else stay in double. This halves the history memory and the bytes the sweep reads from memory. It is the build option `CRACKLET_SINGLE_PRECISION_HISTORY` of [#66](https://github.com/thomas0903/cracklet-fast/pull/66), off by default ([design/convolution-engine.md](design/convolution-engine.md#single-precision-history)).
 
-What it could gain. A 4096x4096 run would need well under the 235 GB of a 32-core request, and together with one engine it would fit the 16-core request. Where the sweep waits for memory, on 32 to 64 threads, a run could be up to about a third faster; on a few threads, little. One study suggests storing the kernel table in single precision as well, which would save a little more memory and further cut the bytes of the sweep.
+What it gains, measured. A 3D run needs 0.58 of the memory; extrapolated from 1024x1024, a 4096x4096 run needs about 164 GB instead of about 283 GB, which fits the 235 GB of a 32-core request for both laws. On the 16-core benchmark machine it is as fast as the default build at 1 and 4 threads and 10 to 20% faster at 16 threads, where the sweep waits for memory; on 32 to 64 threads the gain may be larger. Together with one engine it would fit the 16-core request (estimated). The kernel table stays in double: it is about 5% of the memory and keeps upstream's values.
 
 Pros:
 
-- A contained change in the engine, chosen by the user.
-- Restart files keep upstream's format (the values are widened when written).
+- A contained change in the engine, chosen by the user at build time; with the option off nothing is compiled differently.
+- Restart files keep upstream's format and load in all directions.
 - With one engine, even an 8192x8192 run would fit one node.
 
 Cons:
 
-- Results change. Each stored value keeps about seven significant digits, so results are expected to differ from today's at about 1e-7: far beyond the tolerance the fork keeps against upstream, but far below the method's own errors (the interpolated kernel tables and the cut-off).
-- An engine with two storage types to maintain, and a run that pauses in single precision continues from rounded data.
+- Results change. Slip, slip rate and stresses differ from the default build by 1e-11 to 1e-9 of the field scale with rate and state and 1e-8 to 1e-6 with the cohesive laws, against about 1e-12 between the default build and upstream.
+- It moves a crack-tip decision. In homogeneous slip weakening, broken points can read crack state 3 (in contact) instead of 2, because the contact test compares an opening that is zero in exact arithmetic with a threshold in the wrong units ([bug 55](upstream-bugs.md#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon)). The crack tip, the broken-node count and `launchCrack` see it, and the 2D slip-weakening example arrests. With an exactly zero normal load the flags stay those of the default build.
 
-What is uncertain. Whether the difference grows during unstable phases, such as rate-and-state nucleation, or moves a crack-tip decision by a step. The test: one run in double, one in single precision, and one in double with a change of the initial state of the same size as the rounding; if the last two drift from the first alike, the growth comes from the physics.
+What was measured on the open question. Rate-and-state nucleation: the difference peaks at about 3e-9 while the instability grows and falls to about 1e-10 once the interface slides. A propagating slip-weakening crack: it stays near 1e-7. It grows only where the field's maximum shrinks, as on a crack that arrests (the review of #66 measured 2.7e-5 after 20 000 steps there), or under a load ramped every step (`viscoelastic_2d`, 1e-6 after 5000 steps). The rupture step of every point is the same in both builds in every case but the 2D slip-weakening launch.
 
-Status on 3 December 2026: being built and measured in another pull request. Measured differences and timings: not yet available.
-
-Verdict: offer it as an option for runs that need the memory, after the exact one-engine change, and include the kernel table.
+Verdict: an option for runs that need the memory, for the maintainers to accept (question 54); for homogeneous slip weakening that uses the crack state, only with an exactly zero normal load or after bug 55 is settled.
 
 ## Small exact changes
 

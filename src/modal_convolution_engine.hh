@@ -192,6 +192,8 @@ public:
   // arrays. A sample is rounded once, when it is pushed or read from a
   // restart file, and has that value wherever it is read; every read converts
   // it to double exactly, and all sums, kernels and outputs stay double.
+  // Values beyond the range of float (about 3.4e38) would become infinite;
+  // spectral displacements in metres are far from it.
 #if defined(CRACKLET_SINGLE_PRECISION_HISTORY)
   using HistoryValue = float;
 #else

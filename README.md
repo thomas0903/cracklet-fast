@@ -94,12 +94,22 @@ The option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the
 displacement history of the convolutions in single precision. The history is
 most of the memory of a large run: a 3D run needs about 0.58 of the memory
 of the default build, about 164 GB instead of 283 GB at 4096x4096. Each
-stored value keeps about seven significant digits, and the results differ
-from the default build by up to about 1e-6 of the field scale, where the
-default build agrees with upstream to about 1e-12. Restart files keep their
-format and load in both directions. In homogeneous slip-weakening runs the
-crack state of some broken points reads 3 (contact) instead of 2, which can
-change what is computed from it. Turn it on with
+stored value keeps about seven significant digits: slip, slip rate and
+stresses differ from the default build by up to about 1e-6 of their largest
+value (rate and state: below 1e-8), where the default build agrees with
+upstream to about 1e-12. Restart files keep their format and load in both
+directions.
+
+The option is not for homogeneous slip-weakening runs that use the crack
+state or the crack tip, unless their normal load is exactly zero. With
+identical materials and a slip-weakening (cohesive) law, broken points can
+be flagged "in contact" (crack state 3) instead of open (state 2). That
+changes `getCrackTipPosition`, `getNbBrokenNodes`, the tip window of the
+energy integrator and `SimulationDriver::launchCrack`, so that the 2D
+example `mode_II_slip_weakening.cc` arrests its crack; interface tractions
+at such points are tiny instead of exactly zero. A load set with an exactly
+zero normal component keeps the flags of the default build. Rate-and-state
+runs are not affected. Turn the option on with
 `-DCRACKLET_SINGLE_PRECISION_HISTORY=ON`; the configure step and
 `Simulation_Summary.cra` say when it is on.
 [docs/design/convolution-engine.md](docs/design/convolution-engine.md#single-precision-history)

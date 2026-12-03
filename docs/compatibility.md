@@ -455,27 +455,39 @@ included, the files are byte-identical to those of `main` before #61.
   from bit for bit, except where its entry below says otherwise.
 - The option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the
   convolution history as `float`. With it off nothing is compiled
-  differently. With it on, results differ from the default build by up to
-  about 1e-6 of the field scale (1e-11 to 2e-7 on most benchmark cases,
-  1e-6 on `viscoelastic_2d`, growing about linearly with the run length in
-  the slip-weakening and viscoelastic cases), and value by value by up to
-  about 6e-4 for values above a thousandth of their field's maximum. Results still do not
-  depend on the number of threads, and a paused run continues bit for bit.
-  Restart files keep upstream's format and layout (doubles); the file holds
-  the stored values, and a file of the default build or of upstream is
-  rounded as it is read, so restarts load and run in all directions between
-  the two builds and upstream. `Simulation_Summary.cra` says that the option
-  is on, in its block of build information. In homogeneous slip-weakening
-  runs under shear, some broken points get crack state 3 (contact) instead
-  of 2: the normal opening there is zero in exact arithmetic, and upstream's
-  contact test compares it with -2.2e-16 m, which the option's roundoff
-  crosses. Code that looks for state 2 then sees gaps:
-  `getCrackTipPosition` stops at such a point, and in `mode2_slip_weakening_2d`
-  `launchCrack` ended its launch early and the crack arrested
-  ([design/convolution-engine.md](design/convolution-engine.md#single-precision-history),
-  question 36 in [questions-for-maintainers.md](questions-for-maintainers.md)).
+  differently. With it on:
+  - Results differ from the default build by up to about 1e-6 of the field
+    scale: 1e-11 to 1e-9 with rate and state, 1e-8 to 1e-6 with the cohesive
+    laws, level over the run on a propagating crack. Value by value, up to
+    about 1e-4 for values above a thousandth of their field's maximum.
+  - With identical materials and a slip-weakening (cohesive) law, broken
+    points can be flagged in contact (crack state 3) instead of open (state
+    2): the normal opening is zero in exact arithmetic, and upstream's
+    contact test compares it with -2.2e-16 m (bug 55 in
+    [upstream-bugs.md](upstream-bugs.md#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon)).
+    That changes `getCrackTipPosition`, `getNbBrokenNodes`, the tip window
+    of the energy `Integrator` and `SimulationDriver::launchCrack`, so that
+    upstream's 2D example `mode_II_slip_weakening.cc` arrests its crack.
+    Interface tractions at such points are tiny instead of exactly zero.
+    With a normal load of exactly zero (question 8) the flags are those of
+    the default build. Rate-and-state runs are not affected. The option is
+    not for homogeneous slip-weakening runs that use the crack state or the
+    tip position unless their normal load is exactly zero.
+  - Results do not depend on the number of threads, and a paused run
+    continues bit for bit.
+  - Restart files keep upstream's format and layout (doubles); the file
+    holds the stored values, and a file of the default build or of upstream
+    is rounded as it is read, so restarts load and run in all directions
+    between the two builds and upstream.
+  - `Simulation_Summary.cra` says that the option is on, in its block of
+    build information.
+  - Five upstream test programs (seven with the baseline sweep only) print a
+    different last digit and fail against their unchanged `.verified` files.
+
   Nothing else changes: API, Python module and output formats are those of
-  the default build.
+  the default build
+  ([design/convolution-engine.md](design/convolution-engine.md#single-precision-history),
+  question 54 in [questions-for-maintainers.md](questions-for-maintainers.md#54-is-a-single-precision-history-acceptable-for-your-science)).
 
 ## Interface laws and user code
 
@@ -1162,10 +1174,12 @@ that was never updated.
 results, restart files, output files and the engine's machine code are those
 of `main`. With it on, the convolution history is stored as `float`: results
 differ from the default build by up to about 1e-6 of the field scale, and
-homogeneous slip-weakening runs flag some broken points as in contact (crack
-state 3), which `getCrackTipPosition` and `launchCrack` see. Restart files
-keep their format and load in all directions; `Simulation_Summary.cra` says
-that the option is on. API, Python module and output formats are unchanged.
+with identical materials and a slip-weakening law broken points can be
+flagged in contact (crack state 3), which `getCrackTipPosition`,
+`getNbBrokenNodes`, the energy integrator's tip window and `launchCrack` see,
+unless the normal load is exactly zero (see "Results"). Restart files keep
+their format and load in all directions; `Simulation_Summary.cra` says that
+the option is on. API, Python module and output formats are unchanged.
 
 #26, #28 and #45 Benchmarks only (`benchmarks/`). No effect on the library.
 

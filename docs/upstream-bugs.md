@@ -6,7 +6,7 @@ The numbers are fixed identifiers, shared with [questions-for-maintainers.md](qu
 
 ## Overview
 
-Fifty-two bugs: nine need your decision, thirteen are left as they are, and thirty are fixed in the fork. Kinds: wrong results or output, results that vary with the thread count, a crash or undefined behaviour (UB), a run that stops with an error, a weak or flaky test, build or tooling, and minor.
+Fifty-three bugs: ten need your decision, thirteen are left as they are, and thirty are fixed in the fork. Kinds: wrong results or output, results that vary with the thread count, a crash or undefined behaviour (UB), a run that stops with an error, a weak or flaky test, build or tooling, and minor.
 
 ### Not fixed: the fix changes behaviour and needs your decision
 
@@ -21,6 +21,7 @@ Fifty-two bugs: nine need your decision, thirteen are left as they are, and thir
 | [14](#14-test_asperity_restart-restarts-from-3d-not-from-2d) | `test_asperity_restart` | Described as a restart from 2D, restarts from 3D | weak test | [14](questions-for-maintainers.md#14-test_asperity_restart-restarts-from-3d-not-from-2d) |
 | [51](#51-wrong-samples-in-the-k12-kernel-files) | K12 kernel files | Seven samples are off by 0.4 to 1.1% of the kernel's maximum; the inversion program never reports a failure | wrong results | [51](questions-for-maintainers.md#51-should-the-k12-kernel-files-be-repaired) |
 | [52](#52-broken-points-in-contact-slide-without-friction-in-the-viscoelastic-law) | `CohesiveLawViscoelastic` in contact | A broken point in contact slides with zero shear traction, whatever the friction law | wrong results | [52](questions-for-maintainers.md#52-should-broken-points-in-contact-feel-friction-in-the-viscoelastic-law) |
+| [55](#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon) | Contact test of the cohesive laws | An opening in metres is compared with machine epsilon, so roundoff decides whether a broken point with zero opening is open or in contact | wrong results | [55](questions-for-maintainers.md#55-should-the-contact-test-use-a-tolerance-in-metres) |
 
 ### Not fixed: left as they are
 
@@ -184,6 +185,16 @@ Observed: in contact, `computeContactVelocities` gets the friction strength from
 Fork: unchanged. A fix changes the results of every viscoelastic run with broken points in contact.
 
 Fix: in contact, use the friction strength in the shear solve of a broken point (for example the larger of the friction strength and the viscoelastic strength, or the friction strength alone once the point is broken), as `CohesiveLaw` does. Question 52 asks whether frictionless sliding is intended.
+
+### 55. The contact test compares an opening in metres with machine epsilon
+
+Where: [`src/cohesive_law_inline_impl.hh:52`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_inline_impl.hh#L52), `CohesiveLaw::computeIndepNormalVelocities`, which calls `cRacklet::is_negative(delta_overlap)`; the `in_contact` tests of the formulations in [`src/cohesive_law_formulations.hh`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_formulations.hh); the same tests in `CohesiveLawViscoelastic` ([`src/cohesive_law_viscoelastic_inline_impl.hh`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_viscoelastic_inline_impl.hh) and [`src/cohesive_law_viscoelastic.cc`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cohesive_law_viscoelastic.cc)); `is_negative` itself in [`src/cRacklet_common.hh`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/cRacklet_common.hh).
+
+Observed: `is_negative(x)` is true when `x < -epsilon`, with `epsilon` the machine epsilon of `double`, 2.2e-16, a pure number. The law applies it to the predicted normal opening in metres. A point whose opening is below -2.2e-16 m is treated as closed: it gets contact velocities and crack state 3 instead of 2. With identical materials under shear the opening of a broken point is zero in exact arithmetic, so roundoff decides. In the default build that roundoff is 1e-25 to 3e-19 m at broken points and never crosses the threshold. Measured by the independent review of [#66](https://github.com/thomas0903/cracklet-fast/pull/66): a perturbation of 1e-15 m in the opening of the default build flips half the broken points to state 3 while the fields change by 2e-14 of their scale. Storing the history in single precision (#66) raises the roundoff to about 1e-13 m, and then `getCrackTipPosition`, `getNbBrokenNodes`, the tip window of the energy integrator and `SimulationDriver::launchCrack`, which all look for state 2, see points in contact inside the crack; in the 2D slip-weakening case the launch ends early and the crack arrests. The opening is not exactly zero in the default build only because of the normal load of `cos(M_PI/2)` times the load ([question 8](questions-for-maintainers.md#8-the-small-load-component-from-cosm_pi2)); with an exactly zero normal load the two sides stay exact mirror images and the opening is exactly zero in both builds.
+
+Fork: unchanged.
+
+Fix: compare the opening with a tolerance in metres, for example a small fraction of the critical opening. The review of #66 measured that such a tolerance changes `bimaterial_2d` by 1.8e-3 of the field scale, because there the opening is not zero and points near closing switch, so it is a change of the model. Question 55 asks for it.
 
 ## Not fixed: left as they are
 
