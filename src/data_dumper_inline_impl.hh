@@ -82,10 +82,9 @@ inline bool cRacklet::text_output::streamMatchesFormatValue(const std::ostream &
 #undef CRACKLET_HAS_FLOAT_TO_CHARS
 
 /* -------------------------------------------------------------------------- */
-template<class Action>
-inline void Dumper::forFieldData(DataFields field, Action && action) {
-
-  switch (field) {
+inline void Dumper::dump() {
+  
+  switch (field_name) {
 
   case _top_displacements:
   case _bottom_displacements:
@@ -99,11 +98,9 @@ inline void Dumper::forFieldData(DataFields field, Action && action) {
   case _top_dynamic_stress:
   case _bottom_dynamic_stress:
   case _top_loading:
-  case _bottom_loading: {
-    const CrackProfile * data = DataRegister::readData(field);
-    action(*data);
+  case _bottom_loading:
+    dump<CrackProfile>();
     break;
-  }
 
   case _normal_strength:
   case _shear_strength:
@@ -114,30 +111,20 @@ inline void Dumper::forFieldData(DataFields field, Action && action) {
   case _dynamic_friction_coefficient:
   case _int_friction_coefficient:
   case _state_variable:
-  case _friction_coefficient: {
-    const std::vector<Real> * data = DataRegister::readData(field);
-    action(*data);
+  case _friction_coefficient:
+    dump<std::vector<Real> >();
     break;
-  }
     
-  case _id_crack: {
-    const std::vector<UInt> * data = DataRegister::readData(field);
-    action(*data);
+  case _id_crack:
+    dump<std::vector<UInt> >();
     break;
-  }
   default:
     std::stringstream err;
-    err << "*** The DataTypes to dump (" << field 
+    err << "*** The DataTypes to dump (" << field_name 
 	<< ") is not defined in data_dumper.cc" << std::endl;
     cRacklet::error(err);
     break;
   }
-}
-
-/* -------------------------------------------------------------------------- */
-inline void Dumper::dump() {
-
-  forFieldData(field_name, [this](const auto & data) { this->dumpValues(data); });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -153,12 +140,8 @@ inline Dumper::ChunkWriter::ChunkWriter(Dumper & dumper) : file(dumper.file) {
 /* -------------------------------------------------------------------------- */
 inline char * Dumper::ChunkWriter::reserve(std::size_t nb_bytes) {
 
-  if ((std::size_t)(buffer_end - pending_end) < nb_bytes) {
+  if ((std::size_t)(buffer_end - pending_end) < nb_bytes)
     finish();
-    // after finish() the whole buffer is free: a larger request cannot be served
-    if ((std::size_t)(buffer_end - buffer_begin) < nb_bytes)
-      cRacklet::error("Dumper: one entry does not fit in the output buffer");
-  }
   return pending_end;
 }
 
@@ -221,12 +204,6 @@ inline void Dumper::dump_text(Bed & data, UInt size) {
 }
 
 /* -------------------------------------------------------------------------- */
-inline const Real * PointsDumper::stagedValues(UInt p, UInt f) const {
-
-  return staged_values.data() + (staged_offset[f] + p*staged_size[f]);
-}
-
-/* -------------------------------------------------------------------------- */
 template<class Bed>
 inline void PointsDumper::dump_binary(Bed & data, UInt size) {
 
@@ -250,22 +227,26 @@ template<class Bed>
 inline void Dumper::dump() {
 
   const Bed * data_ptr = DataRegister::readData(field_name);
-  dumpValues(*data_ptr);
-}
-
-/* -------------------------------------------------------------------------- */
-template<class Bed>
-inline void Dumper::dumpValues(const Bed & data) {
-
+  const Bed & data = *(data_ptr);
   UInt size = (UInt)(ratio*data.size());
+  // A points dumper counts the values per point in integers: the product
+  // above is one less on some grid sizes (49 points for one)
+  if(PointsDumper * ptr = dynamic_cast<PointsDumper*>(this))
+    size = data.size()/ptr->nb_elements;
  
   switch (output_format) {
 
   case _text:
-    this->dump_text(data,size);
+    if(PointsDumper * ptr = dynamic_cast<PointsDumper*>(this))
+      ptr->dump_text(data,size);
+    else
+      this->dump_text(data,size);
     break;
   case _binary:
-    this->dump_binary(data,size);
+    if(PointsDumper * ptr = dynamic_cast<PointsDumper*>(this))
+      ptr->dump_binary(data,size);
+    else
+      this->dump_binary(data,size);
     break;
   default:
     cRacklet::error("DataDumper do not know how to dump using this OutputFormat");
