@@ -33,7 +33,7 @@ Speed is for a production run at 4096x4096 on 32 to 64 threads, against the fork
 |---|---|---|---|---|---|
 | *Ready or in progress* | | | | | |
 | [One engine for identical materials](#one-engine-for-identical-materials) | 1.3x to 1.9x | −130 GB | same (rate and state: bit for bit so far) | 1 to 3 weeks | do first among code changes |
-| [Normal history only where it is not zero](#normal-history-only-where-it-is-not-zero) (draft #62) | rate and state: same to 5% faster; others: 3 to 4% slower at 1 to 4 threads (measured) | −75 GB, rate and state only | bit for bit (measured) | ready | the maintainers' choice after the cluster run |
+| [Normal history only where it is not zero](#normal-history-only-where-it-is-not-zero) (draft #62) | rate and state: same to 8% faster; others: about 3 to 4% slower at 1 to 16 threads (measured on 16 cores) | −75 GB, rate and state only | bit for bit (measured) | ready | the maintainers' choice after the cluster run |
 | [History in single precision](#history-in-single-precision) (option) | 1.1x to 1.4x | −112 GB | change, about 1e-7 expected | 1 to 2 weeks | an option for memory, after one engine |
 | *Small exact changes* | | | | | |
 | [Sweep in the order of shared kernel rows](#sweep-in-the-order-of-shared-kernel-rows) | 1.0x to 1.25x | none | bit for bit | 3 to 5 days | measure first |
@@ -64,11 +64,13 @@ Speed is for a production run at 4096x4096 on 32 to 64 threads, against the fork
   <img alt="Estimated speedup of a 4096x4096 production run for each idea, as a range with a marker at its middle, grouped by the effort of one person without AI. Hours: thread binding and placement up to 1.3x, a build for the node up to 1.1x. Days: a node with more bandwidth 1.25x to 2x, memory on the right socket up to 1.4x, the shared-row sweep order up to 1.25x, the Newton solver up to 1.2x, the two copies up to 1.1x. Weeks: a time step of 0.33 1.7x to 2.8x (results change), one engine 1.3x to 1.9x, a cut-off of 50 1.3x to 1.6x, coarser old history 1.15x to 1.4x and single precision 1.1x to 1.4x (results change). One to five months: the GPUs of one node 15x to 50x, one GPU 6x to 16x, MPI with slabs 1.3x to 13x, MPI with the modes split 1.4x to 4.4x, the engine only on GPUs 1.2x to 3x, sums of exponentials up to 2x (results change)" src="figures/improvements-effort-light.svg">
 </picture>
 
-Read the figure from top to bottom, from cheap to expensive, and look at how far each bar reaches. Ideas that change no run time, or matter only for some programs (the normal history, energy totals, checkpoints, parameter studies), are left out. The speedup axis is spaced by the share of the run time saved, so that 2x sits halfway along it; a plain log axis would squeeze most bars into its first fifth.
+Read the figure from top to bottom, from cheap to expensive, and look at how far each bar reaches; the two GPU rows also carry their range as text, because the axis is narrow there. Ideas that change no run time, or matter only for some programs (the normal history, energy totals, checkpoints, parameter studies), are left out. The speedup axis is spaced by the share of the run time saved, so that 2x sits halfway along it; a plain log axis would squeeze most bars into its first fifth.
+
+A request on the maintainers' cluster gives 7000 MiB of memory per core, so 16, 32 and 64 cores give about 117, 235 and 470 GB in the decimal gigabytes this page uses (109, 219 and 437 GiB).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/memory-options-4096-dark.svg">
-  <img alt="Estimated peak memory at 4096x4096 against the 112, 224 and 448 GB of a 16, 32 or 64-core request: about 283 GB today; about 208 GB with the normal history stored only where needed (rate and state); about 170 GB in single precision; 150 to 155 GB with one engine; about 115 GB with one engine and the normal history (rate and state); 95 to 100 GB with one engine and single precision; about 160 GB with a cut-off of 50; 190 to 195 GB with a time step of 0.33; 65 to 80 GB with sums of exponentials" src="figures/memory-options-4096-light.svg">
+  <img alt="Estimated peak memory at 4096x4096 against the 117, 235 and 470 GB of a 16, 32 or 64-core request: about 283 GB today; about 208 GB with the normal history stored only where needed (rate and state); about 170 GB in single precision; 150 to 155 GB with one engine; about 115 GB with one engine and the normal history (rate and state), at the edge of the 16-core limit; 95 to 100 GB with one engine and single precision; about 160 GB with a cut-off of 50; 190 to 195 GB with a time step of 0.33; 65 to 80 GB with sums of exponentials" src="figures/memory-options-4096-light.svg">
 </picture>
 
 ## Ready or in progress
@@ -103,19 +105,20 @@ Verdict: do it first among the code changes, with the check and the fallback. It
 
 What it is. With the rate-and-state law the opening part of the motion stays exactly zero for the whole run, yet every mode stores its history, a third of all the history memory. Draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62) gives that part a ring of its own, which a mode creates only when a value other than +0 arrives.
 
-What it gains (measured). The rate-and-state case fits the 32-core request at 4096x4096 instead of the 64-core one, at the same speed or slightly faster. The slip-weakening case gains no memory and is a few percent slower on 1 to 4 threads.
+What it gains (measured on a 16-core machine). The rate-and-state case fits the 32-core request at 4096x4096 instead of the 64-core one, at the same speed or faster. The slip-weakening case gains no memory and is a few percent slower at every thread count measured: a first series found no cost at 16 threads, a second one found about the same cost there as at 1 to 4.
 
 Pros:
 
 - Results and restart files are byte-identical, signs of zero included.
 - Ready: rebased on `main`, with tests and all checks passing.
-- Together with one engine it would bring the rate-and-state case just above the 16-core request.
+- Together with one engine it would bring the rate-and-state case to the edge of the 16-core request, too close to count on with an estimate.
 
 Cons:
 
 - A slower step where the opening part is not zero, which the rules of this work forbid.
 - Two rings per mode instead of one.
 - On two sockets, a slip-weakening run restarted from a file would have all its normal rings on one socket.
+- The saving relies on memory pages that are never written costing nothing. With the rate and state law the rings that do exist sit together, so this held in our runs; where they are scattered between modes, huge pages can commit the gaps, so another FFTW build or huge-page setting would have to be measured.
 
 What is uncertain. The cost on 32 and 64 threads and two sockets. The pull request describes how to time it on the maintainers' node.
 
@@ -125,7 +128,7 @@ Verdict: the maintainers' choice (question 35), after the cluster run. Once one 
 
 What it is. The history is stored in 32-bit floats and widened to double when the sweep reads it; sums, kernels and everything else stay in double. This halves the history memory and the bytes the sweep reads from memory.
 
-What it could gain. A 4096x4096 run would need well under the 224 GB of a 32-core request, and together with one engine it would fit the 16-core request. Where the sweep waits for memory, on 32 to 64 threads, a run could be up to about a third faster; on a few threads, little. One study suggests storing the kernel table in single precision as well, which would save a little more memory and further cut the bytes of the sweep.
+What it could gain. A 4096x4096 run would need well under the 235 GB of a 32-core request, and together with one engine it would fit the 16-core request. Where the sweep waits for memory, on 32 to 64 threads, a run could be up to about a third faster; on a few threads, little. One study suggests storing the kernel table in single precision as well, which would save a little more memory and further cut the bytes of the sweep.
 
 Pros:
 

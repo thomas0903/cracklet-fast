@@ -37,6 +37,7 @@ DATA = HERE / "data"
 SPEEDUP_TARGET = 10.0
 THREAD_COUNTS = [1, 2, 4, 8, 16]
 GB_PER_CORE = 7  # memory per requested core on the maintainers' cluster nodes
+MIB_PER_CORE = 7000  # the same limit in SLURM's unit (MiB), used by memory-options-4096
 MIB_TO_GB = 1024**2 / 1e9
 
 # Width of every figure in inches. GitHub shows an SVG at its own width up to
@@ -644,7 +645,8 @@ def fig_speedup_progress(data, theme):
 # The two figures of docs/further-improvements.md draw estimates from desk
 # studies, not measurements; their data files say so in their first lines.
 EFFORT_GROUPS = {"hours": "Hours", "days": "Days", "weeks": "Weeks", "months": "One to five months"}
-SPEEDUP_TICKS = [1, 1.5, 2, 3, 10]
+SPEEDUP_TICKS = [1, 1.5, 2, 3, 10, 50]
+COMPRESSED_SPEEDUP = 5  # above this the axis is a narrow strip, so the range is also written out
 
 
 def time_saved(speedup_factor):
@@ -666,18 +668,24 @@ def fig_improvements_effort(data, theme):
         lines.append((heading, None))
         lines += [(r["label"], r) for r in members]
     height = 2.6 + 0.24 * len(lines)
-    fig, (ax,) = new_figure(theme, title, subtitle, height=height, legend_rows=1, left=2.2, right=0.25)
+    fig, (ax,) = new_figure(theme, title, subtitle, height=height, legend_rows=1, left=2.2, right=0.4)
     for y, (label, row) in enumerate(lines):
         if row is None:
             continue
         exact = row["exact"] == "yes"
         color = theme.fork if exact else theme.series[1]
         lo, hi = time_saved(row["speed_lo"]), time_saved(row["speed_hi"])
+        compressed = row["speed_lo"] >= COMPRESSED_SPEEDUP
         ax.plot([lo, hi], [y, y], color=color, linewidth=5, alpha=0.45, solid_capstyle="butt", zorder=2)
-        ax.plot([(lo + hi) / 2], [y], marker="o", markersize=7, linestyle="none", color=color,
-                markerfacecolor=color if exact else theme.surface,
+        ax.plot([lo, hi], [y, y], marker="|", markersize=9, markeredgewidth=1.5, linestyle="none",
+                color=color, zorder=2)  # the ends of the range, visible beside the marker on short bars
+        ax.plot([(lo + hi) / 2], [y], marker="o", markersize=4.5 if compressed else 7, linestyle="none",
+                color=color, markerfacecolor=color if exact else theme.surface,
                 markeredgecolor=theme.surface if exact else color,
-                markeredgewidth=1.2 if exact else 1.8, zorder=3)
+                markeredgewidth=(0.8 if compressed else 1.2) if exact else 1.8, zorder=3)
+        if compressed:
+            ax.annotate(f"{row['speed_lo']:g}x to {row['speed_hi']:g}x", xy=(lo, y), xytext=(-6, 0),
+                        textcoords="offset points", ha="right", va="center", fontsize=9, color=theme.ink)
     ax.set_yticks(range(len(lines)))
     ax.set_yticklabels([label for label, _ in lines], fontsize=9.5)
     for tick, (_, row) in zip(ax.get_yticklabels(), lines):
@@ -687,9 +695,13 @@ def fig_improvements_effort(data, theme):
     ax.tick_params(axis="y", length=0)
     ax.set_ylim(len(lines) - 0.5, -0.6)
     ax.spines["left"].set_visible(False)
-    ax.set_xlim(-0.01, time_saved(60))
+    ax.set_xlim(0, time_saved(SPEEDUP_TICKS[-1]) + 0.015)  # bars from 1x start at the axis
     ax.xaxis.set_major_locator(FixedLocator([time_saved(f) for f in SPEEDUP_TICKS]))
     ax.set_xticklabels([f"{f:g}x" for f in SPEEDUP_TICKS])
+    # 10x and 50x are close on this axis: their labels lean away from each other
+    labels = ax.get_xticklabels()
+    labels[-2].set_horizontalalignment("right")
+    labels[-1].set_horizontalalignment("left")
     ax.xaxis.grid(True, color=theme.grid, linewidth=0.8)
     ax.set_axisbelow(True)
     ax.set_xlabel("Speedup (spaced by time saved)")
@@ -704,13 +716,18 @@ def fig_improvements_effort(data, theme):
 def fig_memory_options_4096(data, theme):
     rows = data["memory-options-4096"]
     requests = [16, 32, 64]
-    smallest = requests[0] * GB_PER_CORE
-    exact_fits_smallest = any(r["gb_hi"] <= smallest for r in rows if r["exact"] == "yes")
-    title = ("With one engine both laws fit the 32-core request; "
-             + ("exact changes reach 16 cores too" if exact_fits_smallest
-                else "16 cores need an approximation"))
+    limit_gb = {cores: cores * MIB_PER_CORE * 1024**2 / 1e9 for cores in requests}  # the data are decimal GB
+    smallest = limit_gb[requests[0]]
+    closest_exact = min(r["gb_hi"] for r in rows if r["exact"] == "yes")
+    if closest_exact <= 0.9 * smallest:
+        sixteen = "exact changes reach 16 cores too"
+    elif closest_exact <= smallest:
+        sixteen = "exact changes only reach the edge of 16 cores"
+    else:
+        sixteen = "16 cores need an approximation"
+    title = f"With one engine both laws fit the 32-core request; {sixteen}"
     subtitle = (f"Estimated peak memory at 4096x4096 (only today's figure is extrapolated from measured runs), "
-                f"against what 16, 32 or 64 cores give at {GB_PER_CORE} GB per core.")
+                f"against what 16, 32 or 64 cores give at {MIB_PER_CORE} MiB per core.")
     fig, (ax,) = new_figure(theme, title, subtitle, height=5.9, legend_rows=2.4, left=2.2, right=0.2)
     for y, row in enumerate(rows):
         color = (theme.upstream if row["label"] == "today"
@@ -727,9 +744,9 @@ def fig_memory_options_4096(data, theme):
                     va="center", ha="left", fontsize=9, color=theme.ink, zorder=4,
                     bbox=dict(boxstyle="square,pad=0.15", facecolor=theme.surface, edgecolor="none"))
     for cores in requests:
-        gb = cores * GB_PER_CORE
+        gb = limit_gb[cores]
         ax.axvline(gb, color=theme.muted, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
-        ax.annotate(f"{cores} cores\n{gb} GB", xy=(gb, 1), xycoords=("data", "axes fraction"),
+        ax.annotate(f"{cores} cores\n{gb:.0f} GB", xy=(gb, 1), xycoords=("data", "axes fraction"),
                     xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
                     fontsize=9, color=theme.muted)
     ax.set_yticks(range(len(rows)))
@@ -738,7 +755,7 @@ def fig_memory_options_4096(data, theme):
     ax.tick_params(axis="y", length=0)
     ax.set_ylim(len(rows) - 0.5, -0.5)
     ax.spines["left"].set_visible(False)
-    ax.set_xlim(0, requests[-1] * GB_PER_CORE * 1.04)
+    ax.set_xlim(0, limit_gb[requests[-1]] * 1.04)
     ax.set_xlabel("Peak memory (GB, estimated)")
     add_legend(fig, [swatch("today", theme.upstream), swatch("same results", theme.fork),
                      swatch("results change", theme.series[1])], ncol=3)
