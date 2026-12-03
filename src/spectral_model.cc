@@ -716,22 +716,24 @@ void SpectralModel::fftOnDisplacements() {
   // Without an engine of its own, the bottom side has received the mirror
   // image of every top spectrum so far (see ModalConvolutionEngine). The
   // first spectrum that is not gives it an engine holding the mirror image of
-  // the top history, which is what it would hold had it had one from the
-  // start, and from then on the model has two engines, as when the materials
-  // differ.
-  if (!convolutions_bot) {
-    using Engine = ModalConvolutionEngine;
-    const Engine::MirrorImage mirror =
-      Engine::compareWithMirrorImage(U_top, U_bot, total_nele_fft-1);
-    const bool mirrored = (mirror == Engine::MirrorImage::exact) ||
-      ((mirror == Engine::MirrorImage::zeros_of_other_sign) &&
-       convolutions_top->noteZerosOfOtherSignInMirrorImage(U_top, U_bot));
-    if (!mirrored) {
-      createBottomEngine();
-      // Before the first push a new engine already holds that (the cohesive
-      // laws leave the mirror at the first push)
-      if (convolutions_top->getNbPushes() > 0)
-        convolutions_bot->setToMirrorImageOf(*convolutions_top);
+  // the top history, which computes what an engine of its own from the start
+  // would have computed, and from then on the model has two engines, as when
+  // the materials differ.
+  using Engine = ModalConvolutionEngine;
+  if (!convolutions_bot && !Engine::isMirrorImage(U_top, U_bot, total_nele_fft-1)) {
+    createBottomEngine();
+    // Before the first push a new engine already holds that (the cohesive
+    // laws leave the mirror at the first push). Later, the run's memory
+    // grows by the new engine at this step. After the first block of steps
+    // the library says so, since a job sized for one engine, running for a
+    // while already, would end here; a switch within the first block (the
+    // viscoelastic law at the third push) comes while a job is still
+    // starting, and its output stays that of upstream.
+    if (convolutions_top->getNbPushes() > 0) {
+      convolutions_bot->setToMirrorImageOf(*convolutions_top);
+      if (convolutions_top->getNbPushes() > Engine::block_length)
+        std::cerr << "The bottom side gets a convolution engine of its own at step " << it
+                  << ": " << convolutions_bot->memoryInBytes()*1e-6 << " MB more" << std::endl;
     }
   }
   // Store the new spectra in the convolution histories of both sides

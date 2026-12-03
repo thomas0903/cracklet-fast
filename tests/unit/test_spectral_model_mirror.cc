@@ -15,12 +15,13 @@
 #include "rate_and_state_law.hh"
 #include "simulation_driver.hh"
 #include "spectral_model.hh"
+#include "model_test_children.hh"
 
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -29,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(_OPENMP)
@@ -51,27 +53,8 @@ public:
 namespace {
 
 using Access = SpectralModelTestAccess;
-using Failures = std::vector<std::string>;
-
-void expect(Failures & failures, bool condition, const std::string & what) {
-  if (!condition)
-    failures.push_back(what);
-}
-
-// Runs a check in a child process started afresh (see
-// test_spectral_model_threads.cc); exits with 0 if it found no problem
-void runInChild(Failures (*check)()) {
-  Failures failures = check();
-  for (const std::string & failure : failures)
-    std::cerr << "FAILED: " << failure << std::endl;
-  std::exit(failures.empty() ? 0 : 1);
-}
-
-#define EXPECT_CHECK_PASSES(check)                                                                 \
-  do {                                                                                             \
-    GTEST_FLAG_SET(death_test_style, "threadsafe");                                                \
-    EXPECT_EXIT(runInChild(check), ::testing::ExitedWithCode(0), "");                              \
-  } while (0)
+using model_tests::Failures;
+using model_tests::expect;
 
 /* -------------------------------------------------------------------------- */
 // FNV-1a hash of the bytes of every registered field
@@ -109,6 +92,22 @@ std::vector<char> fileBytes(const std::string & name) {
   return std::vector<char>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
+// The values and the push count of a restart file of the convolution history
+struct RestartValues {
+  std::vector<Real> values;
+  UInt step = 0;
+};
+RestartValues readRestartValues(const std::string & name) {
+  const std::vector<char> bytes = fileBytes(name);
+  RestartValues file;
+  if (bytes.size() < sizeof(UInt))
+    return file;
+  file.values.resize((bytes.size() - sizeof(UInt)) / sizeof(Real));
+  std::memcpy(file.values.data(), bytes.data(), file.values.size() * sizeof(Real));
+  std::memcpy(&file.step, bytes.data() + file.values.size() * sizeof(Real), sizeof(UInt));
+  return file;
+}
+
 /* -------------------------------------------------------------------------- */
 // The hash of the fields after every step, and whether the bottom side had
 // an engine then
@@ -120,7 +119,7 @@ struct Run {
 
 // What a run does
 struct Scenario {
-  UInt nx = 64, nz = 1;
+  UInt nx = 16, nz = 16;
   FractureLawType law = _rate_and_state;
   std::string evolution = "aging";
   UInt mode = 2;        // II (load along x) or III (along z)
@@ -135,6 +134,12 @@ struct Scenario {
   bool restart_from_2d = false;
   // Pause after this step (counted from 0) and stop
   long pause_after = -1;
+  // The perturbation: a pattern along x and z after step 1, or, with patch,
+  // the circular patch of the benchmark mode2_rate_state after step 5, a
+  // field symmetric about the centre
+  bool patch = false;
+  // History length cap (nb_time_steps of the model), 0 for none
+  UInt history_steps = 0;
   std::string dir;
 };
 
@@ -166,23 +171,21 @@ Run runRateState(const Scenario & s) {
   const Real X = 0.5, Z = X * s.nz / s.nx;
   std::unique_ptr<SpectralModel> model;
   if (s.nz > 1)
-    model = std::make_unique<SpectralModel>(std::vector<UInt>{s.nx, s.nz}, 0,
+    model = std::make_unique<SpectralModel>(std::vector<UInt>{s.nx, s.nz}, s.history_steps,
                                             std::vector<Real>{X, Z}, nu, E, cs, 100, "mirror",
                                             s.dir + "/");
   else
-    model = std::make_unique<SpectralModel>(s.nx, 0, X, nu, E, cs, 100, "mirror", s.dir + "/");
+    model = std::make_unique<SpectralModel>(s.nx, s.history_steps, X, nu, E, cs, 100, "mirror",
+                                            s.dir + "/");
   model->initModel();
   if (s.two_engines)
     Access::giveBottomEngine(*model);
-  DataRegister::registerParameter<Real>("D_hom", 5e-7);
-  DataRegister::registerParameter<Real>("f_0_hom", 0.28);
-  DataRegister::registerParameter<Real>("a_hom", 0.005);
-  DataRegister::registerParameter<Real>("b_hom", 0.075);
-  DataRegister::registerParameter<Real>("v_star_hom", 1e-7);
-  DataRegister::registerParameter<Real>("phi_star_hom", 0.00033);
-  DataRegister::registerParameter<Real>("sigma_0", 1e6);
-  DataRegister::registerParameter<Real>("v0", 1e-7);
-  DataRegister::registerParameter<Real>("theta", 5. / 18.);
+  const std::pair<const char *, Real> parameters[] = {
+      {"D_hom", 5e-7},       {"f_0_hom", 0.28},          {"a_hom", 0.005},
+      {"b_hom", 0.075},      {"v_star_hom", 1e-7},       {"phi_star_hom", 0.00033},
+      {"sigma_0", 1e6},      {"v0", 1e-7},               {"theta", 5. / 18.}};
+  for (const auto & parameter : parameters)
+    DataRegister::registerParameter<Real>(parameter.first, parameter.second);
   switch (s.law) {
   case _weakening_rate_and_state:
     createRateStateInterface<_weakening_rate_and_state>(*model, s);
@@ -223,7 +226,11 @@ Run runRateState(const Scenario & s) {
     else
       model->computeInterfaceFields();
     model->increaseTimeStep();
-    if (t == 1) {
+    if (s.patch && t == 5) {
+      const std::vector<Real> dx = model->getElementSize();
+      rs.insertCircularGaussianPerturbationState({0.1 / dx[0], 0.1 / dx[1]}, 0.99, {0.5, 0.5});
+    }
+    if (!s.patch && t == 1) {
       std::vector<Real> & phi = realField(_state_variable);
       std::vector<Real> perturbation(phi.size());
       for (UInt i = 0; i < phi.size(); ++i) {
@@ -271,25 +278,45 @@ std::function<void(SpectralModel &, UInt)> bottomVelocityChangedAfter(UInt step)
   };
 }
 
-/* -------------------------------------------------------------------------- */
-Failures checkRateStateKeepsOneEngine() {
-  Failures failures;
-  for (UInt nz : {1u, 16u}) {
-    Scenario s;
-    s.nz = nz;
-    s.nx = (nz == 1) ? 64 : 16;
-    s.nb_steps = 80;
-    s.dir = "mirror_keeps_one_engine_" + std::to_string(nz);
-    Run run;
-    expectSameAsTwoEngines(failures, s, s.dir, &run);
-    for (UInt t = 0; t < run.bottom_engine.size(); ++t)
-      expect(failures, !run.bottom_engine[t],
-             s.dir + ": the bottom side got an engine at step " + std::to_string(t));
-  }
-  return failures;
+// The bottom side has an engine after step `step` and not before (-1: from
+// the first step, never: not at all)
+const long never = std::numeric_limits<long>::max();
+void expectEngineAfter(Failures & failures, const Run & run, long step, const std::string & what) {
+  for (UInt t = 0; t < run.bottom_engine.size(); ++t)
+    if (run.bottom_engine[t] != ((long)t > step)) {
+      expect(failures, false, what + ": bottom engine " + (run.bottom_engine[t] ? "present" : "absent") +
+                                  " at step " + std::to_string(t));
+      return;
+    }
 }
 
-// Every formulation with every evolution law, 2D and 3D, mode II and III
+// The restart files of a model with one engine against those of a model
+// with two: byte for byte, but for the bottom history if nb_zeros is given,
+// which may then differ in the signs of exact zeros (counted there)
+void expectSameRestartFiles(Failures & failures, const std::string & one, const std::string & two,
+                            const std::string & what, std::size_t * nb_zeros = nullptr) {
+  for (const char * file : {"restart_U_0.cra", "restart_U_1.cra", "restart_state.cra",
+                            "restart_bottom_displacements.cra"})
+    if (!nb_zeros || std::strcmp(file, "restart_U_1.cra") != 0)
+      expect(failures, fileBytes(one + "/restart_files/" + file) == fileBytes(two + "/restart_files/" + file),
+             what + ": " + file + " differs from the model with two engines");
+  if (!nb_zeros)
+    return;
+  const RestartValues a = readRestartValues(one + "/restart_files/restart_U_1.cra");
+  const RestartValues b = readRestartValues(two + "/restart_files/restart_U_1.cra");
+  expect(failures, a.step == b.step && a.values.size() == b.values.size(),
+         what + ": the bottom files differ in size or step");
+  for (std::size_t i = 0; i < std::min(a.values.size(), b.values.size()); ++i)
+    if (std::memcmp(&a.values[i], &b.values[i], sizeof(Real)) != 0) {
+      const bool zeros = (a.values[i] == 0) && (b.values[i] == 0);
+      expect(failures, zeros, what + ": value " + std::to_string(i) + " of the bottom file differs");
+      *nb_zeros += zeros;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+// Every formulation with every evolution law, 2D and 3D, mode II and III,
+// over three blocks: one engine for the whole run, with the results of two
 Failures checkEveryFormulationAndEvolutionLaw() {
   Failures failures;
   const FractureLawType laws[] = {_rate_and_state, _weakening_rate_and_state,
@@ -305,23 +332,13 @@ Failures checkEveryFormulationAndEvolutionLaw() {
           s.nz = nz;
           s.nx = (nz == 1) ? 32 : 16;
           s.mode = mode;
-          s.nb_steps = 40;
+          s.nb_steps = 3 * ModalConvolutionEngine::block_length + 2;
           s.dir = "mirror_matrix";
           const std::string what = "law " + std::to_string(law) + " " + evolution + " nz " +
                                    std::to_string(nz) + " mode " + std::to_string(mode);
           Run run;
           expectSameAsTwoEngines(failures, s, what, &run);
-#if defined(CRACKLET_SINGLE_PRECISION_HISTORY)
-          // In mode III, u1 is a field of about 1e-26 m from the cos(M_PI/2)
-          // part of the load, whose spectrum is at the edge of float's range:
-          // stored as float, many of its values are zeros, as many of the
-          // other sign as the list of the engine refuses, and the bottom side
-          // gets an engine (results unchanged)
-          if (mode == 3)
-            continue;
-#endif
-          expect(failures, !run.bottom_engine.empty() && !run.bottom_engine.back(),
-                 what + ": the bottom side got an engine");
+          expectEngineAfter(failures, run, never, what);
         }
   return failures;
 }
@@ -339,8 +356,6 @@ Failures checkBottomEngineAtEveryBlockPhase() {
         block_buffer ? 0 : std::numeric_limits<UInt>::max();
     for (UInt step = 2 * B; step < 3 * B; ++step) {
       Scenario s;
-      s.nx = 16;
-      s.nz = 16;
       s.nb_steps = 3 * B + 8;
       s.after_step = bottomVelocityChangedAfter(step);
       s.dir = "mirror_block_phase";
@@ -348,10 +363,7 @@ Failures checkBottomEngineAtEveryBlockPhase() {
                                " block buffer, change after step " + std::to_string(step);
       Run run;
       expectSameAsTwoEngines(failures, s, what, &run);
-      for (UInt t = 0; t < run.bottom_engine.size(); ++t)
-        expect(failures, run.bottom_engine[t] == (t > step),
-               what + ": bottom engine " + (run.bottom_engine[t] ? "present" : "absent") +
-                   " at step " + std::to_string(t));
+      expectEngineAfter(failures, run, step, what);
     }
   }
 #if defined(_OPENMP)
@@ -360,8 +372,6 @@ Failures checkBottomEngineAtEveryBlockPhase() {
   omp_set_num_threads(3);
   for (UInt step : {2 * B + 3, 3 * B - 1}) {
     Scenario s;
-    s.nx = 16;
-    s.nz = 16;
     s.nb_steps = 3 * B + 8;
     s.after_step = bottomVelocityChangedAfter(step);
     s.dir = "mirror_block_phase_threads";
@@ -376,46 +386,51 @@ Failures checkBottomEngineAtEveryBlockPhase() {
 // Setters of one side and of the loads, before and during a run
 Failures checkSettersOfOneSide() {
   Failures failures;
-  const UInt nx = 16, nz = 16, n = nx * nz;
-  {
-    // Displacements set on both sides as mirror images: one engine
+  const UInt n = 16 * 16;
+  // Displacements set before the run, component c of point i to top(i) on
+  // the top side and bottom(i) on the bottom side, and the step after which
+  // the bottom side has an engine
+  struct Before {
+    const char * what;
+    UInt c;
+    std::function<Real(UInt)> top, bottom;
+    long engine_after;
+  };
+  const Before cases[] = {
+      {"mirrored displacements", 0, [](UInt i) { return 1e-9 * std::sin(0.1 * i); },
+       [](UInt i) { return -1e-9 * std::sin(0.1 * i); }, never},
+      {"displacement of one side", 0, [](UInt) { return 0.; },
+       [](UInt i) { return (i == 7) ? 1e-9 : 0.; }, -1},
+      // Mirrored, but below ModalConvolutionEngine::mirrored_sample_bounds (in
+      // u3, which stays as it is in mode II); stored in single precision such
+      // samples are zeros, which are mirrored
+      {"a displacement of 1e-200", 2, [](UInt i) { return (i == 3) ? 1e-200 : 0.; },
+       [](UInt i) { return (i == 3) ? -1e-200 : 0.; },
+#if defined(CRACKLET_SINGLE_PRECISION_HISTORY)
+       never},
+#else
+       -1},
+#endif
+  };
+  for (const Before & before : cases) {
     Scenario s;
-    s.nx = nx;
-    s.nz = nz;
-    s.before_first_step = [n](SpectralModel & model) {
-      std::vector<Real> top(3 * n), bottom(3 * n);
+    s.before_first_step = [&before, n](SpectralModel & model) {
+      std::vector<Real> top(3 * n, 0.), bottom(3 * n, 0.);
       for (UInt i = 0; i < n; ++i) {
-        top[3 * i] = 1e-9 * std::sin(0.1 * i);
-        bottom[3 * i] = -top[3 * i];
+        top[3 * i + before.c] = before.top(i);
+        bottom[3 * i + before.c] = before.bottom(i);
       }
       model.setDisplacements(top, 0);
       model.setDisplacements(bottom, 1);
     };
-    s.dir = "mirror_setters_mirrored";
+    s.dir = "mirror_setters_before";
     Run run;
-    expectSameAsTwoEngines(failures, s, "mirrored displacements set before the run", &run);
-    expect(failures, !run.bottom_engine.back(), "mirrored displacements: the bottom side got an engine");
-  }
-  {
-    // Displacements set on one side only: an engine at the first push
-    Scenario s;
-    s.nx = nx;
-    s.nz = nz;
-    s.before_first_step = [n](SpectralModel & model) {
-      std::vector<Real> bottom(3 * n, 0.);
-      bottom[3 * 7] = 1e-9;
-      model.setDisplacements(bottom, 1);
-    };
-    s.dir = "mirror_setters_one_side";
-    Run run;
-    expectSameAsTwoEngines(failures, s, "displacement of one side set before the run", &run);
-    expect(failures, run.bottom_engine.front(), "displacement of one side: no engine at the first push");
+    expectSameAsTwoEngines(failures, s, std::string(before.what) + " set before the run", &run);
+    expectEngineAfter(failures, run, before.engine_after, before.what);
   }
   {
     // Bottom displacements changed in the middle of a run
     Scenario s;
-    s.nx = nx;
-    s.nz = nz;
     s.after_step = [](SpectralModel & model, UInt t) {
       if (t != 37)
         return;
@@ -426,16 +441,13 @@ Failures checkSettersOfOneSide() {
     s.dir = "mirror_setters_mid_run";
     Run run;
     expectSameAsTwoEngines(failures, s, "bottom displacement changed after step 37", &run);
-    expect(failures, !run.bottom_engine[37] && run.bottom_engine[38],
-           "bottom displacement changed after step 37: the engine came at another step");
+    expectEngineAfter(failures, run, 37, "bottom displacement changed after step 37");
   }
   {
     // The loads, set for both sides by the load setters, and the bottom load
     // written directly: the rate and state law reads neither the bottom load
     // nor the bottom stress, so the bottom side stays the mirror image
     Scenario s;
-    s.nx = nx;
-    s.nz = nz;
     s.after_step = [n](SpectralModel & model, UInt t) {
       if (t == 20) {
         std::vector<Real> loads(3 * n);
@@ -453,42 +465,21 @@ Failures checkSettersOfOneSide() {
     s.dir = "mirror_setters_loads";
     Run run;
     expectSameAsTwoEngines(failures, s, "load setters during the run", &run);
-    expect(failures, !run.bottom_engine.back(), "load setters: the bottom side got an engine");
-  }
-  {
-    // A sample below ModalConvolutionEngine::smallest_mirrored_sample: an
-    // engine at the first push, although the displacements are mirror images
-    // (in u3, which stays as it is in mode II). With single-precision
-    // storage they are zeros of the other sign, more than the list takes.
-    Scenario s;
-    s.nx = nx;
-    s.nz = nz;
-    s.before_first_step = [n](SpectralModel & model) {
-      std::vector<Real> top(3 * n, 0.), bottom(3 * n, 0.);
-      top[3 * 3 + 2] = 1e-200;
-      bottom[3 * 3 + 2] = -1e-200;
-      model.setDisplacements(top, 0);
-      model.setDisplacements(bottom, 1);
-    };
-    s.dir = "mirror_setters_tiny";
-    Run run;
-    expectSameAsTwoEngines(failures, s, "a displacement of 1e-200", &run);
-    expect(failures, run.bottom_engine.front(), "a displacement of 1e-200: no engine at the first push");
+    expectEngineAfter(failures, run, never, "load setters");
   }
   return failures;
 }
 
-// Restart files of a model with one engine are those of a model with two, a
-// model restarted from them continues as the other would, and mirror files
-// keep one engine; files that are not mirror images give an engine
+// Restart files of a model with one engine are those of a model with two
+// (here no zero has the other sign: byte for byte), a model restarted from
+// them continues as the other would, and mirror files keep one engine;
+// files that are not mirror images give an engine
 Failures checkRestartInEveryDirection() {
   Failures failures;
   const UInt B = ModalConvolutionEngine::block_length;
   for (bool broken_before_pause : {false, true}) {
     for (UInt pause : {2 * B + 5, 3 * B - 1}) {
       Scenario s;
-      s.nx = 16;
-      s.nz = 16;
       s.nb_steps = 4 * B + 3;
       if (broken_before_pause)
         s.after_step = bottomVelocityChangedAfter(2 * B);
@@ -502,12 +493,7 @@ Failures checkRestartInEveryDirection() {
       paused.two_engines = true;
       paused.dir = "mirror_restart_two";
       runRateState(paused);
-      for (const char * file : {"restart_U_0.cra", "restart_U_1.cra", "restart_state.cra",
-                                "restart_bottom_displacements.cra"})
-        expect(failures,
-               fileBytes(std::string("mirror_restart_one/restart_files/") + file) ==
-                   fileBytes(std::string("mirror_restart_two/restart_files/") + file),
-               what + ": " + file + " differs from the model with two engines");
+      expectSameRestartFiles(failures, "mirror_restart_one", "mirror_restart_two", what);
       // Continued with one and with two engines, from either set of files
       for (const char * from : {"mirror_restart_one", "mirror_restart_two"})
         for (bool two_engines : {false, true}) {
@@ -536,27 +522,69 @@ Failures checkRestartInEveryDirection() {
   }
   // 2D file into a 3D model
   Scenario in_2d;
-  in_2d.nx = 16;
   in_2d.nz = 1;
   in_2d.nb_steps = 40;
   in_2d.pause_after = 30;
   in_2d.dir = "mirror_restart_2d";
   runRateState(in_2d);
-  Run in_3d_runs[2];
-  for (bool two_engines : {false, true}) {
-    Scenario in_3d;
-    in_3d.nx = 16;
-    in_3d.nz = 4;
-    in_3d.nb_steps = 50;
-    in_3d.restart_from = "mirror_restart_2d";
-    in_3d.restart_from_2d = true;
-    in_3d.two_engines = two_engines;
-    in_3d.dir = "mirror_restart_3d";
-    in_3d_runs[two_engines] = runRateState(in_3d);
+  Scenario in_3d;
+  in_3d.nz = 4;
+  in_3d.nb_steps = 50;
+  in_3d.restart_from = "mirror_restart_2d";
+  in_3d.restart_from_2d = true;
+  in_3d.dir = "mirror_restart_3d";
+  Run run;
+  expectSameAsTwoEngines(failures, in_3d, "2D into 3D", &run);
+  expectEngineAfter(failures, run, never, "2D into 3D");
+  return failures;
+}
+
+// Zeros of the other sign: a field symmetric about the centre of a 256x256
+// plane, where FFTW 3.3.10 on x86-64 gives the bottom spectrum a few exact
+// zeros with the other sign (the third push after the patch; other FFTW
+// builds may give none, and the test then checks the rest). Paused right after the patch and
+// later, the model writes a bottom file that differs from that of a model
+// with two engines only in the signs of exact zeros, keeps one engine when
+// it reads the pair back, and continues as the uninterrupted model with two
+// engines; a model with two engines restarted from the same files does too.
+Failures checkPauseWithZerosOfOtherSign() {
+  Failures failures;
+  Scenario s;
+  s.nx = 256;
+  s.nz = 256;
+  s.patch = true;
+  s.history_steps = 40; // short histories: a light model
+  s.nb_steps = 16;
+  Scenario whole = s;
+  whole.two_engines = true;
+  whole.dir = "mirror_zeros_whole";
+  const Run uninterrupted = runRateState(whole);
+  std::size_t nb_zeros_of_other_sign = 0;
+  for (long pause : {6, 9}) {
+    const std::string at = "pause after step " + std::to_string(pause);
+    Scenario paused = s;
+    paused.pause_after = pause;
+    paused.dir = "mirror_zeros_one";
+    runRateState(paused);
+    paused.two_engines = true;
+    paused.dir = "mirror_zeros_two";
+    runRateState(paused);
+    expectSameRestartFiles(failures, "mirror_zeros_one", "mirror_zeros_two", at, &nb_zeros_of_other_sign);
+    for (bool two_engines : {false, true}) {
+      Scenario continued = s;
+      continued.restart_from = "mirror_zeros_one";
+      continued.two_engines = two_engines;
+      continued.dir = "mirror_zeros_continued";
+      const Run run = runRateState(continued);
+      const std::string how = at + (two_engines ? ", continued with two engines" : ", continued");
+      const std::vector<std::uint64_t> rest(uninterrupted.hashes.begin() + pause + 1,
+                                            uninterrupted.hashes.end());
+      expect(failures, run.hashes == rest, how + ": fields differ from the uninterrupted run");
+      if (!two_engines)
+        expectEngineAfter(failures, run, never, how);
+    }
   }
-  expect(failures, in_3d_runs[0] == in_3d_runs[1], "2D into 3D: fields differ");
-  expect(failures, !in_3d_runs[0].bottom_engine.empty() && !in_3d_runs[0].bottom_engine.back(),
-         "2D into 3D: the bottom side got an engine");
+  std::cout << "zeros of the other sign in the bottom files: " << nb_zeros_of_other_sign << std::endl;
   return failures;
 }
 
@@ -566,8 +594,6 @@ Failures checkInsideParallelRegion() {
 #if defined(_OPENMP)
   omp_set_num_threads(3);
   Scenario s;
-  s.nx = 16;
-  s.nz = 16;
   s.nb_steps = 50;
   s.after_step = bottomVelocityChangedAfter(36);
   s.dir = "mirror_parallel_region";
@@ -581,8 +607,7 @@ Failures checkInsideParallelRegion() {
     inside = runRateState(s);
   }
   expect(failures, inside == reference, "inside a parallel region: fields differ");
-  expect(failures, !inside.bottom_engine[36] && inside.bottom_engine[37],
-         "inside a parallel region: the engine came at another step");
+  expectEngineAfter(failures, inside, 36, "inside a parallel region");
 #endif
   return failures;
 }
@@ -677,10 +702,6 @@ Failures checkCohesiveLaws() {
 } // namespace
 
 /* -------------------------------------------------------------------------- */
-TEST(SpectralModelMirror, RateAndStateKeepsOneEngineWithTheResultsOfTwo) {
-  EXPECT_CHECK_PASSES(checkRateStateKeepsOneEngine);
-}
-
 TEST(SpectralModelMirror, EveryRateAndStateFormulationAndEvolutionLaw) {
   EXPECT_CHECK_PASSES(checkEveryFormulationAndEvolutionLaw);
 }
@@ -695,6 +716,10 @@ TEST(SpectralModelMirror, SettersOfOneSideAndLoadSetters) {
 
 TEST(SpectralModelMirror, RestartFilesAndContinuationInEveryDirection) {
   EXPECT_CHECK_PASSES(checkRestartInEveryDirection);
+}
+
+TEST(SpectralModelMirror, PauseWithZerosOfOtherSignKeepsOneEngineAndTheResults) {
+  EXPECT_CHECK_PASSES(checkPauseWithZerosOfOtherSign);
 }
 
 TEST(SpectralModelMirror, StepsInsideAParallelRegionOfTheCaller) {
