@@ -134,14 +134,12 @@ class PreintegratedKernels;
  *    real and imaginary parts), sample j in entry (j-1) mod N, as upstream.
  *    The values are HistoryValue: double, or float in a library built with
  *    CRACKLET_SINGLE_PRECISION_HISTORY (docs/design/convolution-engine.md#single-precision-history).
- *  - The samples of the current block: for a mode longer than a block, in
- *    the block buffer, B entries per mode, laid out mode after mode. Every
- *    push writes the new sample there and lane completion reads the block's
- *    samples from there, so both walk through memory in order instead of
- *    jumping between rings. At the next block start, just before the sweep,
- *    the B samples move into the ring, which the sweep reads anyway. Modes no
- *    longer than a block, and every mode of an engine with few modes (see
- *    min_modes_for_block_buffer), put their samples straight into the ring.
+ *  - The samples of the current block: in the block buffer, B entries per
+ *    mode, laid out mode after mode. Every push writes the new sample there
+ *    and lane completion reads the block's samples from there, so both walk
+ *    through memory in order instead of jumping between rings. At the next
+ *    block start, just before the sweep, the samples move into the ring,
+ *    which the sweep reads anyway.
  *  - The partial sums: [lane][mode][real or imaginary part of each of the
  *    five convolutions]. A push reads and writes lane h of every mode, which
  *    are adjacent.
@@ -200,17 +198,10 @@ public:
 #else
   using HistoryValue = double;
 #endif
-  // The three settings below are static so that tests can change them; the
+  // The two settings below are static so that tests can change them; the
   // library only reads them.
   // Below this amount of work (roughly in multiply-adds) a phase runs serially
   static Idx parallel_work_threshold;
-  // An engine with fewer modes keeps no block buffer. With few modes the steps
-  // between block starts run on one thread and the rings of the current block
-  // fit in the L2 cache, so copying the block costs time and saves nothing:
-  // the 2D harness cases (at most 1023 modes per side) were about 3% slower
-  // with the buffer at 4 and 16 threads, while the 3D cases (more than 8000
-  // modes per side) gain from it. Read when an engine is constructed.
-  static UInt min_modes_for_block_buffer;
   // Skip, in the sweep, the convolutions of an input that has been exactly
   // zero so far (see input_zero). Always on in a simulation; tests turn it off to compare.
   static bool skip_zero_inputs;
@@ -366,16 +357,12 @@ private:
   inline const Real * laneOf(UInt mode, UInt l) const {
     return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
   }
-  // A mode keeps the samples of the current block in the block buffer when its
-  // history is longer than a block and the engine has enough modes
-  // (min_modes_for_block_buffer); otherwise they go straight into its ring
-  inline bool hasBlockBuffer(UInt mode) const {
-    return use_block_buffer && (history_length[mode] > block_length);
-  }
   // Block buffer of a mode: B entries of entry_size values, sample
   // block_start+1+i in entry i
-  inline HistoryValue * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
-  inline const HistoryValue * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
+  inline HistoryValue * blockOf(UInt mode) { return block.get() + (Idx)entry_size * block_length * mode; }
+  inline const HistoryValue * blockOf(UInt mode) const {
+    return block.get() + (Idx)entry_size * block_length * mode;
+  }
 
   // Phase of a push for one mode: block sweep if a block starts, store, in-block update
   void pushMode(UInt mode, const Real * spectrum);
@@ -384,8 +371,8 @@ private:
   void sweepPastSamples(UInt mode, UInt block_start, UInt first_lane);
   // Add to lane h the terms of the samples pushed since block_start (lags 0..h)
   void completeLane(UInt mode, UInt block_start, UInt h);
-  // Copy the B samples of the block that ended at block_start from the block
-  // buffer into the ring (before the sweep of the next block reads them)
+  // Copy the last min(B, N) samples of the block that ended at block_start from
+  // the block buffer into the ring (before the sweep of the next block reads them)
   void moveBlockToHistory(UInt mode, UInt block_start);
   // Recompute the partial sums of the current block from the history (after a restart)
   void rebuildPendingSums();
@@ -468,13 +455,10 @@ private:
   // part of a convolution]: a push reads and writes one lane of every mode, so
   // the modes of a lane are adjacent
   std::unique_ptr<Real[]> pending;
-  // Samples of the current block, mode after mode, B entries per mode with a
-  // block buffer (sample block_start+1+i in entry i). Pushes and lane completion
-  // then walk through memory in order; the rings are only written at block starts.
-  std::vector<Idx> block_offset;
+  // Samples of the current block, mode after mode, B entries per mode (sample
+  // block_start+1+i in entry i). Pushes and lane completion then walk through
+  // memory in order; the rings are only written at block starts.
   std::unique_ptr<HistoryValue[]> block;
-  // False for an engine with fewer modes than min_modes_for_block_buffer
-  bool use_block_buffer;
   // Inputs of the convolutions (uL, u2, uT) that have been exactly zero in
   // every sample of every mode so far, as in the u3 of an in-plane 2D run.
   // Their convolutions are sums of zero terms, which are +0 as long as the

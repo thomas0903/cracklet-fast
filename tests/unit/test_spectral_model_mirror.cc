@@ -343,28 +343,21 @@ Failures checkEveryFormulationAndEvolutionLaw() {
   return failures;
 }
 
-// The bottom side leaves the mirror at every phase of a block, with and
-// without the block buffer, and on several threads with the modes split
-// between the threads
+// The bottom side leaves the mirror at every phase of a block, and on
+// several threads with the modes split between the threads
 Failures checkBottomEngineAtEveryBlockPhase() {
   Failures failures;
   const UInt B = ModalConvolutionEngine::block_length;
-  const UInt saved_buffer = ModalConvolutionEngine::min_modes_for_block_buffer;
   const Idx saved_threshold = ModalConvolutionEngine::parallel_work_threshold;
-  for (bool block_buffer : {true, false}) {
-    ModalConvolutionEngine::min_modes_for_block_buffer =
-        block_buffer ? 0 : std::numeric_limits<UInt>::max();
-    for (UInt step = 2 * B; step < 3 * B; ++step) {
-      Scenario s;
-      s.nb_steps = 3 * B + 8;
-      s.after_step = bottomVelocityChangedAfter(step);
-      s.dir = "mirror_block_phase";
-      const std::string what = std::string(block_buffer ? "with" : "without") +
-                               " block buffer, change after step " + std::to_string(step);
-      Run run;
-      expectSameAsTwoEngines(failures, s, what, &run);
-      expectEngineAfter(failures, run, step, what);
-    }
+  for (UInt step = 2 * B; step < 3 * B; ++step) {
+    Scenario s;
+    s.nb_steps = 3 * B + 8;
+    s.after_step = bottomVelocityChangedAfter(step);
+    s.dir = "mirror_block_phase";
+    const std::string what = "change after step " + std::to_string(step);
+    Run run;
+    expectSameAsTwoEngines(failures, s, what, &run);
+    expectEngineAfter(failures, run, step, what);
   }
 #if defined(_OPENMP)
   // All phases on threads, also for these few modes
@@ -378,7 +371,6 @@ Failures checkBottomEngineAtEveryBlockPhase() {
     expectSameAsTwoEngines(failures, s, "3 threads, change after step " + std::to_string(step));
   }
 #endif
-  ModalConvolutionEngine::min_modes_for_block_buffer = saved_buffer;
   ModalConvolutionEngine::parallel_work_threshold = saved_threshold;
   return failures;
 }

@@ -135,31 +135,25 @@ TEST(LargeTeams, ConvolutionEnginesOfBothSides) {
 #if defined(_OPENMP)
   SavedThreads saved;
   const Idx saved_threshold = Engine::parallel_work_threshold;
-  const UInt saved_min_modes = Engine::min_modes_for_block_buffer;
   Engine::parallel_work_threshold = 0; // always on threads
   for (UInt nb_modes : {200u, 20u}) {
-    for (bool block_buffer : {true, false}) {
-      SCOPED_TRACE(::testing::Message() << nb_modes << " modes per side, "
-                                        << (block_buffer ? "with" : "without") << " block buffer");
-      Engine::min_modes_for_block_buffer = block_buffer ? 0 : std::numeric_limits<UInt>::max();
-      const Side top(nb_modes, 1), bot(nb_modes, 2);
-      const UInt nb_pushes = 3 * B + 5;
-      setTeam(1);
-      const auto reference = runEngines(top, bot, nb_pushes);
-      for (int threads : large_teams) {
-        const int team = setTeam(threads);
-        if (team != threads) {
-          std::cout << "skipped " << threads << " threads: a team gets only " << team << std::endl;
-          continue;
-        }
-        const auto outputs = runEngines(top, bot, nb_pushes);
-        for (UInt p = 0; p < nb_pushes; ++p)
-          ASSERT_TRUE(sameBits(outputs[p], reference[p])) << threads << " threads, push " << p + 1;
+    SCOPED_TRACE(::testing::Message() << nb_modes << " modes per side");
+    const Side top(nb_modes, 1), bot(nb_modes, 2);
+    const UInt nb_pushes = 3 * B + 5;
+    setTeam(1);
+    const auto reference = runEngines(top, bot, nb_pushes);
+    for (int threads : large_teams) {
+      const int team = setTeam(threads);
+      if (team != threads) {
+        std::cout << "skipped " << threads << " threads: a team gets only " << team << std::endl;
+        continue;
       }
+      const auto outputs = runEngines(top, bot, nb_pushes);
+      for (UInt p = 0; p < nb_pushes; ++p)
+        ASSERT_TRUE(sameBits(outputs[p], reference[p])) << threads << " threads, push " << p + 1;
     }
   }
   Engine::parallel_work_threshold = saved_threshold;
-  Engine::min_modes_for_block_buffer = saved_min_modes;
 #else
   GTEST_SKIP() << "built without OpenMP";
 #endif
