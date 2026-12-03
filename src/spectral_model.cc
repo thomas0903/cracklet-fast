@@ -53,19 +53,21 @@ namespace {
    The loops over the interface points of this file use point_loop_threshold,
    which CohesiveLaw uses too: with that law, either every point loop of the
    step runs on threads or none does, and each thread finds in its cache the
-   points it wrote in the loop before (#one-rule-for-the-point-loops).
+   points it wrote in the loop before
+   (docs/design/threading.md#one-rule-for-the-point-loops).
    CohesiveLawViscoelastic and RateAndStateLaw have thresholds of their own.
 
    The transforms of the two sides run side by side, one on each of two
    threads, from 4096 points. On four threads or more, when idle threads
    sleep, they also need 512 points per thread, as the point loops do
-   (#thresholds). From 4096 points, running them side by side takes time off
-   the step already on two threads (#measured-transforms-and-serial-loops). */
+   (docs/design/threading.md#thresholds). From 4096 points, running them side
+   by side takes time off the step already on two threads
+   (docs/design/threading.md#measured-transforms-and-serial-loops). */
 using cRacklet::ThreadThreshold;
 using cRacklet::internal::pointBlockOfThisThread;
 using cRacklet::internal::useThreads;
 
-// The loops over the interface points
+// Threshold of every loop over the interface points in this file
 constexpr ThreadThreshold points_threshold = cRacklet::point_loop_threshold;
 // The transforms of both sides at the same time, one on each of two threads
 constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
@@ -154,6 +156,8 @@ std::string kernelFileName(Real nu, ModalConvolutionEngine::Kernel kernel, UInt 
 
   const char * kernel_name = (kernel == ModalConvolutionEngine::_h11) ? "h11"
     : (kernel == ModalConvolutionEngine::_h22) ? "h22" : "k12";
+  // Hundredths of nu. The +1 keeps a ratio that roundoff put just below a
+  // hundredth on that hundredth: 0.3499999999 gives 349 thousandths, still 35.
   UInt nu_digits = (UInt)(nu*1000);
   nu_digits = 0.1*(nu_digits+1);
 
@@ -825,7 +829,8 @@ void SpectralModel::computeStress() {
   };
 
   const bool parallel_points = useThreads(total_n_ele, points_threshold);
-  // false when a side's transform splits its blocks over the threads
+  // false below transforms_threshold (4096 points), on one thread, and when a
+  // side's transform splits its blocks over the threads
   const bool sides_concurrently =
     transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
 

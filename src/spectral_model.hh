@@ -194,8 +194,9 @@ private:
   // Compute the modal numbers (i.e frequencies)
   template <UInt interface_dim> void initFrequency();
   // Create the convolution engines of the two sides: mode directions, history
-  // lengths, kernel tables and kernel files. If blank is true, only read the
-  // kernel files and print the memory the engines would need
+  // lengths, kernel tables and kernel files. If blank is true, create no table
+  // and no engine (the rest is done as in a normal run) and print the memory
+  // they would need
   void initConvolutionEngines(bool blank);
   // Write the traction spectrum of one side for the modes [first_mode, end_mode)
   // from its convolution integrals and its current displacement spectrum
