@@ -3,7 +3,9 @@
 # Jobs (they run in parallel):
 #   linux-gcc     GCC Release with OpenMP and the Python interface, the upstream
 #                 configuration. Two jobs: the test suite with 1 and with 4
-#                 OpenMP threads.
+#                 OpenMP threads. The first also builds the option
+#                 CRACKLET_SINGLE_PRECISION_HISTORY and runs its unit tests
+#                 and a smoke comparison with upstream.
 #   linux-clang   clang Release without OpenMP, built with -Wall -Wextra. The
 #                 warnings are listed in the job summary.
 #   sanitizers    GCC RelWithDebInfo with AddressSanitizer, UBSan and the
@@ -193,6 +195,40 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/smoke.md"
           python3 benchmarks/selftest_compare.py "$RUNNER_TEMP/smoke-upstream" || status=1
           python3 benchmarks/selftest_run.py build || status=1
+          exit $status
+
+      # The option CRACKLET_SINGLE_PRECISION_HISTORY stores the convolution
+      # history in float. Once per pull request: the library with the option,
+      # its unit tests, and the smoke tier compared with upstream's run of the
+      # step above, with tolerances that fit the option's measured difference
+      # of about 1e-7 of the field scale (docs/design/convolution-engine.md,
+      # "Single-precision history"). mode2_slip_weakening_2d is left out: its
+      # crack launch depends on a test of an opening that is exactly zero, and
+      # the option decides it the other way (same page). GoogleTest is taken
+      # from the build above instead of a second download.
+      - name: Single-precision history build, unit tests and smoke comparison
+        if: matrix.omp_threads == 1
+        run: |
+          status=0
+          cmake -S . -B build-sp -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCRACKLET_SINGLE_PRECISION_HISTORY=ON \
+            -DCRACKLET_TESTS=ON \
+            -DCRACKLET_MULTI_THREADED=ON \
+            -DCRACKLET_BENCHMARKS=ON \
+            -DCRACKLET_EXAMPLES=OFF \
+            -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="$PWD/build/_deps/googletest-src"
+          cases=$(for f in benchmarks/cases/*.cc; do echo "bench_$(basename "$f" .cc)"; done)
+          cmake --build build-sp --parallel --target unit_tests $cases
+          (cd build-sp && ctest --output-on-failure --parallel "$(getconf _NPROCESSORS_ONLN)" --timeout 900 -R '\.')
+          python3 benchmarks/run.py --build build-sp --out "$RUNNER_TEMP/smoke-single" --label single-precision \
+            --tier smoke --threads 1 --reps 1 --reps-top 1 --dump-threads all
+          python3 benchmarks/compare.py "$RUNNER_TEMP/smoke-upstream" "$RUNNER_TEMP/smoke-single" \
+            --correctness-only --field-tol 1e-5 --l2-tol 1e-5 --obs-tol 1e-5 \
+            --cases asperity_3d,asperity_restart_3d,asperity_restart_3d_output,bimaterial_3d,rate_state_3d,rough_surface_3d,bimaterial_2d,rate_state_2d,viscoelastic_2d,mode2_slip_weakening_3d,mode2_rate_state_3d,mode2_rate_state_2d \
+            --markdown "$RUNNER_TEMP/smoke-single.md" > /dev/null || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/smoke-single.md"
           exit $status
 
       - name: ccache statistics
