@@ -25,52 +25,25 @@ if(FORCE_COLORED_OUTPUT)
   endif()
 endif()
 
-# cRacklet's compiler flags for its build types are set as variables of this
-# directory, not in the cache. They apply to cRacklet's own targets (the
-# library, the Python module, the tests and the examples), a value given with
-# -DCMAKE_CXX_FLAGS_<CONFIG> is kept, and a parent project that adds cRacklet
-# with add_subdirectory keeps its own flags. The cache entries
-# CMAKE_CXX_FLAGS_<CONFIG>, which ccmake shows, are therefore not what
-# cRacklet compiles with; CRACKLET_CXX_FLAGS_<CONFIG> records that, below.
-# The release flags below replace CMake's default; the flags appended with
-# _cracklet_append_cxx_flag are added to any value.
-#
-# Edge cases, as they are:
-# - A release value given by the user that is exactly CMake's default
-#   counts as not given, and gets cRacklet's flags.
-# - A toolchain file's CMAKE_CXX_FLAGS_RELEASE_INIT is what CMake's default
-#   is compared with, so it is replaced by cRacklet's flags, as before.
-# - A user value with -fmath-errno keeps it: -fno-math-errno is not added.
-macro(_cracklet_append_cxx_flag config flag)
-  if(NOT " ${CMAKE_CXX_FLAGS_${config}} " MATCHES " ${flag} ")
-    string(STRIP "${CMAKE_CXX_FLAGS_${config}} ${flag}" CMAKE_CXX_FLAGS_${config})
-  endif()
-endmacro()
-
+# cRacklet's flags for its build types are variables of this directory, so
+# that a value given with -DCMAKE_CXX_FLAGS_<CONFIG> and a parent project's
+# flags are kept. A release value equal to CMake's default counts as not given.
 string(STRIP "${CMAKE_CXX_FLAGS_RELEASE}" _cracklet_given_release_flags)
 string(STRIP "${CMAKE_CXX_FLAGS_RELEASE_INIT}" _cracklet_default_release_flags)
 if(_cracklet_given_release_flags STREQUAL _cracklet_default_release_flags)
   set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -DAKANTU_NDEBUG")
 endif()
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  # std::sqrt and the other <cmath> functions set errno on a domain error
-  # unless told otherwise. Keeping that possible makes GCC and Clang on Linux
-  # follow every inline sqrt with a check and a fallback library call, and
-  # treat exp, pow and the like as functions with a side effect: loops that
-  # contain them cannot be vectorized and repeated calls cannot be merged.
-  # cRacklet never reads errno, and the flag changes no computed value
-  # (Apple Clang already defaults to it).
-  if(NOT " ${CMAKE_CXX_FLAGS_RELEASE} " MATCHES " -fmath-errno ")
-    _cracklet_append_cxx_flag(RELEASE -fno-math-errno)
-  endif()
+  # cRacklet never reads errno. Without this flag, sqrt, exp and pow keep a
+  # side effect that blocks inlining and vectorisation; no result changes.
+  string(APPEND CMAKE_CXX_FLAGS_RELEASE " -fno-math-errno")
 endif()
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-  _cracklet_append_cxx_flag(DEBUG -ggdb3)
-  _cracklet_append_cxx_flag(RELWITHDEBINFO -ggdb3)
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -ggdb3")
+  string(APPEND CMAKE_CXX_FLAGS_RELWITHDEBINFO " -ggdb3")
 endif()
 
-# The flags cRacklet's targets use, for tools that read the cache, such as
-# benchmarks/run.py.
+# The flags cRacklet's targets use, for benchmarks/run.py, which reads the cache
 foreach(_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
   set(CRACKLET_CXX_FLAGS_${_config} "${CMAKE_CXX_FLAGS_${_config}}" CACHE INTERNAL
     "C++ flags of cRacklet's targets in the ${_config} configuration")
