@@ -13,10 +13,11 @@ The page describes the engine as it is on `main`: the engine of [#16](https://gi
 5. [Vectorisation without intrinsics](#vectorisation-without-intrinsics)
 6. [Threads](#threads)
 7. [Memory](#memory)
-8. [How we know the results are right](#how-we-know-the-results-are-right)
-9. [Tried and rejected](#tried-and-rejected)
-10. [Known limits](#known-limits)
-11. [Where things are in the code](#where-things-are-in-the-code)
+8. [Single-precision history](#single-precision-history)
+9. [How we know the results are right](#how-we-know-the-results-are-right)
+10. [Tried and rejected](#tried-and-rejected)
+11. [Known limits](#known-limits)
+12. [Where things are in the code](#where-things-are-in-the-code)
 
 ## What upstream computes in a time step
 
@@ -309,6 +310,113 @@ The 2D bimaterial case is the one case where the fork uses more memory than upst
 
 The blank estimate printed by `initModel(beta, true)` keeps upstream's line of text and counts the engine and table: 220.7 MB instead of 298.2 MB at 256x64 with 600 steps (#16; the #17 buffer adds to it for models with at least 4097 modes per side).
 
+## Single-precision history
+
+The CMake option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the history rings and the block buffer as `float`. The history is about 80% of the memory of a production run, so a 3D run needs about 0.58 of the memory of the default build. Each stored sample keeps about seven significant digits, and results differ from the default build by up to about 1e-6 of the field scale, where the default build agrees with upstream to about 1e-12. Whether that is enough is the maintainers' decision ([question 36](../questions-for-maintainers.md#36-is-a-single-precision-history-acceptable-for-your-science)), so the option is off by default. With it off the engine compiles to the same machine code as before (GCC 13 on x86-64: every function of `modal_convolution_engine.cc`; Apple clang on ARM: every function but `memoryInBytes`, which is set-up code), and the test outputs and benchmark fields are byte for byte those of `main`.
+
+```sh
+cmake -S . -B build-sp -DCRACKLET_MULTI_THREADED=ON -DCRACKLET_SINGLE_PRECISION_HISTORY=ON
+```
+
+### What is stored in single precision
+
+- The rings, $6N$ values per mode: the samples the sweep reads.
+- The block buffer, $6B$ values per mode. A sample must have one value wherever it is read, in the block buffer, in the ring, in a restart file and in the replay after a restart, or a paused run would no longer continue with the bits of an uninterrupted one: lane completion reads the block buffer, the sweep of the next block reads the ring, and the replay refills the buffer from the ring. With both in `float`, `pushMode` rounds each sample once, as it stores it, and every copy after that is exact. The buffer also halves.
+- Everything else stays double. The partial sums add up to tens of thousands of terms, and in `float` every addition would round. The kernel table is shared between modes, is about 5% of the memory, and keeps upstream's values bit for bit. The spectrum of the current displacement (the instantaneous term of the traction), the outputs and all arithmetic stay double: a `float` converts to a `double` exactly, so the multiply-adds are those of the default build, applied to rounded samples.
+
+The type is `ModalConvolutionEngine::HistoryValue`. The pointers to the rings and the block buffer, `memoryInBytes`, the rounding in `pushMode` and `readRestart` and the conversions where the history is read are the whole change; nothing else in the library knows the type.
+
+### At compile time
+
+A switch at run time would need the engine as a template on the storage type, compiled twice, an interface in `SpectralModel` that hides which one it holds (it calls the inline `convolution` five times per mode and step), and a public way to choose: a new method on `SpectralModel` and in the Python module, which this fork keeps as upstream's. That is a few hundred lines against about forty, and a hot call behind an indirection in the default build. With a CMake option the default build cannot be affected, and a user who wants both configures two build directories. The option is a compile definition of the library target, public so that the unit tests, which include the engine's private header, see the same type.
+
+### Restart files
+
+Restart files keep upstream's format and layout, doubles. A `float` converts to a `double` exactly, so the file holds the stored values. `readRestart` rounds each value to `float`, which is exact for a file of a single-precision build and a rounding for a file of the default build or of upstream. `tools/compat/cross_restart.py` loads and continues every case in all directions between a single-precision build, the default build and upstream; every field, file and history value agrees within 2.3e-7 of its scale. Between two single-precision builds every comparison is bitwise, and a paused single-precision run continues with the bits of the uninterrupted run (`SpectralModelConvolutions.PauseRestartContinuesBitwise` and the engine's restart tests, which run in both builds).
+
+### Vectorisation
+
+The sweep reads one history value per entry and multiplies it with $B$ consecutive kernel entries. The value is converted once and broadcast, and the loop over the lanes is unchanged: in the AVX2 version GCC 13 emits the same 24 packed multiply-adds as in the default build, and one `vcvtss2sd` per history value read; the baseline version converts with `cvtss2sd` in the same way. Apple clang on ARM vectorises across the lanes as in the default build. No intrinsics.
+
+### Measured differences
+
+The default and the single-precision build of the same commit, on the 16-core AMD EPYC Milan machine with GCC 13.3, with the measure of `benchmarks/compare.py`: for each field, the largest difference divided by the field's largest value. Every case of the standard tier at 1 and at 16 threads (the same numbers at both), and the production cases of the large tier at 4 threads:
+
+| case | grid, steps | single against default | default against upstream |
+|---|---|---:|---:|
+| `mode2_slip_weakening_3d` | 256x256, 1000 | 1.9e-7 (crack state: see below) | 2.3e-14 |
+| | 512x512, 500 | 2.6e-8 (crack state: see below) | 1.1e-14 |
+| `mode2_rate_state_3d` | 256x256, 1000 | 4.2e-9 | 4.8e-13 |
+| | 512x512, 500 | 7.1e-10 | 1.0e-13 |
+| `rough_surface_3d` | 256x256, 2000 | 1.8e-8 (output files 1.2e-7) | 2.6e-13 |
+| | 512x512, 2000 | 1.3e-8 | 1.6e-13 |
+| `mode2_slip_weakening_2d` | 1024, 5000 | 1 (a different run, see below) | 4.1e-14 |
+| `mode2_rate_state_2d` | 512, 20 000 | 6.0e-11 | 4.2e-12 |
+| `asperity_3d` | 256x64, 600 | 1.2e-7 | 8.1e-14 |
+| `asperity_restart_3d` | 256x64, 400 | 1.6e-7 | 4.8e-14 |
+| `asperity_restart_3d_output` | 256x64, 400 | 1.6e-7 (output files 2.3e-7) | 5.7e-14 |
+| `bimaterial_3d` | 128x128, 400 | 1.5e-8 | 1.1e-13 |
+| `rate_state_3d` | 128x128, 400 | 1.5e-9 | 6.0e-14 |
+| `bimaterial_2d` | 2048, 3500 | 1.4e-8 | 4.6e-13 |
+| `rate_state_2d` | 256, 20 001 | 3.0e-11 | 1.3e-12 |
+| `viscoelastic_2d` | 512, 5000 | 9.8e-7 | 5.3e-13 |
+
+The last column is the default build against upstream from [../benchmark-tables.md](../benchmark-tables.md#measured-differences-against-upstream); the two versions of the sweep differ from each other by about 1e-13.
+
+Value by value, over values above a thousandth of their field's maximum, the relative difference is up to 1e-4 in these runs (in `viscoelastic_2d`, near zero crossings of the velocities), 1e-6 to 7e-5 in the other cohesive cases and below 1e-7 with rate and state; the longer slip-weakening run below reaches 6e-4. The observables written with `--dump` (energies, mean slip, slip rates) deviate by at most 1.6e-7 of their largest value over the run, apart from the crack-tip and broken-area observables of `mode2_slip_weakening_3d`, explained below. The results are identical at 1, 2, 4 and 16 threads.
+
+Against run length, the difference falls in the rate-and-state and rough-surface runs and grows about linearly in the slip-weakening and viscoelastic runs. Fields compared at several steps of one run of each case:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../figures/single-precision-history-dark.svg">
+  <img alt="Largest difference between the single-precision and the default build against the number of steps: viscoelastic_2d and mode2_slip_weakening_3d grow from about 1e-7 to about 1e-6 over 4000 to 5000 steps, rough_surface_3d falls from 7e-7 to 3e-8 over 8000 steps, the rate-and-state cases stay between 1e-11 and 3e-9, all above the default build's 4e-12 against upstream" src="../figures/single-precision-history-light.svg">
+</picture>
+
+The rate-and-state runs peak while the instability grows and fall to about 1e-10 once the interface slides; the rough surface peaks in the first thousand steps and falls as the interface breaks. `mode2_slip_weakening_3d` (128x128, 4000 steps) and `viscoelastic_2d` (loaded every step) grow about linearly and reach about 1e-6 after 4000 to 5000 steps. If that growth continued, a 20 000-step slip-weakening run would end near 5e-6; no run that long was made.
+
+### What changes beyond the fields: crack state 3 in homogeneous slip weakening
+
+In a homogeneous model loaded in shear, the normal opening is zero in exact arithmetic. In the default build it comes out as roundoff of about 1e-19 m; with single-precision storage it is about 1e-13 m. The cohesive law calls a point closed, computes contact velocities and sets its crack state to 3, when its predicted opening is below $-\varepsilon$ with $\varepsilon = 2.2 \cdot 10^{-16}$ (`cRacklet::is_negative`, an absolute threshold in metres). The single-precision roundoff crosses it, so in `mode2_slip_weakening_3d` some broken points read state 3 instead of 2: 1484 of 36296 at 256x256 after 1000 steps, 715 of 16976 at 512x512 after 500 steps. Without a contact law a closed point carries no shear strength, and the fields agree within 2e-7. Every point breaks (state 2 or 3) at the same step in both builds. What changes is code that looks for state 2:
+
+- `getCrackTipPosition` returns the first point of a row that is not in state 2, so a point in state 3 behind the front looks like the tip. The case's crack-tip observable differs by up to half of the domain, and its broken fraction (state 2 only) by 4%.
+- `SimulationDriver::launchCrack` stops when that tip jumps by more than two elements between checks. In `mode2_slip_weakening_2d` it stopped after 11 checks with a crack of 0.09 m instead of 35 checks and 0.31 m, below the critical length, and the crack arrested: the run is a different run (the difference of 1 in the table).
+
+The bimaterial and rough-surface cases, where the normal opening is not zero, and the rate-and-state law, which has no contact test, are not affected. Making the contact test and the tip search treat an opening within roundoff of zero as open would remove this, but that changes upstream code and the default build's behaviour, so it is left to the maintainers (question 36).
+
+### Memory and speed
+
+Peak resident memory of the production cases (default / single precision, MiB), and the 4096x4096 projection with the method of [../benchmarks.md](../benchmarks.md#memory-and-the-core-request-at-4096x4096) (linear in the grid points from 1024x1024):
+
+| grid | `mode2_slip_weakening_3d` | `mode2_rate_state_3d` | `rough_surface_3d` | single / default |
+|---|---:|---:|---:|---:|
+| 256x256 | 1077 / 630 | 1078 / 631 | 1079 / 632 | 0.585 |
+| 512x512 | 4247 / 2467 | 4253 / 2473 | 4252 / 2472 | 0.581 |
+| 1024x1024 (40 steps) | 16835 / 9732 | 16863 / 9759 | 16836 / 9732 | 0.578 |
+| 4096x4096, projected | 283 / 164 GB | 283 / 164 GB | 283 / 164 GB | |
+
+At 4096x4096 the default build needs the 64-core request on the maintainers' nodes, and the single-precision build fits the 32-core request (7000 MiB per core, 235 GB; 224 GB at 7 GB per core) with both production laws. The design accounting of [Memory](#memory) gives the same: the rings go from 225 to 112 GB and the block buffer from 12.9 to 6.5 GB, which takes the peak from about 283 to about 164 GB.
+
+Speed, the two builds interleaved (default, single, single, default, twice) with the machine to themselves, median of four runs of the whole process in seconds (default / single precision):
+
+| case | grid, steps | 1 thread | 4 threads | 16 threads |
+|---|---|---:|---:|---:|
+| `mode2_slip_weakening_3d` | 256x256, 1000 | 25.35 / 25.01 | 7.46 / 7.57 | 3.08 / 2.72 |
+| | 512x512, 500 | | | 7.42 / 6.17 |
+| `mode2_rate_state_3d` | 256x256, 1000 | 29.08 / 29.00 | 8.65 / 8.73 | 3.64 / 3.29 |
+| | 512x512, 500 | | | 9.09 / 8.24 |
+| `rough_surface_3d` | 256x256, 2000 | 56.02 / 56.45 | 16.21 / 16.41 | 6.49 / 5.92 |
+| | 512x512, 2000 | | | 31.81 / 27.08 |
+| `mode2_rate_state_2d` | 512, 20 000 | 4.64 / 4.64 | 3.39 / 3.14 | 2.51 / 2.28 |
+| `viscoelastic_2d` | 512, 5000 | 2.54 / 2.46 | 1.21 / 1.20 | 0.73 / 0.71 |
+
+At 1 and 4 threads the two builds are within 1% of each other on the 3D cases, which is the noise of this machine. At 16 threads, where the sweep is limited by memory traffic, the single-precision build is 10 to 13% faster at 256x256 and 10 to 20% faster at 512x512. The single-precision build executes 10 to 13% more instructions in the second half of each run (user-space instructions of the full run minus a run of half the steps, one thread: 102.7 against 114.9 billion for `mode2_slip_weakening_3d`, 217.7 against 243.2 billion for `rough_surface_3d`), one conversion for each history value read where the default build folds the load into the multiply-add. On this machine that costs no time at one thread, where the step waits on memory as well; on a machine where the sweep is limited by arithmetic instead, the low thread counts could be slower. Not measured on the maintainers' Ice Lake nodes.
+
+The upstream test programs that print values with six significant digits see the difference in their last digit: `test_bima_fract`, `test_bima_fract_restart`, `test_rate_and_state_PMMA`, `test_convergence_high_vlim` and `test_cohesive_viscoelastic` differ from their `.verified` files on ARM and with the AVX2 sweep on x86-64, and `test_asperity` and `test_asperity_restart` as well with the baseline sweep. The other upstream tests print values that do not change in six digits, or nothing that depends on the history. The `.verified` files stay as they are; CI builds the option and runs its unit tests and a smoke comparison with upstream with a tolerance of 1e-5 on every pull request (the largest smoke difference is 9.7e-7); with a cold compiler cache the step takes about 40 s, inside a job that ends before the longest one.
+
+### Where it would meet other work
+
+Draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62) stores the $u_2$ history only for modes where it is not zero, in a second ring per mode. Its rings would take `HistoryValue` as well, and its test for an exact zero must read the stored (rounded) value, as `noteNonzeroInputs` does here: a sample below the smallest `float` rounds to zero. A shared engine for identical materials changes who owns the rings, not their type. Both meet this change in the declarations of the arrays and in `memoryInBytes`.
+
 ## How we know the results are right
 
 - Engine against the legacy manager. `ConvolutionManager`, `SpectralConvolutionManager` and `RingBuffer` keep upstream's arithmetic (the fork added an include guard and, in #44, accessors that say how far a kernel file reaches) and serve as the reference. The unit tests compare the engine with them for history lengths 1, 2, $B-1$, $B$, $B+1$, $2B+3$, 37, 300 and 549, every block phase and ring wrap, the $k = 0$ and $m = 0$ directions and shared rows. The first review of #16 compared engine, legacy manager and a `long double` sum over 3000 pushes and more than 100 history lengths: largest difference 5.7e-16 relative for the engine, 3.9e-16 for the legacy manager.
@@ -331,7 +439,7 @@ These were measured or analysed and left out. They are listed so that nobody has
 | Zero padding of the kernel rows | Would let every lane run to the same length, but the replay would multiply overwritten entries by zero and could flip the sign of an exact zero. The lane-by-lane tail it would save took 2.6% of the run at one thread. | #16, council review of #16 |
 | Block length 8 or 32 | 512x512 `onset_of_sliding`, 800 requested steps: $B = 8$ 12.6 s at 16 threads and 53.3 s at 1, $B = 16$ 11.8 s and 48.9 s, $B = 32$ 14.3 s and 86.3 s; peak RSS 4.08, 4.34 and 4.87 GB. 256x64 asperity: $B = 8$ 3.93 s and 1.50 s, $B = 16$ 3.67 s and 1.48 s, $B = 32$ 4.10 s and 1.45 s at 1 and 16 threads. $B = 16$ kept. Earlier prototypes on synthetic data had shown the sweep bandwidth-bound at 16 threads, so a longer block helps there and costs registers and cache at one thread. | #17, #16 |
 | Storing the rotated components of the block samples | 5.7 ms against 5.35 ms per engine step: twice the buffer traffic, and lane completion is limited by memory, not by the rotations. Reverted. | #17 |
-| float32 history | Would halve the history. Not implemented and not measured: the owner allowed approximations only as options, with measurements, and it was never needed for the target. | ideation, design |
+| float32 history by default | Halves the history, and moves results from about 1e-12 to about 1e-7 of upstream's. Built as an option, off by default ([Single-precision history](#single-precision-history)). | ideation, design; this option |
 | Kernel fitting (sums of exponentials; a Chebyshev table for the $H_{33}$ Bessel kernel, about 1e-15) | Not bitwise, kept out of the default path; not implemented. The table fill already costs 3% of a run at one thread. | ideation, design |
 | FFT-based convolution for the long tails of low modes | In the production regime the work is spread evenly over the wavenumber magnitude, and modes with $N > 512$ carry about a quarter of it, so even free tails would gain at most about 25%; one ideation report estimated less than 1.91x on the benchmark case from the share of modes with a cut-off of 256 or more (47% of the work). Not built. | design, ideation |
 | One fixed split of each side's modes between all threads, the same in every phase (for two-socket placement) | 3 to 7% slower on the 2D cases at 2 to 16 threads on the single-socket benchmark machine (alternating runs, `bimaterial_2d` at 4 threads 1.62 to 1.82 s against 1.64 to 1.68 s); its benefit on two sockets cannot be measured there. Reverted. A split per side was 5 to 9% slower on 2D too. | #17 |

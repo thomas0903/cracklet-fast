@@ -231,7 +231,9 @@ The compile interface is the source of the one incompatibility below.
   `-march=native` (`-mcpu=native` on ARM) and changes results at roundoff
   level. `CRACKLET_SWEEP_VERSIONS` (#39, default `ON`) builds the sweep of
   the convolutions for baseline x86-64 and for AVX2 with FMA; `OFF` builds
-  the baseline version only (see "Results" below). `-DFORCE_COLORED_OUTPUT=ON`
+  the baseline version only (see "Results" below).
+  `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the convolution
+  history in single precision (see "Results" below). `-DFORCE_COLORED_OUTPUT=ON`
   configures (#42; upstream called an undefined `add_flags`).
 - CMake minimum: 3.11, and 3.18 with the unit tests (#42; upstream declared
   3.10, which drops a source property cRacklet uses without a word). The unit
@@ -451,6 +453,29 @@ included, the files are byte-identical to those of `main` before #61.
   rows.
 - Since #16, every pull request kept the results of the `main` it started
   from bit for bit, except where its entry below says otherwise.
+- The option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the
+  convolution history as `float`. With it off nothing is compiled
+  differently. With it on, results differ from the default build by up to
+  about 1e-6 of the field scale (1e-11 to 2e-7 on most benchmark cases,
+  1e-6 on `viscoelastic_2d`, growing about linearly with the run length in
+  the slip-weakening and viscoelastic cases), and value by value by up to
+  about 6e-4 for values above a thousandth of their field's maximum. Results still do not
+  depend on the number of threads, and a paused run continues bit for bit.
+  Restart files keep upstream's format and layout (doubles); the file holds
+  the stored values, and a file of the default build or of upstream is
+  rounded as it is read, so restarts load and run in all directions between
+  the two builds and upstream. `Simulation_Summary.cra` says that the option
+  is on, in its block of build information. In homogeneous slip-weakening
+  runs under shear, some broken points get crack state 3 (contact) instead
+  of 2: the normal opening there is zero in exact arithmetic, and upstream's
+  contact test compares it with -2.2e-16 m, which the option's roundoff
+  crosses. Code that looks for state 2 then sees gaps:
+  `getCrackTipPosition` stops at such a point, and in `mode2_slip_weakening_2d`
+  `launchCrack` ended its launch early and the crack arrested
+  ([design/convolution-engine.md](design/convolution-engine.md#single-precision-history),
+  question 36 in [questions-for-maintainers.md](questions-for-maintainers.md)).
+  Nothing else changes: API, Python module and output formats are those of
+  the default build.
 
 ## Interface laws and user code
 

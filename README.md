@@ -89,6 +89,21 @@ every x86-64 machine runs the baseline version and gives the same bits, and
 the time loop is slower on machines with AVX2 (7 to 22% in our measurements).
 The configure step says which versions are built.
 
+The option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the
+displacement history of the convolutions in single precision. The history is
+most of the memory of a large run: a 3D run needs about 0.58 of the memory
+of the default build, about 164 GB instead of 283 GB at 4096x4096. Each
+stored value keeps about seven significant digits, and the results differ
+from the default build by up to about 1e-6 of the field scale, where the
+default build agrees with upstream to about 1e-12. Restart files keep their
+format and load in both directions. In homogeneous slip-weakening runs the
+crack state of some broken points reads 3 (contact) instead of 2, which can
+change what is computed from it. Turn it on with
+`-DCRACKLET_SINGLE_PRECISION_HISTORY=ON`; the configure step and
+`Simulation_Summary.cra` say when it is on.
+[docs/design/convolution-engine.md](docs/design/convolution-engine.md#single-precision-history)
+has the measurements.
+
 ## Tests
 
 You need to activate the test options with cMake (`CRACKLET_TESTS`). Go inside `build/` and then run the test with:

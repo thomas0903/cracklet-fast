@@ -37,6 +37,7 @@ To add a case, add its rows to the data file and its name to the case list of th
 | `epyc9654-scaling` | time loop of the fork against threads on the 96-core server | `epyc9654-scaling.csv` | [many-threads page](../../benchmarks/results/many-threads-epyc9654.md) |
 | `epyc9654-huge-pages` | time loop and set-up with the huge-page hint on and off | `epyc9654-huge-pages.csv` | [many-threads page](../../benchmarks/results/many-threads-epyc9654.md) |
 | `speedup-progress` | speedup of nine cases in the three official runs, at 1 and 16 threads | `official-runs.csv` | [../optimisations.md](../optimisations.md), [../process/how-this-was-built.md](../process/how-this-was-built.md) |
+| `single-precision-history` | difference between the single-precision and the default build against the number of steps, five cases | `single-precision-history.csv` (from field dumps at several steps of one run per case) | [../design/convolution-engine.md](../design/convolution-engine.md#single-precision-history) |
 
 ## Data
 

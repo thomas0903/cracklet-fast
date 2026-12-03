@@ -15,6 +15,7 @@ a matplotlib figure, and list it in FIGURES.
 """
 
 import csv
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -51,6 +52,13 @@ OTHER_3D = ["asperity_3d", "asperity_restart_3d", "asperity_restart_3d_output",
 CASES_2D = ["mode2_slip_weakening_2d", "mode2_rate_state_2d", "bimaterial_2d",
             "rate_state_2d", "viscoelastic_2d"]
 INTEL_CASES = PRODUCTION_3D + ["asperity_3d", "rate_state_3d"]
+# Cases of the single-precision history figure, at the grid of their longest run
+SINGLE_PRECISION_CASES = ["viscoelastic_2d", "mode2_slip_weakening_3d", "rough_surface_3d",
+                          "mode2_rate_state_3d", "mode2_rate_state_2d"]
+FIELD_TOLERANCE = 1e-9  # benchmarks/compare.py --field-tol default
+# Largest difference of the default build from upstream on the benchmark cases
+# (mode2_rate_state_2d after 20 000 steps, docs/benchmark-tables.md)
+UPSTREAM_DIFFERENCE = 4.17e-12
 
 # Each series of a figure gets a marker as well as a colour, so that it can be
 # told apart without colour.
@@ -636,6 +644,48 @@ def fig_speedup_progress(data, theme):
     return fig
 
 
+def fig_single_precision_history(data, theme):
+    rows = data["single-precision-history"]
+    worst = max(r["max_rel"] for r in rows)
+    bound_exponent = math.ceil(math.log10(worst))
+    growing = []  # cases whose difference at the end is more than twice their first value
+    for case in SINGLE_PRECISION_CASES:
+        series = sorted(rows_of(rows, case=case), key=lambda r: r["step"])
+        if series and series[-1]["max_rel"] > 2 * series[0]["max_rel"]:
+            growing.append(case)
+    title = f"Single-precision history: below 1e{bound_exponent} of the default build"
+    if growing:
+        title += ", growing in " + (" and ".join(growing) if len(growing) < 3
+                                    else ", ".join(growing[:-1]) + " and " + growing[-1])
+    else:
+        title += ", not growing with the run"
+    subtitle = ("Largest difference over each field, relative to the field's largest value, "
+                "at several steps of one run of each case. Dashed: the 1e-9 tolerance; dotted: "
+                "the default build against upstream.")
+    fig, (ax,) = new_figure(theme, title, subtitle, height=5.4, legend_rows=5, right=0.35)
+    for i, case in enumerate(SINGLE_PRECISION_CASES):
+        series = sorted(rows_of(rows, case=case), key=lambda r: r["step"])
+        if not series:
+            continue
+        color, marker = theme.series[i], MARKERS[i]
+        ax.plot([r["step"] for r in series], [r["max_rel"] for r in series], color=color, linewidth=2,
+                marker=marker, markersize=6, markeredgecolor=theme.surface, markeredgewidth=1.2,
+                solid_capstyle="round", zorder=3, label=f"{case}, {series[0]['grid']}")
+    for value, style in ((FIELD_TOLERANCE, (0, (5, 3))), (UPSTREAM_DIFFERENCE, (0, (1, 2)))):
+        ax.axhline(value, color=theme.muted, linewidth=1.2, linestyle=style, zorder=1)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_ylim(1e-12, 1e-5)
+    ax.xaxis.set_major_locator(FixedLocator([100, 1000, 10000]))
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.set_xticklabels(["100", "1000", "10 000"])
+    ax.set_xlabel("Time steps run")
+    ax.set_ylabel("Difference / field maximum")
+    horizontal_grid(ax, theme)
+    add_legend(fig, ax.get_legend_handles_labels()[0], ncol=1)
+    return fig
+
+
 FIGURES = {
     "speedup-production-3d": fig_speedup_production_3d,
     "speedup-other-3d": fig_speedup_other_3d,
@@ -649,6 +699,7 @@ FIGURES = {
     "epyc9654-scaling": fig_epyc9654_scaling,
     "epyc9654-huge-pages": fig_epyc9654_huge_pages,
     "speedup-progress": fig_speedup_progress,
+    "single-precision-history": fig_single_precision_history,
 }
 
 

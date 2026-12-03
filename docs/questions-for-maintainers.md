@@ -6,7 +6,7 @@ The numbers are fixed identifiers, not the reading order: code comments and othe
 
 ## Contents
 
-- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 4, 5, 7, 10, 11, 20, 28, 29, 30, 8, 13, 14, 24
+- [Questions that need an answer](#questions-that-need-an-answer): 27, 6, 35, 36, 4, 5, 7, 10, 11, 20, 28, 29, 30, 8, 13, 14, 24
 - [Notes on the examples and the set-up](#notes-on-the-examples-and-the-set-up)
 - [Answered](#answered): 1, 2, 3
 
@@ -35,6 +35,16 @@ Observed: a variant of the convolution engine stores the history of the normal d
 Fork: not merged, since the rules of this work forbid a slower step. The variant is kept ready as draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62): rebased on `main`, with byte-identical results, test outputs, field dumps and restart files, and all checks passing.
 
 Needed: whether you want it, to be decided after the cluster run of question 6, which measures the fork at 32 and 64 threads on your nodes.
+
+### 36. Is a single-precision history acceptable for your science?
+
+Observed: the build option `CRACKLET_SINGLE_PRECISION_HISTORY` stores the displacement history of the convolutions, about 80% of the memory of a production run, as `float`. A 4096x4096 run then needs about 164 GB instead of about 283 GB (extrapolated from 1024x1024, as in question 35), which fits the 32-core request (224 GB) for both production laws. The results differ from the default build by up to about 1e-6 of the field scale, against about 1e-12 between the default build and upstream; rate-and-state runs stay near 1e-9 or below and fall as the run goes on (20 000 steps in 2D, 8000 in 3D), the rough surface falls from 7e-7 to 3e-8 over 8000 steps, and slip-weakening and viscoelastic runs grow about linearly, to about 1e-6 after 4000 to 5000 steps. One effect is qualitative: in homogeneous slip-weakening runs the normal opening is zero in exact arithmetic, and upstream's contact test compares it with -2.2e-16 m. The option's roundoff crosses that threshold, so some broken points read crack state 3 instead of 2. The rupture front and the fields are unchanged within 2e-7, but `getCrackTipPosition` stops at the first point not in state 2, and in the 2D slip-weakening case `launchCrack` ended its launch early and the crack arrested ([design/convolution-engine.md](design/convolution-engine.md#single-precision-history)).
+
+Fork: the option is off by default. With it off nothing is compiled differently.
+
+Needed: whether differences of this size are acceptable for your runs, and whether the contact test and the tip search should treat an opening within roundoff of zero as open (a change of upstream code that would also make the default build less sensitive).
+
+Why it matters: it is the change that brings a 4096x4096 run from the 64-core to the 32-core request, and the only one found that does so for the slip-weakening law. Combined with the variant of question 35, a rate-and-state run would need about 126 GB, still above the 112 GB of a 16-core request.
 
 ### 4. The rate-and-state input file that is not in the repository
 
