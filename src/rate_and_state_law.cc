@@ -417,8 +417,8 @@ inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
 
     ElementUpdate outcome = ElementUpdate::converged;
     for (UInt t = 0; t < nb_t_stp && outcome == ElementUpdate::converged; ++t)
-      outcome = solveSubStep<report>(i, element, newton, sub_delta_t, state,
-                                     slip_rate);
+      outcome = solveSubStep<report, Real>(i, element, newton, sub_delta_t,
+                                           state, slip_rate);
 
     if (outcome == ElementUpdate::converged)
       return slip_rate;
@@ -426,8 +426,8 @@ inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
       needs_report = true;
       return 0.;
     }
-    // With report, a solver failure has raised an error: the state went
-    // negative
+    // With report, solveSubStep raises an error on a solver failure, so the
+    // outcome here is negative_state
     nb_t_stp *= 2;
     if (nb_t_stp > (1U << MAX_LOCAL_REFINEMENT_DEPTH)) {
       cRacklet::error("Too many internal sub time steps required to "
@@ -569,8 +569,9 @@ RateAndStateLaw::updateElement(UInt element_idx, UInt nb_t_stp,
 
   for (UInt sub_timestep = 0; sub_timestep < nb_t_stp; ++sub_timestep) {
     const ElementUpdate outcome =
-        solveSubStep<report>(element_idx, element, newton, sub_delta_t,
-                             updated_state_variable, slip_rate);
+        solveSubStep<report, long double>(element_idx, element, newton,
+                                          sub_delta_t, updated_state_variable,
+                                          slip_rate);
     if (outcome == ElementUpdate::negative_state) {
       failed_state = updated_state_variable;
       failed_slip_rate = slip_rate;
