@@ -396,6 +396,55 @@ TEST(ModalConvolutionEngine, KernelRowsBitwiseEqualToUpstreamExpression) {
 }
 
 /* -------------------------------------------------------------------------- */
+// A table filled by one thread of a parallel region of the caller that
+// allows nested regions fills on that thread, opening no team of its own,
+// and gives the entries of a fill from serial code.
+TEST(PreintegratedKernels, FillInsideCallersRegionOpensNoTeam) {
+#if defined(_OPENMP)
+  // A TestKernel that records the deepest active parallel level it ran at
+  struct LevelKernel : public TestKernel {
+    LevelKernel(Real a, Real b, int * level) : TestKernel(a, b), level(level) {}
+    Real operator()(Real tau) override {
+      const int active = omp_get_active_level();
+#pragma omp critical(level_kernel)
+      *level = std::max(*level, active);
+      return TestKernel::operator()(tau);
+    }
+    int * level;
+  };
+  const ModeSet modes = standardModes();
+  auto fill = [&](int * level) {
+    auto table = std::make_unique<PreintegratedKernels>(modes.dx, modes.modal_numbers,
+                                                        modes.lengths, Engine::nb_kernels);
+    for (UInt k = 0; k < Engine::nb_kernels; ++k)
+      table->setFunctor(k, std::make_unique<LevelKernel>(kernel_a[k], kernel_b[k], level));
+    table->extendTo(modes.maxLength());
+    return table;
+  };
+  const int saved_threads = omp_get_max_threads();
+  const int saved_levels = omp_get_max_active_levels();
+  omp_set_num_threads(2);
+  int level_serial = 0, level_inside = 0;
+  auto serial = fill(&level_serial);
+  std::unique_ptr<PreintegratedKernels> inside;
+  omp_set_max_active_levels(2);
+#pragma omp parallel num_threads(2)
+  {
+#pragma omp single
+    inside = fill(&level_inside);
+  }
+  omp_set_max_active_levels(saved_levels);
+  omp_set_num_threads(saved_threads);
+  EXPECT_EQ(level_serial, 1); // the fill is large enough for threads
+  EXPECT_EQ(level_inside, 1); // the caller's region only
+  for (UInt k = 0; k < Engine::nb_kernels; ++k)
+    for (UInt mode = 0; mode < modes.size(); ++mode)
+      EXPECT_EQ(std::memcmp(serial->row(k, mode), inside->row(k, mode),
+                            modes.lengths[mode] * sizeof(Real)), 0)
+        << "kernel " << k << " mode " << mode;
+#endif
+}
+
 TEST(ModalConvolutionEngine, MatchesLegacyManager) {
   ModeSet modes = standardModes();
   auto kernels = makeKernels(modes);

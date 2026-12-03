@@ -210,7 +210,8 @@ void PreintegratedKernels::extendTo(UInt nb_entries) {
 #if defined (_OPENMP)
   // Rows have different lengths, hence dynamic scheduling. A row is computed
   // by one thread with the same operations whatever the thread count.
-#pragma omp parallel for schedule(dynamic, 16) if (nb_evaluations >= min_evaluations_for_threads)
+#pragma omp parallel for schedule(dynamic, 16) \
+  if ((nb_evaluations >= min_evaluations_for_threads) && !omp_in_parallel())
 #endif
   for (UInt r = 0; r < nb_rows; ++r) {
     UInt cut = distinct_rows[r].cut;
@@ -1179,8 +1180,10 @@ bool ModalConvolutionEngine::isMirrorImage(const Real * spectrum, const Real * m
   // An "and" over the values, so the result does not depend on the threads.
   // The reduction variable is written by name: what happens to a write
   // through a reference (a lambda capturing it) is unspecified in OpenMP.
+#if defined(_OPENMP)
 #pragma omp parallel for schedule(static) reduction(&& : mirrored) \
-  if (n * 3 >= parallel_work_threshold)
+  if ((n * 3 >= parallel_work_threshold) && !omp_in_parallel())
+#endif
   for (Idx i = 0; i < n; ++i)
     for (UInt component = 0; component < 3; ++component) // u2 is component 1
       mirrored = mirrored && mirrorsSample(HistoryValue(spectrum[component * n + i]),
