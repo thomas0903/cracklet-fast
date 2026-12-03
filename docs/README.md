@@ -25,6 +25,7 @@ New to the code? [how-it-got-faster.md](how-it-got-faster.md) explains in plain 
 | | [benchmark-tables.md](benchmark-tables.md), [figures/](figures/), [../benchmarks/README.md](../benchmarks/README.md) | Every number behind the figures; the figures and the script that draws them; how to run the benchmarks |
 | 6 | [upstream-bugs.md](upstream-bugs.md) | Every bug found in upstream while building the fork, fixed or not: an overview to scan, then where each is, what goes wrong and the fork's fix |
 | 7 | [questions-for-maintainers.md](questions-for-maintainers.md) | The questions that need an answer or a decision from the maintainers, and the questions already answered |
+| 8 | [further-improvements.md](further-improvements.md) | What could still be gained (GPUs, MPI, memory, approximations, settings): estimated speed and memory, effort, pros and cons, and the order we would follow |
 
 ## History
 

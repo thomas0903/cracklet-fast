@@ -37,6 +37,7 @@ DATA = HERE / "data"
 SPEEDUP_TARGET = 10.0
 THREAD_COUNTS = [1, 2, 4, 8, 16]
 GB_PER_CORE = 7  # memory per requested core on the maintainers' cluster nodes
+MIB_PER_CORE = 7000  # the same limit in SLURM's unit (MiB), used by memory-options-4096
 MIB_TO_GB = 1024**2 / 1e9
 
 # Width of every figure in inches. GitHub shows an SVG at its own width up to
@@ -87,18 +88,23 @@ THEMES = (LIGHT, DARK)
 # ---------------------------------------------------------------- data ----
 
 # Columns that hold names; every other cell is a number (or empty).
-TEXT_COLUMNS = {"case", "dim", "group", "tier", "grid", "binding", "run", "variant", "stage", "fork_commit"}
+TEXT_COLUMNS = {"case", "dim", "group", "tier", "grid", "binding", "run", "variant", "stage", "fork_commit",
+                "label", "effort", "exact", "law"}
 
 
 def read_csv(name):
-    """Rows of data/<name>.csv, with the numeric cells converted to numbers."""
+    """Rows of data/<name>.csv, with the numeric cells converted to numbers.
+
+    Lines starting with "#" are comments (a file of estimates says so there).
+    """
     def convert(column, value):
         if column in TEXT_COLUMNS or value == "":
             return value
         return int(value) if value.isdigit() else float(value)
 
     with open(DATA / f"{name}.csv", newline="") as fh:
-        return [{k: convert(k, v) for k, v in row.items()} for row in csv.DictReader(fh)]
+        lines = (line for line in fh if not line.startswith("#"))
+        return [{k: convert(k, v) for k, v in row.items()} for row in csv.DictReader(lines)]
 
 
 def grid_points(grid):
@@ -636,6 +642,126 @@ def fig_speedup_progress(data, theme):
     return fig
 
 
+# The two figures of docs/further-improvements.md draw estimates from desk
+# studies, not measurements; their data files say so in their first lines.
+EFFORT_GROUPS = {"hours": "Hours", "days": "Days", "weeks": "Weeks", "months": "One to five months"}
+SPEEDUP_TICKS = [1, 1.5, 2, 3, 10, 50]
+COMPRESSED_SPEEDUP = 5  # above this the axis is a narrow strip, so the range is also written out
+
+
+def time_saved(speedup_factor):
+    """Share of the run time a speedup saves: 1.25x saves 20%, 2x 50%, 10x 90%."""
+    return 1 - 1 / speedup_factor
+
+
+def fig_improvements_effort(data, theme):
+    rows = data["further-improvements"]
+    title = ("Among exact changes, one engine gains most for weeks of work; "
+             "larger factors take months and other hardware")
+    subtitle = ("Estimated speedup of a 4096x4096 production run, grouped by the effort of one person "
+                "without AI. Bar: the range; marker: its middle. Estimates, not measurements.")
+    # One line per idea, under a heading line per effort group, sorted by the middle of the range
+    lines = []  # (label, row or None for a heading)
+    for group, heading in EFFORT_GROUPS.items():
+        members = [r for r in rows if r["effort"] == group]
+        members.sort(key=lambda r: -(time_saved(r["speed_lo"]) + time_saved(r["speed_hi"])))
+        lines.append((heading, None))
+        lines += [(r["label"], r) for r in members]
+    height = 2.6 + 0.24 * len(lines)
+    fig, (ax,) = new_figure(theme, title, subtitle, height=height, legend_rows=1, left=2.2, right=0.4)
+    for y, (label, row) in enumerate(lines):
+        if row is None:
+            continue
+        exact = row["exact"] == "yes"
+        color = theme.fork if exact else theme.series[1]
+        lo, hi = time_saved(row["speed_lo"]), time_saved(row["speed_hi"])
+        compressed = row["speed_lo"] >= COMPRESSED_SPEEDUP
+        ax.plot([lo, hi], [y, y], color=color, linewidth=5, alpha=0.45, solid_capstyle="butt", zorder=2)
+        ax.plot([lo, hi], [y, y], marker="|", markersize=9, markeredgewidth=1.5, linestyle="none",
+                color=color, zorder=2)  # the ends of the range, visible beside the marker on short bars
+        ax.plot([(lo + hi) / 2], [y], marker="o", markersize=4.5 if compressed else 7, linestyle="none",
+                color=color, markerfacecolor=color if exact else theme.surface,
+                markeredgecolor=theme.surface if exact else color,
+                markeredgewidth=(0.8 if compressed else 1.2) if exact else 1.8, zorder=3)
+        if compressed:
+            ax.annotate(f"{row['speed_lo']:g}x to {row['speed_hi']:g}x", xy=(lo, y), xytext=(-6, 0),
+                        textcoords="offset points", ha="right", va="center", fontsize=9, color=theme.ink)
+    ax.set_yticks(range(len(lines)))
+    ax.set_yticklabels([label for label, _ in lines], fontsize=9.5)
+    for tick, (_, row) in zip(ax.get_yticklabels(), lines):
+        tick.set_color(theme.ink if row else theme.muted)
+        if row is None:
+            tick.set_fontweight("bold")
+    ax.tick_params(axis="y", length=0)
+    ax.set_ylim(len(lines) - 0.5, -0.6)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlim(0, time_saved(SPEEDUP_TICKS[-1]) + 0.015)  # bars from 1x start at the axis
+    ax.xaxis.set_major_locator(FixedLocator([time_saved(f) for f in SPEEDUP_TICKS]))
+    ax.set_xticklabels([f"{f:g}x" for f in SPEEDUP_TICKS])
+    # 10x and 50x are close on this axis: their labels lean away from each other
+    labels = ax.get_xticklabels()
+    labels[-2].set_horizontalalignment("right")
+    labels[-1].set_horizontalalignment("left")
+    ax.xaxis.grid(True, color=theme.grid, linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.set_xlabel("Speedup (spaced by time saved)")
+    add_legend(fig, [Line2D([], [], linestyle="none", marker="o", markersize=7, color=theme.fork,
+                            markeredgecolor=theme.surface, label="same results"),
+                     Line2D([], [], linestyle="none", marker="o", markersize=7, color=theme.series[1],
+                            markerfacecolor=theme.surface, markeredgewidth=1.8, label="results change")],
+               ncol=2)
+    return fig
+
+
+def fig_memory_options_4096(data, theme):
+    rows = data["memory-options-4096"]
+    requests = [16, 32, 64]
+    limit_gb = {cores: cores * MIB_PER_CORE * 1024**2 / 1e9 for cores in requests}  # the data are decimal GB
+    smallest = limit_gb[requests[0]]
+    closest_exact = min(r["gb_hi"] for r in rows if r["exact"] == "yes")
+    if closest_exact <= 0.9 * smallest:
+        sixteen = "exact changes reach 16 cores too"
+    elif closest_exact <= smallest:
+        sixteen = "exact changes only reach the edge of 16 cores"
+    else:
+        sixteen = "16 cores need an approximation"
+    title = f"With one engine both laws fit the 32-core request; {sixteen}"
+    subtitle = (f"Estimated peak memory at 4096x4096 (only today's figure is extrapolated from measured runs), "
+                f"against what 16, 32 or 64 cores give at {MIB_PER_CORE} MiB per core.")
+    fig, (ax,) = new_figure(theme, title, subtitle, height=5.9, legend_rows=2.4, left=2.2, right=0.2)
+    for y, row in enumerate(rows):
+        color = (theme.upstream if row["label"] == "today"
+                 else theme.fork if row["exact"] == "yes" else theme.series[1])
+        middle = (row["gb_lo"] + row["gb_hi"]) / 2
+        ax.barh(y, middle, height=0.6, color=color, zorder=2)
+        if row["gb_hi"] - row["gb_lo"] > 10:
+            ax.plot([row["gb_lo"], row["gb_hi"]], [y, y], color=theme.ink, linewidth=1.2, zorder=3)
+        if row["gb_hi"] > row["gb_lo"]:
+            text = f"{row['gb_lo']:.0f} to {row['gb_hi']:.0f} GB"
+        else:
+            text = f"about {middle:.0f} GB"
+        ax.annotate(text, xy=(row["gb_hi"], y), xytext=(4, 0), textcoords="offset points",
+                    va="center", ha="left", fontsize=9, color=theme.ink, zorder=4,
+                    bbox=dict(boxstyle="square,pad=0.15", facecolor=theme.surface, edgecolor="none"))
+    for cores in requests:
+        gb = limit_gb[cores]
+        ax.axvline(gb, color=theme.muted, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
+        ax.annotate(f"{cores} cores\n{gb:.0f} GB", xy=(gb, 1), xycoords=("data", "axes fraction"),
+                    xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
+                    fontsize=9, color=theme.muted)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([r["label"] + (f"\n({r['law']} only)" if r["law"] else "") for r in rows],
+                       color=theme.ink, fontsize=9.5)
+    ax.tick_params(axis="y", length=0)
+    ax.set_ylim(len(rows) - 0.5, -0.5)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlim(0, limit_gb[requests[-1]] * 1.04)
+    ax.set_xlabel("Peak memory (GB, estimated)")
+    add_legend(fig, [swatch("today", theme.upstream), swatch("same results", theme.fork),
+                     swatch("results change", theme.series[1])], ncol=3)
+    return fig
+
+
 FIGURES = {
     "speedup-production-3d": fig_speedup_production_3d,
     "speedup-other-3d": fig_speedup_other_3d,
@@ -649,6 +775,8 @@ FIGURES = {
     "epyc9654-scaling": fig_epyc9654_scaling,
     "epyc9654-huge-pages": fig_epyc9654_huge_pages,
     "speedup-progress": fig_speedup_progress,
+    "improvements-effort": fig_improvements_effort,
+    "memory-options-4096": fig_memory_options_4096,
 }
 
 
