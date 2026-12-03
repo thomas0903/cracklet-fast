@@ -37,7 +37,7 @@ To add a case, add its rows to the data file and its name to the case list of th
 | `epyc9654-scaling` | time loop of the fork against threads on the 96-core server | `epyc9654-scaling.csv` | [many-threads page](../../benchmarks/results/many-threads-epyc9654.md) |
 | `epyc9654-huge-pages` | time loop and set-up with the huge-page hint on and off | `epyc9654-huge-pages.csv` | [many-threads page](../../benchmarks/results/many-threads-epyc9654.md) |
 | `speedup-progress` | speedup of nine cases in the three official runs, at 1 and 16 threads | `official-runs.csv` | [../optimisations.md](../optimisations.md), [../process/how-this-was-built.md](../process/how-this-was-built.md) |
-| `improvements-effort` | estimated gain in speed and memory of each further idea against its effort (estimates, not measurements) | `further-improvements.csv` | [../further-improvements.md](../further-improvements.md) |
+| `improvements-effort` | estimated speedup of each further idea, grouped by effort (estimates, not measurements) | `further-improvements.csv` | [../further-improvements.md](../further-improvements.md) |
 | `memory-options-4096` | estimated peak memory at 4096x4096 with each memory idea, against the core requests (estimates) | `memory-options-4096.csv` | [../further-improvements.md](../further-improvements.md) |
 
 ## Data
@@ -52,7 +52,7 @@ The measured files in `data/` hold medians of the wall time in seconds (and of t
 | `epyc9654-speedup.csv` | Upstream and the fork on one socket of a shared 96-core AMD EPYC 9654 server, `rough_surface_3d` 1024x1024, 600 steps (#28). |
 | `epyc9654-scaling.csv` | The fork alone on that server at 1 to 64 threads, whole run and time loop; `run` is `profiled` for the single run under `perf`. |
 | `epyc9654-huge-pages.csv` | The fork on that server with the huge-page hint on and with transparent huge pages disabled for the process. |
-| `further-improvements.csv` | Estimates of [../further-improvements.md](../further-improvements.md): for each idea the effort in working days of one person without AI, and the speedup or the memory saved at 4096x4096, as ranges, with the placement of its label. |
+| `further-improvements.csv` | Estimates of [../further-improvements.md](../further-improvements.md): for each idea the effort group of one person without AI and the speedup at 4096x4096 as a range. |
 | `memory-options-4096.csv` | Estimates of the same page: peak memory at 4096x4096 with each memory idea, accounted from the history lengths; only the first row comes from measured runs. |
 
 The same numbers are in the tables of [../benchmark-tables.md](../benchmark-tables.md) and [../../benchmarks/results/many-threads-epyc9654.md](../../benchmarks/results/many-threads-epyc9654.md), rounded.
