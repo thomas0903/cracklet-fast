@@ -27,6 +27,7 @@ START_AFFINITY = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") els
 
 import argparse
 import datetime
+import hashlib
 import json
 import platform
 import re
@@ -133,8 +134,14 @@ CASE_OUTPUTS = {"rough_surface_3d": {"ST_*.cra": "<f8"},
                                                "mid-points_fields*.cra": "<f8"}}
 
 # Build and machine properties a resumed run must share with the first session.
-RESUME_KEYS = {"build": ["compiler_version", "build_type", "cxx_flags", "multi_threaded", "cracklet_source"],
+RESUME_KEYS = {"build": ["compiler_version", "build_type", "cxx_flags", "multi_threaded", "cracklet_source",
+                         "cracklet_library"],
                "machine": ["cpu_model", "logical_cpus", "usable_cpus"]}
+
+# Environment variables recorded with every run: the OpenMP set-up, and the
+# switches the fork reads (CRACKLET_HUGE_PAGES), which upstream ignores.
+OPENMP_ENV_PREFIXES = ("OMP_", "GOMP_", "KMP_")
+CRACKLET_ENV_PREFIX = "CRACKLET_"
 
 DEFAULT_THREADS = [1, 2, 4, 8, 16]
 BENCH_LINE = re.compile(r"^\[bench\](.*)$", re.MULTILINE)
@@ -154,9 +161,9 @@ def usable_cpus():
 # --------------------------------------------------------------------------
 # Machine and build information
 # --------------------------------------------------------------------------
-def command_output(args, cwd=None):
+def command_output(args, cwd=None, env=None):
     try:
-        out = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=30)
+        out = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
         return out.stdout.strip() if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -285,7 +292,7 @@ else:
 def library_version(path, name):
     if name not in ("fftw3", "gsl"):
         return None
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OMP_", "GOMP_", "KMP_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(OPENMP_ENV_PREFIXES)}
     try:
         out = subprocess.run([sys.executable, "-c", VERSION_PROBE, path, name], capture_output=True,
                              text=True, timeout=30, env=env)
@@ -322,6 +329,46 @@ def library_versions(executable):
     return libraries
 
 
+def cracklet_library(executable, cwd, environ=None):
+    """File name and SHA-256 of the libcRacklet the cases load (Linux; None elsewhere or when linked statically).
+
+    ldd runs in cwd, the working directory of the cases, because the dynamic
+    loader reads an empty LD_LIBRARY_PATH entry as the current directory.
+    overridden_by_environment is true when LD_LIBRARY_PATH or LD_PRELOAD (in
+    environ, by default this process's environment) makes the cases load
+    another libcRacklet than the one their own run path finds: one with other
+    contents, or none at all. A byte-identical copy, such as an installed
+    library, counts as the same.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    environ = os.environ if environ is None else environ
+
+    def resolve(env):
+        """The libcRacklet ldd reports with env: a dependency it resolved
+        ("libcRacklet.so => /path (0x...)"), a preloaded library or one found
+        through an empty LD_LIBRARY_PATH entry ("path/libcRacklet.so (0x...)")."""
+        listing = command_output(["ldd", str(executable)], cwd=cwd, env=dict(env)) or ""
+        for line in listing.splitlines():
+            m = (re.match(r"\s*libcRacklet\S*\s+=>\s+(/\S+)", line)
+                 or re.match(r"\s*(\S*libcRacklet[^\s/]*)\s+\(0x", line))
+            if m:
+                return Path(os.path.realpath(Path(cwd) / m.group(1)))
+        return None
+
+    def sha256(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path and path.is_file() else None
+
+    loaded = resolve(environ)
+    linked = resolve({k: v for k, v in environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")})
+    if loaded is None and linked is None:
+        return None
+    loaded_sha256 = sha256(loaded)
+    return {"file": loaded.name if loaded else None,
+            "sha256": loaded_sha256,
+            "overridden_by_environment": linked is not None and sha256(linked) != loaded_sha256}
+
+
 def build_info(case_dir):
     """Compiler, flags and source commit of the cRacklet library the cases link to."""
     info = {"case_dir": case_dir.name}
@@ -351,6 +398,7 @@ def build_info(case_dir):
             bench_cache.get(f"CMAKE_CXX_FLAGS_{bench_cache.get('CMAKE_BUILD_TYPE', '').upper()}", "")])).strip(),
         "cracklet_source": git_info(lib_cache.get("cRacklet_SOURCE_DIR")),
         "libraries": library_versions(case_dir / "bench_asperity_3d"),
+        "cracklet_library": cracklet_library(case_dir / "bench_asperity_3d", case_dir),
     })
     return info
 
@@ -416,8 +464,8 @@ def measure(cmd, cwd, env, log_path, timeout):
         # Machine-wide CPU seconds stolen by the hypervisor during the run.
         "steal_s": (steal_after - steal_before) / os.sysconf("SC_CLK_TCK")
         if steal_before is not None and steal_after is not None else None,
-        # The OpenMP environment as the case saw it (inside any prefix command).
-        "env": {k: v for k, v in env.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))},
+        # The OpenMP and cRacklet environment as the case saw it (inside any prefix command).
+        "env": {k: v for k, v in env.items() if k.startswith(OPENMP_ENV_PREFIXES + (CRACKLET_ENV_PREFIX,))},
     }
 
 
@@ -506,7 +554,8 @@ def markdown_summary(results):
              f"{b.get('build_type')} `{b.get('cxx_flags')}`, OpenMP {'on' if b.get('multi_threaded') else 'off'}.",
              "",
              "Median wall time of the whole process in seconds (min to max over the repetitions in brackets "
-             "when they differ by more than 5%), and the largest peak RSS over all runs of the row.",
+             "when they differ by more than 5%, and the number of failed runs, which a resumed run repeats), "
+             "and the largest peak RSS over all runs of the row.",
              "",
              "| case | size | " + " | ".join(f"{t} thr" for t in threads) + " | peak RSS MiB |",
              "|---|---|" + "---:|" * (len(threads) + 1)]
@@ -522,6 +571,8 @@ def markdown_summary(results):
                 cell = f"{s['wall_median_s']:.2f}"
                 if s["wall_max_s"] > 1.05 * s["wall_min_s"]:
                     cell += f" ({s['wall_min_s']:.2f} to {s['wall_max_s']:.2f})"
+                if s["failed"]:
+                    cell += f", {s['failed']} failed"
                 cells.append(cell)
         rss = max((s.get("max_rss_mib", 0) for s in by_t.values()), default=0)
         lines.append(f"| {case} | {size} | " + " | ".join(cells) + f" | {rss:.0f} |")
@@ -587,7 +638,8 @@ def main():
                    help="command put in front of every field dump run (untimed)")
     p.add_argument("--timeout", type=float, default=3600, help="seconds before a run is killed (default 3600)")
     p.add_argument("--resume", action="store_true",
-                   help="continue an interrupted run in --out: keep its successful runs and dumps, run the rest")
+                   help="continue an interrupted run in --out: run what is missing or failed; earlier "
+                        "failures stay in the results")
     p.add_argument("--dry-run", action="store_true", help="print the matrix and exit")
     args = p.parse_args()
 
@@ -647,8 +699,9 @@ def main():
         "settings": {
             "threads": threads, "reps": args.reps, "reps_top": reps_top, "dump_threads": args.dump_threads,
             "exclusive_prefix": bool(args.exclusive_prefix), "shared_prefix": bool(args.shared_prefix),
-            "omp_env": {k: v for k, v in os.environ.items() if k.startswith(("OMP_", "GOMP_", "KMP_"))
+            "omp_env": {k: v for k, v in os.environ.items() if k.startswith(OPENMP_ENV_PREFIXES)
                         and k != "OMP_NUM_THREADS"},
+            "cracklet_env": {k: v for k, v in os.environ.items() if k.startswith(CRACKLET_ENV_PREFIX)},
         },
     }
     # The top-level machine, build, harness and settings are those of the first
@@ -657,6 +710,9 @@ def main():
                **{k: session[k] for k in ("machine", "build", "harness", "settings")},
                "sessions": [session], "runs": [], "summary": [], "dumps": []}
     if previous:
+        if previous.get("tier") != args.tier:
+            sys.exit(f"run.py: refusing to resume, {out} holds tier {previous.get('tier')!r}, "
+                     f"this command runs tier {args.tier!r}")
         first = previous.get("sessions", [previous])[0]
         changed = [f"{section} {key}: was {first[section].get(key)!r}, now {session[section].get(key)!r}"
                    for section, keys in RESUME_KEYS.items() for key in keys
@@ -674,10 +730,13 @@ def main():
             "ended_utc": previous.get("resumed_utc"), "machine": previous["machine"],
             "build": previous["build"], "harness": previous.get("harness"), "settings": previous["settings"]}]
         results["sessions"].append(session)
-        results["runs"] = [r for r in previous["runs"] if r["returncode"] == 0]
-        results["dumps"] = [d for d in previous["dumps"] if d["returncode"] == 0]
-    done_runs = {(r["case"], r["size"], r["threads"], r["rep"]) for r in results["runs"]}
-    done_dumps = {(d["case"], d["size"], d["threads"]) for d in results["dumps"]}
+        # A failed run stays on record, so that the summary and compare.py
+        # still count it; its repetition or dump is run again below.
+        results["runs"] = previous["runs"]
+        results["dumps"] = previous["dumps"]
+    earlier_failures = sum(r["returncode"] != 0 for r in results["runs"] + results["dumps"])
+    done_runs = {(r["case"], r["size"], r["threads"], r["rep"]) for r in results["runs"] if r["returncode"] == 0}
+    done_dumps = {(d["case"], d["size"], d["threads"]) for d in results["dumps"] if d["returncode"] == 0}
 
     def write_results():
         session["ended_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -746,7 +805,8 @@ def main():
 
     shutil.rmtree(work, ignore_errors=True)
     failed = [r for r in results["runs"] + results["dumps"] if r["returncode"] != 0]
-    print(f"wrote {out / 'results.json'}" + (f", {len(failed)} failed runs" if failed else ""))
+    print(f"wrote {out / 'results.json'}" + (f", {len(failed)} failed runs" if failed else "")
+          + (f" ({earlier_failures} of them in earlier sessions)" if earlier_failures else ""))
     return 1 if failed else 0
 
 
