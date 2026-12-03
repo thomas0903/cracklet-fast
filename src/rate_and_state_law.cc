@@ -474,11 +474,9 @@ void RateAndStateLaw::updateInterfaceConditions() {
   UInt nb_t_stp = 1;
   Real sub_delta_t = delta_t;
   const NewtonConstants newton = {accoust / (2 * sigma_0), 2 * sigma_0};
-  // Lowest index of an element that failed in the current pass, n_ele if none
-  UInt first_failed_element = n_ele;
-  bool pass_succeeded = false;
-  // The same for the block of each thread
-  std::vector<UInt> first_failed_in_blocks(cRacklet::internal::maxTeamSize(), n_ele);
+  // Lowest index of an element that failed in the current pass, in the block
+  // of each thread, n_ele if none
+  first_failed_in_blocks.resize(cRacklet::internal::maxTeamSize());
 
 #if defined (_OPENMP)
 #pragma omp parallel if (cRacklet::internal::useThreads(n_ele, element_loop_threshold))
@@ -491,10 +489,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
     UInt begin, end;
     cRacklet::internal::pointBlockOfThisThread(n_ele, begin, end);
 
-    while (!pass_succeeded) {
+    while (true) {
 
-      // Each thread finds the lowest failed element of its own block; one
-      // thread takes the lowest of all below.
       UInt first_failed_in_block = n_ele;
       for (UInt element_idx = begin; element_idx < end; ++element_idx) {
         long double failed_state = 0.;
@@ -510,40 +506,44 @@ void RateAndStateLaw::updateInterfaceConditions() {
       first_failed_in_blocks[cRacklet::internal::threadNumber()] = first_failed_in_block;
 #if defined (_OPENMP)
 #pragma omp barrier
+#endif
+      // Every thread finds the same lowest failed element of all blocks, so
+      // either all threads leave the loop or all reach the single construct
+      UInt first_failed_element = n_ele;
+      for (UInt thread = 0; thread < cRacklet::internal::teamSize(); ++thread)
+        first_failed_element = std::min(first_failed_element, first_failed_in_blocks[thread]);
+      if (first_failed_element == n_ele)
+        break;
+
+#if defined (_OPENMP)
 #pragma omp single
 #endif
       {
-        for (UInt thread = 0; thread < cRacklet::internal::teamSize(); ++thread)
-          first_failed_element = std::min(first_failed_element, first_failed_in_blocks[thread]);
-        if (first_failed_element == n_ele) {
-          pass_succeeded = true;
-        } else {
-          // Raises the error of the serial loop for a solver failure
-          long double failed_state = 0.;
-          Real failed_slip_rate = 0.;
-          updateElement<true>(first_failed_element, nb_t_stp, sub_delta_t,
-                              newton, failed_state, failed_slip_rate);
+        // Raises the error of the serial loop for a solver failure
+        long double failed_state = 0.;
+        Real failed_slip_rate = 0.;
+        updateElement<true>(first_failed_element, nb_t_stp, sub_delta_t,
+                            newton, failed_state, failed_slip_rate);
 
-          nb_t_stp *= 2;
-          sub_delta_t = delta_t / (Real)(nb_t_stp);
-          std::cerr << "WARNING ! Negative state variable (phi) detected! "
-                    << "Element " << first_failed_element
-                    << ": phi=" << failed_state
-                    << " slip_rate=" << failed_slip_rate << std::endl;
-          std::cerr << "Internal time-step refinement triggered for the whole "
-                       "interface. New nb_t_stp="
-                    << nb_t_stp << " (may cause instabilities)" << std::endl;
+        nb_t_stp *= 2;
+        sub_delta_t = delta_t / (Real)(nb_t_stp);
+        std::cerr << "WARNING ! Negative state variable (phi) detected! "
+                  << "Element " << first_failed_element
+                  << ": phi=" << failed_state
+                  << " slip_rate=" << failed_slip_rate << std::endl;
+        std::cerr << "Internal time-step refinement triggered for the whole "
+                     "interface. New nb_t_stp="
+                  << nb_t_stp << " (may cause instabilities)" << std::endl;
 
-          // Check internal time-step refinement depth limit
-          if (nb_t_stp > (1U << MAX_INTERFACE_REFINEMENT_DEPTH)) { // 1U << 8 = 256
-            cRacklet::error("Internal time-step refinement limit exceeded (>2^8)! "
-                            "Time-stepping cannot converge. Aborting simulation.");
-          }
-          first_failed_element = n_ele;
+        // Check internal time-step refinement depth limit
+        if (nb_t_stp > (1U << MAX_INTERFACE_REFINEMENT_DEPTH)) { // 1U << 8 = 256
+          cRacklet::error("Internal time-step refinement limit exceeded (>2^8)! "
+                          "Time-stepping cannot converge. Aborting simulation.");
         }
       }
-      // The barrier at the end of the single construct makes pass_succeeded,
-      // nb_t_stp and first_failed_element visible to every thread.
+      // The barrier at the end of the single construct makes nb_t_stp and
+      // sub_delta_t visible to every thread, and no thread writes
+      // first_failed_in_blocks again before every thread has read it.
     }
 
     for (UInt element_idx = begin; element_idx < end; ++element_idx)

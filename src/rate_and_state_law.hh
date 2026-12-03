@@ -319,6 +319,9 @@ private:
   // State variable at the end of the time step being computed by
   // updateInterfaceConditions, copied into phi once every element succeeded
   std::vector<Real> phi_after_step;
+  // Lowest failed element in the block of each thread, in the current pass of
+  // updateInterfaceConditions
+  std::vector<UInt> first_failed_in_blocks;
   
   CrackProfile * shear_velo_jump;
   CrackProfile * dot_u_top;
