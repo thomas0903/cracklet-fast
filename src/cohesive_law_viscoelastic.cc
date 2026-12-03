@@ -98,7 +98,6 @@ bool CohesiveLawViscoelastic::canUpdatePointsConcurrently() const {
 
 /* -------------------------------------------------------------------------- */
 UInt CohesiveLawViscoelastic::pointLoopThreshold() const {
-  // the smallest interface measured, where threads won on every team
   return 512;
 }
 
@@ -107,7 +106,7 @@ void CohesiveLawViscoelastic::updateCohesiveLaw() {
 
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
-
+  
   updateStrengthOfPoints(0, max_nor_strength.size(), *nor_opening, *shr_opening);
 }
 
@@ -119,8 +118,6 @@ void CohesiveLawViscoelastic::updateStrengthOfPoints(UInt begin, UInt end,
   const CrackProfile * nor_opening = &nor_opening_profile;
   const CrackProfile * shr_opening = &shr_opening_profile;
 
-  // A point depends only on its own fields: the points [begin, end) can be
-  // updated while other threads update other points.
   for (UInt i = begin; i < end; ++i) {     
     
     if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
@@ -165,60 +162,45 @@ void CohesiveLawViscoelastic::updateStrengthOfPoints(UInt begin, UInt end,
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeVelocities(){
-  // Runs this class's computeVelocitiesOfPoints, which is virtual
-  CohesiveLaw::computeVelocities();
+
+  // As in CohesiveLaw::computeVelocities
+  if (hasBuiltInContactLaw()) {
+    velocityLoop<CohesiveLawViscoelastic>(0, n_ele[0]*n_ele[1]);
+    return;
+  }
+
+  CrackProfile deltaStresses(n_ele,dim);
+  std::vector<Real> temp_veloc(dim);
+  Real trac;
+   
+  deltaStresses = (*stresses[0]) - (*stresses[1]);
+   
+  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]); 
+
+  (*velocities[0]) =  deltaStresses * cste;
+
+  for (UInt i = 0; i < n_ele[0]; ++i) {
+    for (UInt j = 0; j < n_ele[1]; ++j) {
+      (*velocities[0])[(i*dim+1)+j*n_ele[0]*dim] *= 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste); 
+    }
+  }
+  (*velocities[1])=(*velocities[0]); 
+  
+  for (UInt i = 0; i < n_ele[0]; ++i) {
+    for (UInt j = 0; j < n_ele[1]; ++j) {
+      
+      Real trac = (*stresses[0])[(i*dim+1)+j*n_ele[0]*dim] - mu[0]*eta[0]* (*velocities[0])[(i*dim+1)+j*n_ele[0]*dim]/cs[0];
+      if ((nor_strength[i+n_ele[0]*j] < trac)||(nor_strength[i+n_ele[0]*j]==0))
+	computeIndepNormalVelocities(i,j);
+      else {
+	(*intfc_trac)[(i*dim+1)+j*n_ele[0]*dim] = trac;
+	computeShearVelocities(shr_strength[i+n_ele[0]*j], i+j*n_ele[0]);
+      }
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeVelocitiesOfPoints(UInt begin, UInt end){
-
-  // This loop is repeated, on purpose, in
-  // CohesiveLaw::computeVelocitiesOfPoints. The per-point methods it calls
-  // (computeIndepNormalVelocities, computeShearVelocities and those they call)
-  // are non-virtual inline members that each class defines for itself, and
-  // they must stay inlined in the loop. A fix to one copy belongs in the other.
-
-  CrackProfile & top_stress = *stresses[0];
-  CrackProfile & bot_stress = *stresses[1];
-  CrackProfile & top_velo = *velocities[0];
-  CrackProfile & bot_velo = *velocities[1];
-
-  // Impedance factors of the elastic response, hoisted out of the point loop
-  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]); 
-  Real normal_correction = 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste);
-  Real top_normal_impedance = mu[0]*eta[0];
-  Real top_cs = cs[0];
-
-  // Each point only reads and writes its own entries (and the per-point
-  // history of the contact law), so other threads can compute other blocks
-  // of points at the same time. The block [begin, end) is visited row by
-  // row (iz is the index along z), each row from its first to its last
-  // point inside the block.
-  const UInt nx = n_ele[0];
-  for (UInt iz = begin / nx; iz * nx < end; ++iz) {
-    const UInt row_start = iz * nx;
-    const UInt ix_begin = (begin > row_start) ? begin - row_start : 0;
-    const UInt ix_end = std::min(end - row_start, nx);
-    for (UInt ix = ix_begin; ix < ix_end; ++ix) {
-
-      UInt i = ix + row_start;
-
-      // Velocities when the interface is fully stuck, same on both sides
-      for (UInt d = 0; d < dim; ++d) {
-        Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
-        if (d == 1)
-	  velo *= normal_correction;
-        top_velo[i*dim+d] = velo;
-        bot_velo[i*dim+d] = velo;
-      }
-
-      Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1]/top_cs;
-      if ((nor_strength[i] < trac)||(nor_strength[i]==0))
-        computeIndepNormalVelocities(ix, iz);
-      else {
-        (*intfc_trac)[i*dim+1] = trac;
-        computeShearVelocities(shr_strength[i], i);
-      }
-    }
-  }
+  velocityLoop<CohesiveLawViscoelastic>(begin, end);
 }

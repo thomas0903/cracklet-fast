@@ -21,7 +21,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <cstring>
 #include <iostream>
 #include <filesystem>
 #include <map>
@@ -73,7 +72,6 @@ struct FieldReader : public DataRegister {
 struct RunResult {
   Snapshot fields;
   std::string warnings; // what the run wrote to std::cerr
-  std::vector<Real> predictor; // output of computeNextAverageVelocity
   int team_size = 0;           // threads of the parallel regions of the run
   std::vector<UInt> id_crack_count = std::vector<UInt>(4, 0);
   // Points whose two sides moved apart in the normal and in the shear
@@ -300,11 +298,7 @@ RunResult runViscoelasticFormulation(int nb_threads,
 // Rate and state friction with the load step of
 // tests/friction/test_rate_and_state_refinement: both the imposed-velocity
 // predictor and the interface update have to refine their internal time step.
-// Without the load step no element refines, and the predictor runs before the
-// interface update of every step; result.predictor then holds the velocities
-// it predicted, step after step.
-RunResult runRateAndState(int nb_threads, UInt nb_elements, UInt nb_steps,
-                          bool load_step = true) {
+RunResult runRateAndState(int nb_threads, UInt nb_elements, UInt nb_steps) {
   setThreads(fftw_threads);
   std::filesystem::create_directories("threads_out");
   const Real dom_size = 0.5 / 512 * nb_elements;
@@ -341,29 +335,16 @@ RunResult runRateAndState(int nb_threads, UInt nb_elements, UInt nb_steps,
     // A small heterogeneity, so that the elements differ
     law.insertGaussianPerturbation(nb_elements / 20., 1e-4);
 
-    if (load_step) {
-      // Load step: the slip rate jumps while phi keeps its old value
-      model.setLoadingCase(4e6, 90, 90);
-      model.updateLoads();
-      model.computeStress();
-      result.predictor = law.computeNextAverageVelocity();
-      model.computeInterfaceFields();
-      model.increaseTimeStep();
+    // Load step: the slip rate jumps while phi keeps its old value
+    model.setLoadingCase(4e6, 90, 90);
+    model.updateLoads();
+    model.computeStress();
+    law.computeNextAverageVelocity();
+    model.computeInterfaceFields();
+    model.increaseTimeStep();
 
-      for (UInt t = 0; t < nb_steps; ++t)
-        solveStep(model);
-    } else {
-      for (UInt t = 0; t < nb_steps; ++t) {
-        model.updateDisplacements();
-        model.fftOnDisplacements();
-        model.computeStress();
-        std::vector<Real> predicted = law.computeNextAverageVelocity();
-        result.predictor.insert(result.predictor.end(), predicted.begin(),
-                                predicted.end());
-        model.computeInterfaceFields();
-        model.increaseTimeStep();
-      }
-    }
+    for (UInt t = 0; t < nb_steps; ++t)
+      solveStep(model);
 
     std::cerr.rdbuf(old_cerr);
     result.fields = FieldReader::take();
@@ -509,44 +490,9 @@ Failures checkRateAndState() {
   for (int nb_threads : rateAndStateThreadCounts()) {
     RunResult threaded = runRateAndState(nb_threads, nb_elements, nb_steps);
     expectSameFields(failures, serial, threaded, nb_threads);
-    std::string with = "with " + std::to_string(nb_threads) + " threads: ";
-    expect(failures,
-           serial.predictor.size() == threaded.predictor.size() &&
-               std::memcmp(serial.predictor.data(), threaded.predictor.data(),
-                           serial.predictor.size() * sizeof(Real)) == 0,
-           with + "other predicted velocity");
     // Same warnings, in the same order
-    expect(failures, serial.warnings == threaded.warnings, with + "other warnings");
-  }
-  return failures;
-}
-
-/* -------------------------------------------------------------------------- */
-// computeNextAverageVelocity solves the elements on threads and solves again
-// in a serial loop only those that have to refine their time step or fail. In
-// checkRateAndState every element refines, so the threaded results are never
-// used; here no element refines, so every slip rate of the threaded runs comes
-// from the threaded loop.
-Failures checkRateAndStatePredictor() {
-  Failures failures;
-  // Above the threshold of the law, as in checkRateAndState
-  const UInt nb_elements = 8192, nb_steps = 20;
-  RunResult serial = runRateAndState(1, nb_elements, nb_steps, false);
-  // No warning means that no element was solved again
-  expect(failures, serial.warnings.empty(), "an element refined its time step");
-  for (int nb_threads : rateAndStateThreadCounts()) {
-    RunResult threaded =
-        runRateAndState(nb_threads, nb_elements, nb_steps, false);
-    expectSameFields(failures, serial, threaded, nb_threads);
-    std::string with = "with " + std::to_string(nb_threads) + " threads: ";
-    expect(failures,
-           serial.predictor.size() == 2 * nb_steps &&
-               threaded.predictor.size() == serial.predictor.size() &&
-               std::memcmp(serial.predictor.data(), threaded.predictor.data(),
-                           serial.predictor.size() * sizeof(Real)) == 0,
-           with + "other predicted velocities");
-    expect(failures, threaded.warnings.empty(),
-           with + "an element refined its time step");
+    expect(failures, serial.warnings == threaded.warnings,
+           "with " + std::to_string(nb_threads) + " threads: other warnings");
   }
   return failures;
 }
@@ -587,13 +533,4 @@ TEST(InterfaceLawThreads, RateAndStateWithRefinement) {
 #endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkRateAndState), ::testing::ExitedWithCode(0), "");
-}
-
-/* -------------------------------------------------------------------------- */
-TEST(InterfaceLawThreads, RateAndStatePredictor) {
-#if !defined(_OPENMP)
-  GTEST_SKIP() << "built without OpenMP: nothing to compare";
-#endif
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  EXPECT_EXIT(runInChild(checkRateAndStatePredictor), ::testing::ExitedWithCode(0), "");
 }

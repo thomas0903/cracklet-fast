@@ -114,20 +114,10 @@ struct CohesiveFormulation {
 };
 
 /* -------------------------------------------------------------------------- */
-/** Loop of CohesiveFormulation::updateInterfaceStrength. For a built-in
-    formulation (Formulation is its exact type) the per-point method is called
-    directly so that it can be inlined. If the object is a subclass that may
-    override the per-point method, or Formulation is the abstract base, the
-    per-point method is called through virtual dispatch.
-
-    How to read the code below: `formulation.Formulation::update...(...)` names
-    the class explicitly, which tells the compiler exactly which function is
-    meant, so no virtual lookup happens and the call can be inlined into the
-    loop. That is only right when the object really is a `Formulation` and not
-    a class derived from it, which the typeid test at the top checks once per
-    call. A user formulation derived from a built-in one therefore still gets
-    its own per-point method, through the ordinary virtual call.
-*/
+/** Loop of CohesiveFormulation::updateInterfaceStrength. When the object is
+    exactly a Formulation, the qualified call to its per-point method makes no
+    virtual lookup and can be inlined; a derived class of a user gets the
+    virtual call. */
 template <class Formulation>
 inline void updateCohesivePoints(Formulation & formulation, const CohesiveFields & f) {
 
