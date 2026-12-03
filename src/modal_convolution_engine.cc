@@ -912,6 +912,26 @@ void ModalConvolutionEngine::updateZeroInputsFromHistory() {
 }
 
 /* -------------------------------------------------------------------------- */
+UInt ModalConvolutionEngine::restartBatchEnd(UInt first, UInt end) const {
+
+  Idx nb_values = 2 * (Idx)history_length[first];
+  UInt next = first + 1;
+  while ((next < end) && (nb_values + 2 * (Idx)history_length[next] <= restart_batch_values)) {
+    nb_values += 2 * (Idx)history_length[next];
+    ++next;
+  }
+  return next;
+}
+
+Idx ModalConvolutionEngine::restartBatchSize(UInt first, UInt end) const {
+
+  Idx nb_values = 0;
+  for (UInt mode = first; mode < end; ++mode)
+    nb_values += 2 * (Idx)history_length[mode];
+  return nb_values;
+}
+
+/* -------------------------------------------------------------------------- */
 void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
 
   std::ofstream file(filename, std::ios::out | std::ios::binary);
@@ -923,23 +943,27 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
   const BlockPosition last = lastPushPosition();
   const UInt h = last.lane;
   const UInt block_start = last.block_start;
-  std::vector<Real> ring_values;
+  std::vector<Real> batch;
   for (UInt component = 0; component < 3; ++component) {
-    for (UInt mode = 0; mode < nb_modes; ++mode) {
-      const UInt N = history_length[mode];
-      const Real * ring = historyOf(mode);
-      ring_values.resize(N);
-      for (UInt part = 0; part < 2; ++part) {
-        for (UInt slot = 0; slot < N; ++slot)
-          ring_values[slot] = ring[(Idx)entry_size * slot + 2 * component + part];
-        // The file holds the ring as if every sample had been stored there
-        if (hasBlockBuffer(mode) && (nb_pushes > 0)) {
-          for (UInt i = 0; i <= h; ++i)
-            ring_values[(block_start + i) % N] =
-                blockOf(mode)[(Idx)entry_size * i + 2 * component + part];
+    for (UInt first = 0, end; first < nb_modes; first = end) {
+      end = restartBatchEnd(first, nb_modes);
+      batch.resize(restartBatchSize(first, end));
+      Real * values = batch.data();
+      for (UInt mode = first; mode < end; ++mode) {
+        const UInt N = history_length[mode];
+        const Real * ring = historyOf(mode);
+        for (UInt part = 0; part < 2; ++part, values += N) {
+          for (UInt slot = 0; slot < N; ++slot)
+            values[slot] = ring[(Idx)entry_size * slot + 2 * component + part];
+          // The file holds the ring as if every sample had been stored there
+          if (hasBlockBuffer(mode) && (nb_pushes > 0)) {
+            for (UInt i = 0; i <= h; ++i)
+              values[(block_start + i) % N] =
+                  blockOf(mode)[(Idx)entry_size * i + 2 * component + part];
+          }
         }
-        file.write(reinterpret_cast<const char *>(ring_values.data()), sizeof(Real) * N);
       }
+      file.write(reinterpret_cast<const char *>(batch.data()), sizeof(Real) * batch.size());
     }
   }
   UInt step = nb_pushes;
@@ -964,19 +988,25 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
   // Modes of a 3D model that a 2D file does not hold start from zero
   for (UInt mode = nb_modes_in_file; mode < getNbModes(); ++mode)
     std::fill_n(historyOf(mode), (Idx)entry_size * history_length[mode], 0.);
-  std::vector<Real> ring_values;
+  const char * too_short = "The restart file for convolutions is shorter than this model expects";
+  std::vector<Real> batch;
   for (UInt component = 0; component < 3; ++component) {
-    for (UInt mode = 0; mode < nb_modes_in_file; ++mode) {
-      const UInt N = history_length[mode];
-      Real * ring = historyOf(mode);
-      ring_values.resize(N);
-      for (UInt part = 0; part < 2; ++part) {
-        file.read(reinterpret_cast<char *>(ring_values.data()), sizeof(Real) * N);
-        for (UInt slot = 0; slot < N; ++slot) {
-          Real value = ring_values[slot];
-          if (from_2d) // the 3D mode (k, 0) is nz times the 2D mode k
-            value *= scaling_2d;
-          ring[(Idx)entry_size * slot + 2 * component + part] = value;
+    for (UInt first = 0, end; first < nb_modes_in_file; first = end) {
+      end = restartBatchEnd(first, nb_modes_in_file);
+      batch.resize(restartBatchSize(first, end));
+      if (!file.read(reinterpret_cast<char *>(batch.data()), sizeof(Real) * batch.size()))
+        cRacklet::error(too_short);
+      const Real * values = batch.data();
+      for (UInt mode = first; mode < end; ++mode) {
+        const UInt N = history_length[mode];
+        Real * ring = historyOf(mode);
+        for (UInt part = 0; part < 2; ++part, values += N) {
+          for (UInt slot = 0; slot < N; ++slot) {
+            Real value = values[slot];
+            if (from_2d) // the 3D mode (k, 0) is nz times the 2D mode k
+              value *= scaling_2d;
+            ring[(Idx)entry_size * slot + 2 * component + part] = value;
+          }
         }
       }
     }
@@ -984,7 +1014,7 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
   UInt step;
   file.read(reinterpret_cast<char *>(&step), sizeof(UInt));
   if (!file)
-    cRacklet::error("The restart file for convolutions is shorter than this model expects");
+    cRacklet::error(too_short);
   // A longer file comes from another grid, other history lengths, or a 3D run
   // read as 2D: its step count would be read from the wrong bytes
   if (file.peek() != std::char_traits<char>::eof()) {

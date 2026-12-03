@@ -300,6 +300,14 @@ private:
   void updateZeroInputs();
   // Set the flags from the whole history, on the threads (after a restart)
   void updateZeroInputsFromHistory();
+  // Restart files hold, for each component, the real and imaginary parts of
+  // the ring of every mode in turn. They are written and read in batches of
+  // consecutive modes, at most restart_batch_values values or one mode, so
+  // that a large model needs few stream calls. restartBatchEnd gives the mode
+  // after the last one of the batch that starts at mode first (taking modes
+  // before end only), restartBatchSize the number of values of a batch.
+  UInt restartBatchEnd(UInt first, UInt end) const;
+  Idx restartBatchSize(UInt first, UInt end) const;
 
   // Run body(engine, mode) for every mode of every engine, the modes being split
   // into contiguous ranges of equal total work(engine, mode); serial below the threshold
@@ -332,6 +340,8 @@ private:
   static constexpr UInt values_per_lane = 2 * nb_convolutions;
   // Values of the partial sums of one mode (B lanes)
   static constexpr UInt pending_values_per_mode = values_per_lane * block_length;
+  // Values of a batch of restart file I/O (1 MB, see restartBatchEnd)
+  static constexpr Idx restart_batch_values = Idx(1) << 17;
 
   std::shared_ptr<PreintegratedKernels> kernels;
   // N of each mode
