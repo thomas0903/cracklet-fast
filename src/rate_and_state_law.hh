@@ -228,8 +228,28 @@ private:
     Real impedance_jacobian; // radiation damping part of the jacobian
     Real two_sigma_0;
   };
-  /** Outcome of the update of one element over one time step */
+  /** Values of one element that do not change during a time step, read once
+      per element and passed by value, so that they stay in registers */
+  struct ElementConstants {
+    Real a, b, D, f_0, v_star, phi_star; // rate-and-state parameters
+    Real shear_stress;      // magnitude of the shear stress
+    Real normalized_stress; // shear_stress / sigma_0
+    Real steady_slip_rate;  // magnitude of V_0, the steady-state slip rate
+  };
+  inline ElementConstants elementConstants(UInt i) const;
+  /** Outcome of the update of one element over one internal sub-step or
+      over a whole time step */
   enum class ElementUpdate { converged, negative_state, solver_failure };
+  /** One internal sub-step of length sub_delta_t for element i: Newton
+      iterations on slip_rate, then the explicit update of state. Writes
+      cf[i] and nothing else outside its arguments. Returns negative_state if
+      the new state is not positive. A solver failure raises cRacklet::error if
+      report is true and returns solver_failure otherwise. State is Real for
+      computeNextSlipRate and long double for updateElement. */
+  template <bool report, class State>
+  ElementUpdate solveSubStep(UInt i, ElementConstants element,
+                             NewtonConstants newton, Real sub_delta_t,
+                             State & state, Real & slip_rate);
   /** Update element i over a time step split into nb_t_stp internal sub-steps,
       starting from phi[i]. If it converges, write the velocities, the
       traction, cf and the frictional strength of element i and its new state

@@ -304,127 +304,136 @@ std::vector<Real> RateAndStateLaw::computeNextAverageVelocity() {
 }
 
 /* -------------------------------------------------------------------------- */
+inline RateAndStateLaw::ElementConstants
+RateAndStateLaw::elementConstants(UInt i) const {
+  ElementConstants element;
+  element.a = a[i];
+  element.b = b[i];
+  element.D = D[i];
+  element.f_0 = f_0[i];
+  element.v_star = v_star[i];
+  element.phi_star = phi_star[i];
+  element.shear_stress = shearStressMagnitude(i);
+  element.normalized_stress = element.shear_stress / sigma_0;
+  element.steady_slip_rate =
+      sqrt(V_0[i * 2 + 0] * V_0[i * 2 + 0] + V_0[i * 2 + 1] * V_0[i * 2 + 1]);
+  return element;
+}
+
+/* -------------------------------------------------------------------------- */
+template <bool report, class State>
+inline RateAndStateLaw::ElementUpdate
+RateAndStateLaw::solveSubStep(UInt i, ElementConstants element,
+                              NewtonConstants newton, Real sub_delta_t,
+                              State & state, Real & slip_rate) {
+
+  Real velocity_convergence = 1.0;
+  Real friction_convergence = 1.0;
+  Real velocity_step = 0.0;
+  UInt newton_iteration_count = 0;
+
+  while ((!cRacklet::has_converged(velocity_convergence)) &&
+         (!cRacklet::has_converged(friction_convergence))) {
+
+    slip_rate += velocity_step;
+
+    cf[i] = (*formulation)(slip_rate, state, element.a, element.b, element.D,
+                           element.f_0, element.v_star, element.phi_star);
+    const Real friction_residual =
+        element.normalized_stress - cf[i] -
+        accoust * (slip_rate - element.steady_slip_rate) / newton.two_sigma_0;
+
+    if (!std::isfinite(friction_residual) || !std::isfinite(slip_rate)) {
+      if (!report)
+        return ElementUpdate::solver_failure;
+      std::stringstream msg;
+      msg << "Non-finite value in the rate and state solver! Element: " << i
+          << " slip_rate=" << slip_rate << " cf=" << cf[i]
+          << " residual=" << friction_residual;
+      cRacklet::error(msg);
+    }
+
+    const Real friction_jacobian =
+        newton.impedance_jacobian +
+        formulation->getTangent(slip_rate, state, element.a, element.b,
+                                element.D, element.f_0, element.v_star,
+                                element.phi_star);
+    velocity_step =
+        limitNewtonStep(friction_residual / friction_jacobian, slip_rate);
+
+    velocity_convergence = velocity_step / slip_rate;
+    friction_convergence = friction_residual;
+    newton_iteration_count += 1;
+    if (newton_iteration_count > MAX_NEWTON_ITERATIONS) {
+      if (!report)
+        return ElementUpdate::solver_failure;
+      std::stringstream msg;
+      msg << "No convergence in the rate and state solver ! Element: " << i
+          << " Velocity convergence: " << velocity_convergence
+          << " Friction convergence: " << friction_convergence
+          << " Velocity step: " << velocity_step
+          << " Slip rate: " << slip_rate << " Stress: " << element.shear_stress
+          << " Cf: " << cf[i] << " phi: " << state;
+      cRacklet::error(msg);
+    }
+  }
+
+  // Explicit time integration of the state evolution law
+  state += (*state_evol)(slip_rate, state, element.D, sub_delta_t);
+
+  if (!std::isfinite(state)) {
+    if (!report)
+      return ElementUpdate::solver_failure;
+    std::stringstream msg;
+    msg << "Non-finite state variable after evolution! Element: " << i
+        << " phi=" << state << " slip_rate=" << slip_rate;
+    cRacklet::error(msg);
+  }
+
+  if (state <= 0)
+    return ElementUpdate::negative_state;
+  return ElementUpdate::converged;
+}
+
+/* -------------------------------------------------------------------------- */
 template <bool report>
 inline Real RateAndStateLaw::computeNextSlipRate(UInt i, NewtonConstants newton,
                                           bool & needs_report) {
 
   needs_report = false;
-  const Real impedance_jacobian = newton.impedance_jacobian;
-  const Real two_sigma_0 = newton.two_sigma_0;
+  const ElementConstants element = elementConstants(i);
 
-  Real V0 =
-      sqrt(V_0[i * 2 + 0] * V_0[i * 2 + 0] + V_0[i * 2 + 1] * V_0[i * 2 + 1]);
-
-  Real delta_cf, K;
   UInt nb_t_stp = 1;
-  bool is_good = false;
-  Real stress, rate;
-  Real new_phi = phi[i];
-  const Real shear_stress = shearStressMagnitude(i);
-  const Real normalized_stress = shear_stress / sigma_0;
-  const Real a_i = a[i], b_i = b[i], D_i = D[i], f_0_i = f_0[i];
-  const Real v_star_i = v_star[i], phi_star_i = phi_star[i];
+  while (true) {
 
-  while (!is_good) {
-
-    stress = shear_stress;
-    rate = (*shear_velo_jump)[i] + V0;
-    new_phi = phi[i];
-    bool substep_failed = false;
-
+    Real slip_rate = (*shear_velo_jump)[i] + element.steady_slip_rate;
+    Real state = phi[i];
     const Real sub_delta_t = delta_t / (Real)(nb_t_stp);
 
-    for (UInt t = 0; t < nb_t_stp; ++t) {
+    ElementUpdate outcome = ElementUpdate::converged;
+    for (UInt t = 0; t < nb_t_stp && outcome == ElementUpdate::converged; ++t)
+      outcome = solveSubStep<report>(i, element, newton, sub_delta_t, state,
+                                     slip_rate);
 
-      Real converg_v = 1.0;
-      Real converg_cf = 1.0;
-      Real delta_v = 0.0;
-      UInt n = 0;
-
-      while ((!cRacklet::has_converged(converg_v)) &&
-             (!cRacklet::has_converged(converg_cf))) {
-
-        rate += delta_v;
-
-        cf[i] = (*formulation)(rate, new_phi, a_i, b_i, D_i, f_0_i, v_star_i,
-                               phi_star_i);
-        delta_cf =
-            normalized_stress - cf[i] - accoust * (rate - V0) / two_sigma_0;
-
-        if (!std::isfinite(delta_cf) || !std::isfinite(rate)) {
-          if (!report) {
-            needs_report = true;
-            return 0.;
-          }
-          std::stringstream msg;
-          msg << "Non-finite value in the rate and state solver! Element: "
-              << i << " slip_rate=" << rate << " cf=" << cf[i]
-              << " residual=" << delta_cf;
-          cRacklet::error(msg);
-        }
-
-        K = impedance_jacobian +
-            formulation->getTangent(rate, new_phi, a_i, b_i, D_i, f_0_i,
-                                    v_star_i, phi_star_i);
-        delta_v = limitNewtonStep(delta_cf / K, rate);
-        converg_v = delta_v / rate;
-        converg_cf = delta_cf;
-        n += 1;
-        if (n > MAX_NEWTON_ITERATIONS) {
-          if (!report) {
-            needs_report = true;
-            return 0.;
-          }
-          std::stringstream msg;
-          msg << "No convergence in the rate and state solver ! Element: "
-              << i << " Velocity convergence: " << converg_v
-              << " Friction convergence: " << converg_cf
-              << " Velocity step: " << delta_v << " Slip rate: " << rate
-              << " Stress: " << stress << " Cf: " << cf[i]
-              << " phi: " << new_phi;
-          cRacklet::error(msg);
-        }
-      }
-      new_phi += (*state_evol)(rate, new_phi, D_i, sub_delta_t);
-
-      if (!std::isfinite(new_phi)) {
-        if (!report) {
-          needs_report = true;
-          return 0.;
-        }
-        std::stringstream msg;
-        msg << "Non-finite state variable after evolution! Element: " << i
-            << " phi=" << new_phi << " slip_rate=" << rate;
-        cRacklet::error(msg);
-      }
-
-      if (new_phi <= 0) {
-        substep_failed = true;
-        break;
-      }
+    if (outcome == ElementUpdate::converged)
+      return slip_rate;
+    if (!report) {
+      needs_report = true;
+      return 0.;
     }
-
-    if (!substep_failed) {
-      is_good = true;
-    } else {
-      if (!report) {
-        needs_report = true;
-        return 0.;
-      }
-      nb_t_stp *= 2;
-      if (nb_t_stp > (1U << MAX_LOCAL_REFINEMENT_DEPTH)) {
-        cRacklet::error("Too many internal sub time steps required to "
-                        "converge ! Aborting simulation. ");
-      }
-      std::cerr << "WARNING ! Negative state variable (phi) detected! "
-                << "Element " << i << ": phi=" << new_phi
-                << " slip_rate=" << rate << std::endl;
-      std::cerr << "Internal time step is locally refined. New nb_t_stp="
-                << nb_t_stp << " (may cause instabilities)" << std::endl;
+    // With report, a solver failure has raised an error: the state went
+    // negative
+    nb_t_stp *= 2;
+    if (nb_t_stp > (1U << MAX_LOCAL_REFINEMENT_DEPTH)) {
+      cRacklet::error("Too many internal sub time steps required to "
+                      "converge ! Aborting simulation. ");
     }
+    std::cerr << "WARNING ! Negative state variable (phi) detected! "
+              << "Element " << i << ": phi=" << state
+              << " slip_rate=" << slip_rate << std::endl;
+    std::cerr << "Internal time step is locally refined. New nb_t_stp="
+              << nb_t_stp << " (may cause instabilities)" << std::endl;
   }
-
-  return rate;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -545,117 +554,24 @@ RateAndStateLaw::updateElement(UInt element_idx, UInt nb_t_stp,
                                long double & failed_state,
                                Real & failed_slip_rate) {
 
-  const Real impedance_jacobian = newton.impedance_jacobian;
-  const Real two_sigma_0 = newton.two_sigma_0;
-
-  // Compute nodal velocity magnitude from 2D components
-  Real nodal_velocity_magnitude =
-      sqrt(V_0[element_idx * 2 + 0] * V_0[element_idx * 2 + 0] +
-           V_0[element_idx * 2 + 1] * V_0[element_idx * 2 + 1]);
-
-  Real friction_residual, friction_jacobian;
-  Real stress, slip_rate;
-
-  // Compute shear stress direction (normalized components)
-  Real shear_stress_magnitude = shearStressMagnitude(element_idx);
+  const ElementConstants element = elementConstants(element_idx);
   std::array<Real, 2> shear_stress_direction = {
-      (*stresses)[element_idx * 3 + 0] / shear_stress_magnitude,
-      (*stresses)[element_idx * 3 + 2] / shear_stress_magnitude};
+      (*stresses)[element_idx * 3 + 0] / element.shear_stress,
+      (*stresses)[element_idx * 3 + 2] / element.shear_stress};
 
-  stress = shear_stress_magnitude;
-  slip_rate = (*shear_velo_jump)[element_idx] + nodal_velocity_magnitude;
+  Real slip_rate = (*shear_velo_jump)[element_idx] + element.steady_slip_rate;
   long double updated_state_variable = phi[element_idx];
 
-  // Per-element values that do not change during the Newton iterations
-  const Real normalized_stress = stress / sigma_0;
-  const Real a_e = a[element_idx], b_e = b[element_idx];
-  const Real D_e = D[element_idx], f_0_e = f_0[element_idx];
-  const Real v_star_e = v_star[element_idx];
-  const Real phi_star_e = phi_star[element_idx];
-
   for (UInt sub_timestep = 0; sub_timestep < nb_t_stp; ++sub_timestep) {
-    Real velocity_convergence = 1.0;
-    Real friction_convergence = 1.0;
-    Real velocity_step = 0.0;
-    UInt newton_iteration_count = 0;
-
-    // Newton-Raphson solver: Find equilibrium (slip_rate, state) pair.
-    // Dual convergence: both velocity rate and friction coefficient must
-    // satisfy tolerance to ensure mechanical equilibrium.
-    while ((!cRacklet::has_converged(velocity_convergence)) &&
-           (!cRacklet::has_converged(friction_convergence))) {
-
-      slip_rate += velocity_step;
-
-      cf[element_idx] =
-          (*formulation)(slip_rate, updated_state_variable, a_e, b_e, D_e,
-                         f_0_e, v_star_e, phi_star_e);
-
-      // Compute normalized stress deficit and elastic coupling damping
-      Real impedance_damping =
-          accoust * (slip_rate - nodal_velocity_magnitude) / two_sigma_0;
-      friction_residual =
-          normalized_stress - cf[element_idx] - impedance_damping;
-
-      if (!std::isfinite(friction_residual) || !std::isfinite(slip_rate)) {
-        if (!report)
-          return ElementUpdate::solver_failure;
-        std::stringstream msg;
-        msg << "Non-finite value in the rate and state solver! Element: "
-            << element_idx << " slip_rate=" << slip_rate
-            << " cf=" << cf[element_idx]
-            << " residual=" << friction_residual;
-        cRacklet::error(msg);
-      }
-
-      // Compute friction law Jacobian (slope) for Newton linearization
-      friction_jacobian =
-          impedance_jacobian +
-          formulation->getTangent(slip_rate, updated_state_variable, a_e,
-                                  b_e, D_e, f_0_e, v_star_e, phi_star_e);
-
-      velocity_step = limitNewtonStep(friction_residual / friction_jacobian,
-                                      slip_rate);
-
-      velocity_convergence = velocity_step / slip_rate;
-      friction_convergence = friction_residual;
-      newton_iteration_count += 1;
-      if (newton_iteration_count > MAX_NEWTON_ITERATIONS) {
-        if (!report)
-          return ElementUpdate::solver_failure;
-        std::stringstream msg;
-        msg << "No convergence in the rate and state solver ! Element: "
-            << element_idx
-            << " Velocity convergence: " << velocity_convergence
-            << " Friction convergence: " << friction_convergence
-            << " Velocity step: " << velocity_step
-            << " Slip rate: " << slip_rate << " Stress: " << stress
-            << " Cf: " << cf[element_idx]
-            << " phi: " << updated_state_variable;
-        cRacklet::error(msg);
-      }
-    }
-    // Explicit time integration of state evolution law
-    updated_state_variable +=
-        (*state_evol)(slip_rate, updated_state_variable, D_e, sub_delta_t);
-
-    if (!std::isfinite(updated_state_variable)) {
-      if (!report)
-        return ElementUpdate::solver_failure;
-      std::stringstream msg;
-      msg << "Non-finite state variable after evolution! Element: "
-          << element_idx << " phi=" << updated_state_variable
-          << " slip_rate=" << slip_rate;
-      cRacklet::error(msg);
-    }
-
-    // Check for negative state variable: triggers internal time-step
-    // refinement
-    if (updated_state_variable <= 0) {
+    const ElementUpdate outcome =
+        solveSubStep<report>(element_idx, element, newton, sub_delta_t,
+                             updated_state_variable, slip_rate);
+    if (outcome == ElementUpdate::negative_state) {
       failed_state = updated_state_variable;
       failed_slip_rate = slip_rate;
-      return ElementUpdate::negative_state;
     }
+    if (outcome != ElementUpdate::converged)
+      return outcome;
   }
 
   // Accept converged state, physically valid
@@ -676,7 +592,7 @@ RateAndStateLaw::updateElement(UInt element_idx, UInt nb_t_stp,
 
     // Traction: shear stress with acoustic damping term
     (*intfc_trac)[3 * element_idx + 2 * component] =
-        stress * shear_stress_direction[component] -
+        element.shear_stress * shear_stress_direction[component] -
         accoust *
             (slip_rate * shear_stress_direction[component] -
              V_0[element_idx * 2 + component]) /
