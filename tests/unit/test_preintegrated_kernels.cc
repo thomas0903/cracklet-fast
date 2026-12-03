@@ -91,7 +91,7 @@ Modes buildModes(UInt nex, UInt nez, Real X, Real Z) {
   return modes;
 }
 
-// Modal numbers of one side, as in SpectralModel::initConvolutionManagers
+// Modal numbers of one side, as in SpectralModel::initConvolutionEngines
 std::vector<Real> modalNumbers(const Modes & modes, Real side_ratio) {
   std::vector<Real> modal_numbers(modes.q.size());
   for (UInt m = 0; m < modes.q.size(); ++m)

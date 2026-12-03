@@ -45,38 +45,43 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <algorithm>
-#if defined(_OPENMP)
-#include <omp.h>
-#endif
 /* -------------------------------------------------------------------------- */
 namespace {
 
-/* When the stages of the time step run on the threads of a parallel region:
-   the loops over the interface points follow the rule of the interface laws
-   (point_threads.hh), and the transforms of the two sides run side by side
-   with serial FFT plans from 4096 points, on two or three threads too.
+/* Which stages of the time step run on threads: docs/design/threading.md.
 
-   Measured for #19 (16-core AMD EPYC Milan, GCC 13.3, 3D asperity case):
-   with the cohesive law on threads, the serial displacement update took
-   0.20 ms per step at 256x64 points on 16 threads instead of 0.07 ms on one
-   thread, and the four serial transforms 1.1 ms instead of 0.45 ms. The
-   transforms side by side took the step at 256x64 from 1.42 to 0.92 ms on
-   16 threads and from 1.99 to 1.48 ms on 4. On two threads at 4096 points,
-   with the rest of the step serial, the step took 0.54 ms instead of 0.57
-   by default and 0.53 ms instead of 0.56 with passive waiting. */
+   The loops over the interface points of this file use point_loop_threshold,
+   which CohesiveLaw uses too: with that law, either every point loop of the
+   step runs on threads or none does, and each thread finds in its cache the
+   points it wrote in the loop before
+   (docs/design/threading.md#one-rule-for-the-point-loops).
+   CohesiveLawViscoelastic and RateAndStateLaw have thresholds of their own.
+
+   The transforms of the two sides run side by side, one on each of two
+   threads, from 4096 points. On four threads or more, when idle threads
+   sleep, they also need 512 points per thread, as the point loops do
+   (docs/design/threading.md#thresholds). From 4096 points, running them side
+   by side takes time off the step already on two threads
+   (docs/design/threading.md#measured-transforms-and-serial-loops). */
 using cRacklet::ThreadThreshold;
 using cRacklet::internal::pointBlockOfThisThread;
 using cRacklet::internal::useThreads;
 
-// The loops over the interface points follow the rule of the interface laws
+// Threshold of every loop over the interface points in this file
 constexpr ThreadThreshold points_threshold = cRacklet::point_loop_threshold;
 // The transforms of both sides at the same time, one on each of two threads
 constexpr ThreadThreshold transforms_threshold = {4096, 4096, 512};
+// Work of assembleTractionSpectrum per mode and side, about 50 floating-point
+// operations. computeStress compares the work of the traction spectra with
+// the work threshold of the convolution engine (in multiply-adds) to decide
+// whether they run on threads.
+constexpr Idx traction_work_per_mode = 50;
 
 // True when the FFTs of the top and bottom profiles (n_points points each)
-// should run at the same time, one on each of two threads. Only for serial
-// plans: a multi-threaded plan already uses all the threads, and run inside a
-// parallel region it would get only one (see CrackProfile::getFFTThreads).
+// should run at the same time, one on each of two threads. Only when each
+// side's transform runs on one thread (getFFTThreads() == 1): a transform that
+// splits its blocks over the threads would get one thread inside a parallel
+// region.
 bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & bot,
                                 UInt n_points) {
   return top.getFFTThreads() == 1 && bot.getFFTThreads() == 1 &&
@@ -140,6 +145,53 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
     shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
     normal_jump[p] = jump[p*dim+1];
   }
+}
+
+// Name of the file of the pre-computed kernel H11, H22 or K12 of a half-space
+// of Poisson ratio nu: nu_.35_h11.dat for nu = 0.35. The bottom side of a
+// model with two different materials reads the files with a "b" before the
+// extension (nu_.35_h11b.dat), as upstream.
+std::string kernelFileName(Real nu, ModalConvolutionEngine::Kernel kernel, UInt side,
+                           bool same_materials) {
+
+  const char * kernel_name = (kernel == ModalConvolutionEngine::_h11) ? "h11"
+    : (kernel == ModalConvolutionEngine::_h22) ? "h22" : "k12";
+  // Hundredths of nu. The +1 keeps a ratio that roundoff put just below a
+  // hundredth on that hundredth: 0.3499999999 gives 349 thousandths, still 35.
+  UInt nu_digits = (UInt)(nu*1000);
+  nu_digits = 0.1*(nu_digits+1);
+
+  std::ostringstream name;
+  name << "nu_." << nu_digits << "_" << kernel_name;
+  if (side == 1 && !same_materials)
+    name << "b";
+  name << ".dat";
+  return name.str();
+}
+
+// Reads the kernel files of one side and checks that they are those of its
+// Poisson ratio nu. If table is not null, gives it their kernels and H33.
+void loadKernelFunctors(Real nu, UInt side, bool same_materials, PreintegratedKernels * table) {
+
+  using Engine = ModalConvolutionEngine;
+  for (Engine::Kernel kernel : {Engine::_h11, Engine::_h22, Engine::_h12}) {
+    const std::string file_name = kernelFileName(nu, kernel, side, same_materials);
+    auto functor = std::make_unique<ConvolutionManager::KernelFunctor>();
+    const Real nu_of_file = functor->loadKernelFromFile(file_name);
+
+    if (fabs(nu_of_file - nu) > 1e-4) {
+      std::stringstream err;
+      err << "WARNING !!! nu read from " << file_name
+          << " is not consistent with the input parameters"
+          << std::endl;
+      cRacklet::error(err);
+    }
+    std::cout << "Convolution kernel correctly loaded from " << file_name << std::endl;
+    if (table)
+      table->setFunctor(kernel, std::move(functor));
+  }
+  if (table)
+    table->setFunctor(Engine::_h33, std::make_unique<ConvolutionManager::H_33>());
 }
 
 } // namespace
@@ -256,7 +308,7 @@ void SpectralModel::initModel(Real reset_beta, bool blank) {
   
   this->nb_kernels = 4;
 
-  initConvolutionManagers(blank);
+  initConvolutionEngines(blank);
 
   if(!blank) {
     registerModelFields();
@@ -304,43 +356,30 @@ void SpectralModel::resetStableTimeStep(Real new_beta) {
 }
 
 /* -------------------------------------------------------------------------- */
-void SpectralModel::initConvolutionManagers(bool blank){
+void SpectralModel::initConvolutionEngines(bool blank) {
 
-  std::stringstream nuk;
-  UInt nu_int;
-  std::string name1 = "nu_.";
-  std::vector<std::string> name3((nb_kernels-1)*2);;
-  name3 = {"_h11.dat","_h11b.dat","_h22.dat","_h22b.dat","_k12.dat","_k12b.dat",};
-
-  // Check if the materials are the same on top and bottom, and if so only one occurence of the kernel is required
-  
-  if((nu[0] == nu[1])&&(mu[0]==mu[1])){
-      name3 = {"_h11.dat","_h11.dat","_h22.dat","_h22.dat","_k12.dat","_k12.dat",};
-    }
-
-  std::string name2;
- 
-  std::vector<Real> kside = {1, ksi};
+  const UInt nb_modes = total_nele_fft-1;
+  const bool same_materials = (nu[0] == nu[1]) && (mu[0] == mu[1]);
+  // Modal number of a mode of wavenumber q on each side: q, then q/ksi
+  const std::vector<Real> kside = {1, ksi};
   std::vector<Real> mod_numb[2];
   std::vector<UInt> history_lengths[2];
   std::shared_ptr<PreintegratedKernels> kernels[2];
-  Real nu_f;
   Idx size = 0; // memory in bytes
 
   // Direction of the wavevector of each mode (see ModalConvolutionEngine)
-  cos_angle.assign(total_nele_fft-1, 1.);
-  sin_angle.assign(total_nele_fft-1, 0.);
+  cos_angle.assign(nb_modes, 1.);
+  sin_angle.assign(nb_modes, 0.);
   if (interface_dim==2) {
-    for (UInt m = 0; m < total_nele_fft-1; ++m) {
+    for (UInt m = 0; m < nb_modes; ++m) {
       cos_angle[m] = kk[m]/q00[m];
       sin_angle[m] = mm[m]/q00[m];
     }
   }
 
   for (UInt side = 0; side < 2; ++side) {
-    mod_numb[side].resize(total_nele_fft-1);
-    
-    for (UInt m = 0; m < total_nele_fft-1; ++m) {
+    mod_numb[side].resize(nb_modes);
+    for (UInt m = 0; m < nb_modes; ++m) {
       mod_numb[side][m] = q00[m]/kside[side];
     }
 
@@ -348,44 +387,28 @@ void SpectralModel::initConvolutionManagers(bool blank){
                                                                     mod_numb[side]);
 
     // A homogeneous model has the same kernel rows on both sides: one table is enough
-    bool same_kernels_as_top = (side == 1) && (nu[0] == nu[1]) && (mu[0] == mu[1])
+    bool same_kernels_as_top = (side == 1) && same_materials
       && (mod_numb[1] == mod_numb[0]) && (history_lengths[1] == history_lengths[0]);
 
     if (same_kernels_as_top)
       kernels[side] = kernels[0];
-    else {
-      size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side], nb_kernels, 0);
-      if (!blank)
-        kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
-                                                               history_lengths[side], nb_kernels, 0);
-    }
-    size += ModalConvolutionEngine::memoryInBytes(history_lengths[side]);
+    else if (!blank)
+      kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
+                                                             history_lengths[side], nb_kernels, 0);
 
-    for (UInt i = 0; i < (nb_kernels-1); ++i) {
-      
-      nuk.seekp(std::ios_base::beg);
-      nu_int = (UInt)(nu[side]*1000);
-      nu_int = 0.1*(nu_int+1);
-      nuk << nu_int;
-      name2 = nuk.str();
-      std::string f90file = name1+name2+name3[2*i+side];
-      auto functor = std::make_unique<ConvolutionManager::KernelFunctor>();
-      nu_f = functor->loadKernelFromFile(f90file);
-      
-      if (fabs(nu_f - nu[side]) > 1e-4) { 
-	std::stringstream err;
-	err << "WARNING !!! nu read from " << f90file
-	    << " is not consistent with the input parameters"
-	    << std::endl;
-	cRacklet::error(err);
-      }
-      std::cout << "Convolution kernel correctly loaded from " << f90file << std::endl;
-      if (kernels[side] && !same_kernels_as_top)
-        kernels[side]->setFunctor(i, std::move(functor));
+    // Only a blank run prints the memory it would need
+    if (blank) {
+      if (!same_kernels_as_top)
+        size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side],
+                                                    nb_kernels, 0);
+      size += ModalConvolutionEngine::memoryInBytes(history_lengths[side]);
     }
-    if (kernels[side] && !same_kernels_as_top)
-      kernels[side]->setFunctor(ModalConvolutionEngine::_h33,
-                                std::make_unique<ConvolutionManager::H_33>());
+
+    // The kernel files of each side are read also when the table of the top
+    // side is reused, and in a blank run (no table): the check of nu and the
+    // lines printed stay those of upstream
+    loadKernelFunctors(nu[side], side, same_materials,
+                       same_kernels_as_top ? nullptr : kernels[side].get());
 
     if (!blank) {
       ModalConvolutionEngine *& convolutions = (side == 0) ? convolutions_top : convolutions_bot;
@@ -393,20 +416,22 @@ void SpectralModel::initConvolutionManagers(bool blank){
                                                 cos_angle, sin_angle);
     }
   }
-  
+
   if(blank)
     std::cout << "Required memory size would be: " << size*1e-6 << " MB " << std::endl;
 }
 
 /* -------------------------------------------------------------------------- */
+namespace {
 // Restart file of the convolution history of one side (same name as upstream's
 // SpectralConvolutionManager::restart)
-static std::string convolutionRestartFile(UInt side) {
+std::string convolutionRestartFile(UInt side) {
 
   std::stringstream filename;
   filename << DataRegister::output_dir << DataRegister::restart_dir << "restart_U_" << side << ".cra";
   return filename.str();
 }
+} // namespace
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::restartModel(bool from_2dto3d) {
@@ -626,8 +651,8 @@ void SpectralModel::fftOnDisplacements() {
   if (transformSidesConcurrently(displacements[0], displacements[1], total_n_ele)) {
     // A full team, although only two threads work: GCC's OpenMP runtime ends
     // the threads that a smaller team leaves out and starts new ones for the
-    // next full team (num_threads(2) here made the convolution push after it
-    // 0.6 ms slower per step on 16 threads).
+    // next full team, which slows down the convolution push after this loop
+    // (docs/design/threading.md#measured-full-team).
 #pragma omp parallel for schedule(static)
     for (UInt side = 0; side < 2; ++side)
       displacements[side].stridedFFT(spectra[side], dim);
@@ -641,11 +666,11 @@ void SpectralModel::fftOnDisplacements() {
 }
 
 /* -------------------------------------------------------------------------- */
-namespace cRacklet {
-  // Product of a complex number by i and by -i
-  inline std::complex<Real> timesI(std::complex<Real> z) { return {-z.imag(), z.real()}; }
-  inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), -z.real()}; }
-}
+namespace {
+// Product of a complex number by i and by -i
+inline std::complex<Real> timesI(std::complex<Real> z) { return {-z.imag(), z.real()}; }
+inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), -z.real()}; }
+} // namespace
 
 /* -------------------------------------------------------------------------- */
 template <UInt interface_dim>
@@ -706,10 +731,10 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
       UL = cos_angle[mode]*UL + sin_angle[mode]*displacement(2, mode);
 
     const std::complex<Real> FL = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h11_uL)
-                                          + cRacklet::timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
+                                          + timesI(convolutions.convolution(mode, Engine::_h12_u2) + D*U2));
     const std::complex<Real> FT = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h33_uT));
     const std::complex<Real> F2 = mu_q * (-sigma*convolutions.convolution(mode, Engine::_h22_u2)
-                                          + cRacklet::timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
+                                          + timesMinusI(convolutions.convolution(mode, Engine::_h12_uL) + D*UL));
 
     if constexpr (interface_dim == 2) {
       const Real c = cos_angle[mode];
@@ -772,11 +797,8 @@ void SpectralModel::computeStress() {
   // thread's share of the modes and leave the others as the last backward
   // FFT left them.
   auto computeSpectraOfThisThread = [&]() {
-    Idx thread = 0, nb_threads = 1;
-#if defined(_OPENMP)
-    thread = omp_get_thread_num();
-    nb_threads = omp_get_num_threads();
-#endif
+    const Idx thread = cRacklet::internal::threadNumber();
+    const Idx nb_threads = cRacklet::internal::teamSize();
     computeSpectra(nb_modes*thread/nb_threads, nb_modes*(thread+1)/nb_threads);
   };
 
@@ -807,7 +829,8 @@ void SpectralModel::computeStress() {
   };
 
   const bool parallel_points = useThreads(total_n_ele, points_threshold);
-  // false for multi-threaded plans
+  // false below transforms_threshold (4096 points), on one thread, and when a
+  // side's transform splits its blocks over the threads
   const bool sides_concurrently =
     transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
 
@@ -835,13 +858,11 @@ void SpectralModel::computeStress() {
     return;
   }
 
-  // Parallel loop over the modes if the model is large enough (about 50
-  // operations per mode)
-  bool parallel_spectra =
-    2*(Idx)(total_nele_fft-1)*50 >= ModalConvolutionEngine::parallel_work_threshold;
-#if defined(_OPENMP)
-  parallel_spectra = parallel_spectra && omp_get_max_threads() > 1;
-#endif
+  // Parallel loop over the modes if the spectra of the two sides are as much
+  // work as a phase of the convolution engine that runs on threads
+  const bool parallel_spectra =
+    2*nb_modes*traction_work_per_mode >= ModalConvolutionEngine::parallel_work_threshold
+    && cRacklet::internal::maxTeamSize() > 1;
   if (parallel_spectra) {
 #pragma omp parallel
     computeSpectraOfThisThread();
@@ -849,8 +870,8 @@ void SpectralModel::computeStress() {
   else
     computeSpectra(0, nb_modes);
 
-  // Called outside a parallel region, so that multi-threaded transforms get
-  // their threads
+  // Called outside a parallel region, so that a transform that splits its
+  // blocks over the threads gets them
   for (UInt side = 0; side < 2; ++side)
     transformSide(side);
 
@@ -866,10 +887,9 @@ void SpectralModel::increaseTimeStep() {
    computeJumpFieldsOfPoints(*displ_jump, begin, end);
    computeJumpFieldsOfPoints(*veloc_jump, begin, end);
  });
- // The energy integrators stay serial: run one per thread at the end of the
- // region above, they saved 0.04 ms per step at 256x64 on 16 threads but
- // cost 0.05 ms when idle threads sleep (OMP_WAIT_POLICY=passive), the price
- // of one more barrier.
+ // The energy integrators stay serial: on threads they need one more
+ // barrier, which costs more than they save when idle threads sleep
+ // (docs/design/threading.md#measured-energy-integrators).
  computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
  ++it;
 

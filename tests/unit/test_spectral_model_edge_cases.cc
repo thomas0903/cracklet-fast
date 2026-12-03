@@ -4,7 +4,9 @@
 // parallel region of the caller gives the same bits as a call from serial
 // code. On a small grid, and on any grid when the region leaves one thread to
 // each nested region, computeStress loops over the modes on the calling
-// thread, which must then take all of them.
+// thread, which must then take all of them. Otherwise it opens a nested
+// region for the modes: of one thread by default, of two threads that share
+// the modes when the caller allows two active levels.
 //
 // Destruction: a model can be destroyed in every state, also before
 // initModel.
@@ -61,38 +63,61 @@ std::vector<Real> dynamicStresses() {
   return values;
 }
 
-// Calls computeStress from one thread of a new team of team_size threads and
-// returns the number of threads the team got. With one_nested_thread, the
-// calling thread allows one thread to the parallel regions it opens.
-int computeStressInTeam(SpectralModel &model, int team_size, bool one_nested_thread) {
+// How the calling thread sets up the parallel regions it opens
+enum class Nested {
+  unchanged,   // as the program started
+  one_thread,  // asks for one thread
+  two_threads, // asks for two threads, allows one active level: gets one
+  two_levels   // asks for two threads, allows two active levels: gets two
+};
+
+// Threads of the team that calls computeStress, and of a region that the
+// calling thread opens
+struct Teams {
+  int caller = 1;
+  int nested = 1;
+};
+
+// Calls computeStress from one thread of a new team of team_size threads
+Teams computeStressInTeam(SpectralModel &model, int team_size, Nested nested) {
+  Teams teams;
 #if defined(_OPENMP)
   omp_set_dynamic(0);
-  int threads_in_team = 0;
 #pragma omp parallel num_threads(team_size)
   {
 #pragma omp single
     {
-      threads_in_team = omp_get_num_threads();
-      if (one_nested_thread)
+      teams.caller = omp_get_num_threads();
+      if (nested == Nested::one_thread)
         omp_set_num_threads(1);
+      if (nested == Nested::two_threads || nested == Nested::two_levels)
+        omp_set_num_threads(2);
+      if (nested == Nested::two_threads)
+        omp_set_max_active_levels(1);
+      if (nested == Nested::two_levels)
+        omp_set_max_active_levels(2);
+#pragma omp parallel
+      {
+#pragma omp single
+        teams.nested = omp_get_num_threads();
+      }
       model.computeStress();
     }
   }
-  return threads_in_team;
 #else
   (void)team_size;
-  (void)one_nested_thread;
+  (void)nested;
   model.computeStress();
-  return 1;
 #endif
+  return teams;
 }
 
 // Computes the stress of a 3D model of nex x nez points from serial code, then
 // again from one thread of a team (computeStressInTeam), and compares the two
 // bit for bit. dir: output directory of the model, distinct per test (ctest
 // runs tests in parallel).
-Failures compareStressInTeam(UInt nex, UInt nez, int team_size,
-                             bool one_nested_thread, const std::string &dir) {
+Failures compareStressInTeam(UInt nex, UInt nez, int team_size, Nested nested,
+                             const std::string &dir) {
   Failures failures;
   std::filesystem::create_directories(dir);
   SpectralModel model({nex, nez}, 10, {1.0, 1.0 * nez / nex}, 0.33, 71e9, 3100,
@@ -111,12 +136,16 @@ Failures compareStressInTeam(UInt nex, UInt nez, int team_size,
 
   model.computeStress();
   const std::vector<Real> from_serial_code = dynamicStresses();
-  const int threads_in_team = computeStressInTeam(model, team_size, one_nested_thread);
+  const Teams teams = computeStressInTeam(model, team_size, nested);
   const std::vector<Real> from_team = dynamicStresses();
 
-  expect(failures, threads_in_team == team_size,
+  expect(failures, teams.caller == team_size,
          "asked for a team of " + std::to_string(team_size) + " threads, got " +
-             std::to_string(threads_in_team));
+             std::to_string(teams.caller));
+  const int nested_threads = (nested == Nested::two_levels) ? 2 : 1;
+  expect(failures, nested == Nested::unchanged || teams.nested == nested_threads,
+         "a region opened by the calling thread got " + std::to_string(teams.nested) +
+             " threads instead of " + std::to_string(nested_threads));
   UInt nb_different = 0;
   for (UInt i = 0; i < from_serial_code.size(); ++i)
     if (std::memcmp(&from_serial_code[i], &from_team[i], sizeof(Real)) != 0)
@@ -130,18 +159,25 @@ Failures compareStressInTeam(UInt nex, UInt nez, int team_size,
 
 // 17x32 modes, too few for the spectrum loop to open a parallel region
 Failures checkSmallGrid() {
-  return compareStressInTeam(32, 32, 2, false, "stress_in_team_small");
+  return compareStressInTeam(32, 32, 2, Nested::unchanged, "stress_in_team_small");
 }
 
 // 65x128 modes, enough for a parallel spectrum loop, but one thread for it
 Failures checkOneNestedThread() {
-  return compareStressInTeam(128, 128, 2, true, "stress_in_team_one_thread");
+  return compareStressInTeam(128, 128, 2, Nested::one_thread, "stress_in_team_one_thread");
 }
 
-// 65x128 modes: the spectrum loop opens a nested region (of one thread unless
-// nested parallelism is enabled)
+// 65x128 modes: the spectrum loop opens a nested region, which gets one
+// thread because the calling thread allows one active level, whatever
+// OMP_NUM_THREADS and OMP_MAX_ACTIVE_LEVELS say
 Failures checkNestedRegion() {
-  return compareStressInTeam(128, 128, 2, false, "stress_in_team_nested");
+  return compareStressInTeam(128, 128, 2, Nested::two_threads, "stress_in_team_nested");
+}
+
+// 65x128 modes: the spectrum loop opens a nested region of two threads, which
+// share the modes
+Failures checkTwoActiveLevels() {
+  return compareStressInTeam(128, 128, 2, Nested::two_levels, "stress_in_team_two_levels");
 }
 
 /* -------------------------------------------------------------------------- */
@@ -214,6 +250,15 @@ TEST(SpectralModelInTeam, StressInNestedRegion) {
 #endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkNestedRegion), ::testing::ExitedWithCode(0), "");
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(SpectralModelInTeam, StressInNestedRegionOfTwoThreads) {
+#if !defined(_OPENMP)
+  GTEST_SKIP() << "built without OpenMP: no parallel region to call from";
+#endif
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(runInChild(checkTwoActiveLevels), ::testing::ExitedWithCode(0), "");
 }
 
 /* -------------------------------------------------------------------------- */
