@@ -1128,6 +1128,11 @@ sets the same values as before, and `setLoadingShape` takes any size before
 outside the profile, negative ones included. The Python interface configures
 with CMake 4 when pybind11 has to be downloaded.
 
+#55 Viscoelastic law readability. Results unchanged. The diagnostics that
+`CohesiveLawViscoelastic` prints to standard output before a failed Newton
+solve stops the program no longer include the line `Error s : 1`, a value
+that was never updated.
+
 #26, #28 and #45 Benchmarks only (`benchmarks/`). No effect on the library.
 
 Pull requests #11, #13, #14, #21, #22, #25, #31, #33, #34, #36, #38, #51 and
