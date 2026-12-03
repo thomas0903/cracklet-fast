@@ -28,9 +28,9 @@ Needed: one run of `bash bench_node.sh submit-check` (debug QOS, free of charge,
 
 Why it matters: it gives the speedup on the hardware you use, says whether interleaving memory over the two sockets helps or hurts, whether the huge-page default is right on your nodes, and whether the fork's first-touch placement needs work on two sockets.
 
-### 35. Less memory at 4096x4096 for a slower history sweep
+### 35. Less memory at 4096x4096 for slower runs at low thread counts
 
-Observed: a variant of the convolution engine stores the history of the normal displacement only for the modes where it is not exactly +0. With the rate and state law that displacement is +0 in every mode, so at 4096x4096 the rate-and-state production case needs about 208 GB instead of about 283 GB. That fits the memory of a 32-core request on your cluster (224 GB) instead of a 64-core one. Results and restart files are byte-identical. The cost: in every case where the normal displacement is not zero, the history sweep is 4 to 8% slower at 1 to 4 threads, and the slip-weakening case gains no memory, since its histories alone take about 225 GB. Nothing was measured at 32 or 64 threads. [design/convolution-engine.md](design/convolution-engine.md#tried-and-rejected) describes the trade.
+Observed: a variant of the convolution engine stores the history of the normal displacement only for the modes where it is not exactly +0. With the rate and state law that displacement is +0 in every mode, so at 4096x4096 the rate-and-state production case needs about 208 GB instead of about 283 GB. That fits the memory of a 32-core request on your cluster (224 GB) instead of a 64-core one. Results and restart files are byte-identical. The cost: in every case where the normal displacement is not zero, runs are 4 to 8% slower at 1 to 4 threads, and the slip-weakening case gains no memory, since its histories alone take about 225 GB. Nothing was measured at 32 or 64 threads. [design/convolution-engine.md](design/convolution-engine.md#tried-and-rejected) describes the trade.
 
 Fork: not merged, since the rules of this work forbid a slower step. The variant is kept ready as a draft pull request.
 
