@@ -218,7 +218,7 @@ public:
   //where to output fields value 
   PointsDumper(std::vector<DataFields> data_fields,
 	       std::vector<UInt> points_to_dump, UInt total_nb_elem) : 
-    points(points_to_dump), fields(data_fields) {
+    points(points_to_dump), fields(data_fields), nb_elements(total_nb_elem) {
     this->ratio = 1.0/(Real)(total_nb_elem);
     this->stride=1;
   }
@@ -254,6 +254,8 @@ private:
   std::vector<UInt> points;
   //Fields of interest to dump
   std::vector<DataFields> fields;
+  //Number of interface points, which divides the size of every field
+  UInt nb_elements;
   //Values of the current dump grouped by field: the values of field f at the
   //p-th point start at staged_offset[f]+p*staged_size[f]
   std::vector<Real> staged_values;

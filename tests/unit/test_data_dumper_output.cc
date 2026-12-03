@@ -804,6 +804,93 @@ TEST(DataDumperOutput, PointsDumpsWithEmptyFields) {
   });
 }
 
+// A points dumper writes all the values of each field at each point, on any
+// number of elements n. Upstream computed the number of values per point as
+// (UInt)((1.0/n)*field size), which is one less for some n (49, 98, 103, ...):
+// a vector field lost a component and was read with the wrong stride, and a
+// scalar field was left out. On the other grid sizes the files must hold
+// upstream's bytes.
+TEST(DataDumperOutput, PointsDumpsOnAnyGridSize) {
+  runInChild([] {
+    const std::string dir = makeOutputDir();
+    std::vector<UInt> grid_sizes;
+    for (UInt n = 1; n <= 260; ++n)
+      grid_sizes.push_back(n);
+    for (UInt n : {1000u, 4095u, 4096u, 4097u, 10007u})
+      grid_sizes.push_back(n);
+
+    const std::vector<DataFields> fields = {_top_velocities, _id_crack,
+                                            _normal_strength};
+    const std::vector<UInt> values_per_point = {3, 1, 1};
+    std::vector<UInt> upstream_wrong_below_200;
+
+    for (UInt n : grid_sizes) {
+      SCOPED_TRACE(std::to_string(n) + " elements");
+      CrackProfile velocities({n, 1}, 3 * n);
+      fillProfile(velocities, n);
+      std::vector<UInt> ids = testIds(n, n + 1);
+      std::vector<Real> strength = testValues(n, n + 2);
+      TestRegister registrar;
+      registrar.registerField(_top_velocities, &velocities);
+      registrar.registerField(_id_crack, &ids);
+      registrar.registerField(_normal_strength, &strength);
+      const std::vector<UInt> points = {0, n / 2, n - 1};
+
+      const Real upstream_ratio = 1.0 / (Real)(n);
+      const bool upstream_right = (UInt)(upstream_ratio * (3 * n)) == 3 &&
+                                  (UInt)(upstream_ratio * n) == 1;
+      if (!upstream_right && n < 200)
+        upstream_wrong_below_200.push_back(n);
+
+      for (OutputFormat format : {_text, _binary}) {
+        const std::string name =
+            "points_" + std::to_string(n) + "_" + formatName(format) + ".cra";
+        {
+          PointsDumper dumper(fields, points, n);
+          dumper.init(dir + name, format);
+          dumper.dump();
+          dumper.endl();
+        }
+
+        std::ostringstream text;
+        std::string binary;
+        for (UInt point : points) {
+          for (UInt f = 0; f < fields.size(); ++f) {
+            const UInt size = values_per_point[f];
+            withFieldData(fields[f], [&](const auto &data) {
+              for (UInt i = 0; i < size; ++i) {
+                if (format == _text) {
+                  text << std::scientific << std::setprecision(9)
+                       << data[point * size + i] << " ";
+                } else {
+                  Real to_write = (Real)(data[point * size + i]);
+                  binary.append((const char *)(&to_write), sizeof(Real));
+                }
+              }
+            });
+          }
+        }
+        if (format == _text)
+          text << std::endl;
+        const std::string expected = format == _text ? text.str() : binary;
+        expectFileBytes(dir + name, expected);
+
+        if (upstream_right) {
+          std::ostringstream upstream_text;
+          std::string upstream_binary;
+          upstreamPointsDump(upstream_text, upstream_binary, format, fields,
+                             points, n);
+          EXPECT_EQ(expected,
+                    format == _text ? upstream_text.str() : upstream_binary);
+        }
+      }
+    }
+    // the grid sizes on which upstream was wrong are among those tested
+    EXPECT_EQ(upstream_wrong_below_200,
+              (std::vector<UInt>{49, 98, 103, 107, 161, 187, 196, 197}));
+  });
+}
+
 // The overloads of initPointsDumper without a list of fields dump
 // standard_fields_history and ignore their format argument: upstream passes
 // it on to no one and always writes text
