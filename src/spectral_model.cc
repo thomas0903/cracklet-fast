@@ -48,16 +48,12 @@
 /* -------------------------------------------------------------------------- */
 namespace {
 
-// The point loops of this file, and the transforms of the two sides side by
-// side, run on threads from point_loop_min_points points, as CohesiveLaw does.
 using cRacklet::internal::point_loop_min_points;
 using cRacklet::internal::pointBlockOfThisThread;
 using cRacklet::internal::useThreads;
 
-// Work of assembleTractionSpectrum per mode and side, about 50 floating-point
-// operations. computeStress compares the work of the traction spectra with
-// the work threshold of the convolution engine (in multiply-adds) to decide
-// whether they run on threads.
+// Floating-point operations of assembleTractionSpectrum per mode and side,
+// compared with the threshold of the convolution engine for threads
 constexpr Idx traction_work_per_mode = 50;
 
 // True when the FFTs of the top and bottom profiles should run side by side,
@@ -110,16 +106,12 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
   Real * shear_jump = jumps.delta_fields[0].getValues().data();
   Real * normal_jump = jumps.delta_fields[1].getValues().data();
 
-  // Each interface point is independent of the others.
   for (UInt p = begin; p < end; ++p) {
     for (UInt d = 0; d < dim; ++d) {
       jump[p*dim+d] = top[p*dim+d] - bot[p*dim+d];
     }
-    // Products and sums are written as separate statements, as in the other
-    // per-step loops of this file. Clang (default -ffp-contract=on) only fuses
-    // a*b+c into a multiply-add inside one expression, so this keeps the
-    // rounding of the former operator-by-operator code. GCC may still fuse
-    // across statements when the target has FMA (not baseline x86-64).
+    // Separate statements keep upstream's rounding: clang fuses a*b+c into
+    // a multiply-add only within one expression.
     const Real jump_x_squared = jump[p*dim]*jump[p*dim];
     const Real jump_z_squared = jump[p*dim+2]*jump[p*dim+2];
     shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
@@ -390,10 +382,8 @@ void SpectralModel::initConvolutionEngines(bool blank) {
     loadKernelFunctors(nu[side], side, same_materials,
                        same_kernels_as_top ? nullptr : kernels[side].get());
 
-    // A bottom side with the kernels of the top side starts without an engine
-    // of its own: while its displacements are the mirror image of those of
-    // the top side, its convolutions are the mirror image of the top ones
-    // (see fftOnDisplacements)
+    // A bottom side with the kernels of the top side starts without an
+    // engine of its own (see fftOnDisplacements)
     if (!blank && !same_kernels_as_top) {
       ModalConvolutionEngine *& convolutions = (side == 0) ? convolutions_top : convolutions_bot;
       convolutions = new ModalConvolutionEngine(kernels[side], history_lengths[side],
@@ -636,9 +626,7 @@ void SpectralModel::updateDisplacements() {
 
   allocateJumpFields(*displ_jump);
 
-  // The jumps of a point only depend on the displacements of that point, so
-  // each thread updates both for its block of points without waiting for
-  // the others.
+  // displacements and jumps of each block of points in one pass
   forEachPointBlock(total_n_ele, [&](UInt begin, UInt end) {
     for (UInt i = 0; i < 2; ++i) {
       Real * displ = displacements[i].getValues().data();
@@ -693,10 +681,8 @@ void SpectralModel::fftOnDisplacements() {
 
   Real * const spectra[2] = {U_top, U_bot};
   if (transformSidesConcurrently(displacements[0], displacements[1], total_n_ele)) {
-    // A full team, although only two threads work: GCC's OpenMP runtime ends
-    // the threads that a smaller team leaves out and starts new ones for the
-    // next full team, which slows down the convolution push after this loop
-    // (docs/design/threading.md#measured-full-team).
+    // A full team although two threads work: GCC's runtime would end the
+    // threads a smaller team leaves out and start new ones for the next region
 #pragma omp parallel for schedule(static)
     for (UInt side = 0; side < 2; ++side)
       displacements[side].stridedFFT(spectra[side], dim);
@@ -705,22 +691,14 @@ void SpectralModel::fftOnDisplacements() {
     for (UInt side = 0; side < 2; ++side)
       displacements[side].stridedFFT(spectra[side], dim);
   }
-  // Without an engine of its own, the bottom side has received the mirror
-  // image of every top spectrum so far (see ModalConvolutionEngine). The
-  // first spectrum that is not gives it an engine holding the mirror image of
-  // the top history, which computes what an engine of its own from the start
-  // would have computed, and from then on the model has two engines, as when
-  // the materials differ.
+  // The first bottom spectrum that is not the mirror image of the top one
+  // gives the bottom side an engine of its own, holding the mirror image of
+  // the top history (see ModalConvolutionEngine)
   using Engine = ModalConvolutionEngine;
   if (!convolutions_bot && !Engine::isMirrorImage(U_top, U_bot, total_nele_fft-1)) {
     createBottomEngine();
-    // Before the first push a new engine already holds that (the cohesive
-    // laws leave the mirror at the first push). Later, the run's memory
-    // grows by the new engine at this step. After the first block of steps
-    // the library says so, since a job sized for one engine, running for a
-    // while already, would end here; a switch within the first block (the
-    // viscoelastic law at the third push) comes while a job is still
-    // starting, and its output stays that of upstream.
+    // After the first block of steps the memory it adds is reported: a job
+    // sized for one engine could end here.
     if (convolutions_top->getNbPushes() > 0) {
       convolutions_bot->setToMirrorImageOf(*convolutions_top);
       if (convolutions_top->getNbPushes() > Engine::block_length)
@@ -747,41 +725,25 @@ template <UInt interface_dim, bool mirror_of_top>
 void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
                                              UInt first_mode, UInt end_mode) {
 
-  /* Traction spectrum, mode by mode. With sigma = +1 on top and -1 at the
-     bottom, D = 2 - eta, U1, U2, U3 the current displacement spectrum and
-     Cab(u) the convolution of the history of u with the kernel Hab (computed
-     by ModalConvolutionEngine), a 2D interface (wavenumber q) gets
-
-       F1 = mu*q * ( -sigma*C11(u1) + i*(C12(u2) + D*U2) )
-       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(u1) + D*U1) )
-       F3 = mu*q * ( -sigma*C33(u3) )
-
-     On a 3D interface, for a mode with wavevector (k, m), q = |(k, m)|,
-     c = k/q and s = m/q, the in-plane displacement is split into its
-     components along and across the wavevector,
-
-       uL = c*u1 + s*u3,   uT = -s*u1 + c*u3,
-
-     the 2D formula is applied to (uL, u2, uT) and the result is rotated back:
+  /* Traction spectrum of each mode. With sigma = +1 on top and -1 at the
+     bottom, D = 2 - eta and Cab(u) the convolution of the history of u with
+     the kernel Hab, the in-plane displacement of a mode of wavevector (k, m),
+     q = |(k, m)|, c = k/q, s = m/q, is split into uL = c*u1 + s*u3 and
+     uT = -s*u1 + c*u3, and
 
        FL = mu*q * ( -sigma*C11(uL) + i*(C12(u2) + D*U2) )
        FT = mu*q * ( -sigma*C33(uT) )
        F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
-       F1 = c*FL - s*FT
-       F3 = s*FL + c*FT
+       F1 = c*FL - s*FT,   F3 = s*FL + c*FT
 
-     Expanding F1 and F3 gives the eight convolution products of the Cartesian
-     formula (C11(u1), C11(u3), C33(u1), C33(u3), C12(u1), C12(u3), ...). The
-     2D formula is the case c = 1, s = 0, written without the rotation.
-
-     F_it is laid out as [component][mode][re|im] with the mean (mode 0) first. */
+     which expands to upstream's eight convolutions. A 2D interface is c = 1,
+     s = 0. F_it is laid out as [component][mode][re|im], mean first. */
 
   using Engine = ModalConvolutionEngine;
-  // With mirror_of_top, the bottom side has no engine and the mirror image of
-  // the top history: its convolutions of uL and uT are the mirror image of
-  // the top ones and those of u2 are the same (see ModalConvolutionEngine).
-  // A template parameter, so that a model with two engines runs the code it
-  // ran before this option existed.
+  // With mirror_of_top, the bottom side has no engine: its convolutions of uL
+  // and uT are the mirror image of the top ones and those of u2 the same (see
+  // ModalConvolutionEngine). A template parameter keeps the test out of the
+  // two-engine code.
   const Engine & convolutions = (side == 0 || mirror_of_top) ? *convolutions_top : *convolutions_bot;
   auto convolution = [&](UInt mode, Engine::Convolution which) {
     const std::complex<Real> value = convolutions.convolution(mode, which);
@@ -836,12 +798,7 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
 /* -------------------------------------------------------------------------- */
 SpectralModel::~SpectralModel(){
 
-  // (displacements and stresses are empty until initModel)
-  for (CrackProfile & displacement : displacements)
-    displacement.finalizeFFT();
-  for (CrackProfile & stress : stresses)
-    stress.finalizeFFT();
-
+  // (the profiles finalize their FFTs when they are destroyed)
   this->data_finalize();
   
   delete displ_jump;
@@ -944,9 +901,6 @@ void SpectralModel::increaseTimeStep() {
    computeJumpFieldsOfPoints(*displ_jump, begin, end);
    computeJumpFieldsOfPoints(*veloc_jump, begin, end);
  });
- // The energy integrators stay serial: on threads they need one more
- // barrier, which costs more than they save when idle threads sleep
- // (docs/design/threading.md#measured-energy-integrators).
  computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
  ++it;
 

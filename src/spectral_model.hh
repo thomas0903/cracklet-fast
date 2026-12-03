@@ -398,8 +398,7 @@ private:
   // image of the top history (see fftOnDisplacements).
   ModalConvolutionEngine *convolutions_top = NULL;
   ModalConvolutionEngine *convolutions_bot = NULL;
-  // The unit tests (tests/unit/test_spectral_model_mirror.cc) see through it
-  // whether the bottom side has an engine, since nothing else shows it
+  // lets the unit tests see whether the bottom side has an engine
   friend class SpectralModelTestAccess;
   // Cosine and sine of the angle between each mode's wavevector and the x axis
   // (k/q and m/q; 1 and 0 for a 2D interface)
