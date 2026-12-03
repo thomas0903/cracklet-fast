@@ -150,10 +150,32 @@ void CohesiveLaw::restart(bool pausing, UInt nele_2d) {
 /* -------------------------------------------------------------------------- */
 // How to extend the cohesive law
 //
-// A time step updates the strength of every point (updateCohesiveLaw, which
-// calls the formulation), then the velocities and tractions of every point
-// (computeVelocities, which calls the contact law where the interface is
-// closed). These rules say how code added to it is run.
+// updateInterfaceConditions updates the strength of the points through the
+// formulation, then their velocities and tractions, calling the contact law at
+// the points where the interface is closed. It takes one of two paths.
+//
+// Fast path: the points are split into blocks, one per thread, and each thread
+// runs updateStrengthOfPoints and then computeVelocitiesOfPoints on its block.
+// updateCohesiveLaw and computeVelocities are not called. It is taken when
+// canUpdatePointsConcurrently is true and the interface has at least the
+// number of points pointLoopThreshold gives for the team.
+// canUpdatePointsConcurrently compares exact types (typeid, so a derived class
+// never counts as built-in):
+//   - CohesiveLaw: the law is exactly CohesiveLaw, the formulation exactly
+//     RegularCohesiveFormulation, RestrengtheningCohesiveFormulation,
+//     DualCohesiveFormulation, MultiCohesiveFormulation or
+//     ExponentialCohesiveFormulation, and the contact law none, CoulombLaw or
+//     RegularizedCoulombLaw (see hasBuiltInContactLaw).
+//   - CohesiveLawViscoelastic: the law is exactly CohesiveLawViscoelastic and
+//     the contact law none or one of those two. The list of formulations does
+//     not apply: this law uses its visco_formulation, which only its
+//     init*Formulation methods set, always to a built-in type, so its
+//     canUpdatePointsConcurrently does not check it.
+// The code on this path reads and writes only the fields of its own point (and
+// its per-point history), so the order of the points does not matter. A new
+// built-in formulation must be added to the typeid list in
+// CohesiveLaw::canUpdatePointsConcurrently; otherwise every law that uses it
+// silently runs on one thread.
 //
 // A new formulation derives from CohesiveFormulation and overrides
 // updateStrengthAndIdCrack, which updates one point. It is called for every
@@ -162,39 +184,36 @@ void CohesiveLaw::restart(bool pausing, UInt nele_2d) {
 // updates a block of points, to avoid a virtual call per point: the built-in
 // formulations implement it with updateCohesivePoints(*this, fields).
 //
-// Fast path: the points are split into blocks updated on several threads,
-// strength then velocities of each block, only if all three of these have
-// exactly one of the listed types (typeid, so a derived class does not count):
-//   - the law: CohesiveLaw, or CohesiveLawViscoelastic (whose formulation is
-//     always a built-in one);
-//   - the formulation: RegularCohesiveFormulation,
-//     RestrengtheningCohesiveFormulation, DualCohesiveFormulation,
-//     MultiCohesiveFormulation or ExponentialCohesiveFormulation;
-//   - the contact law: none, CoulombLaw or RegularizedCoulombLaw.
-// See canUpdatePointsConcurrently and hasBuiltInContactLaw. Below the size
-// given by pointLoopThreshold the same code runs on one thread. It reads and
-// writes only the fields of its own point (and its per-point history), so the
-// order of the points does not matter.
-//
-// Serial path: a law, formulation or contact law of any other type, even a
-// derived class that changes nothing, opts the whole update out of the fast
-// path. It then runs on the calling thread, in upstream's order:
+// Serial path: every other case, including a fast-path law below the
+// threshold. A law, formulation or contact law of a user type, even a derived
+// class that changes nothing, always takes it. It runs on the calling thread:
+// updateCohesiveLaw over all points, then computeVelocities over all points.
 //   - The formulation is called for the points in index order. At point i the
-//     strengths of the points before i are of this step, those of the points
-//     after i of the previous step; velocities and tractions are all of the
-//     previous step.
-//   - A contact law of a user type is called after the strength of every
-//     point has been updated, and after the velocities of every point have
-//     been set to those of a stuck interface. Points are visited with the x
-//     index in the outer loop and the z index in the inner loop. At point i
-//     the contact law sees the strengths of this step everywhere; at the
-//     points already visited the final velocities, tractions, frictional
-//     strength and crack index of this step; at the other points the stuck
-//     velocities of this step and the tractions, frictional strength and crack
-//     index of the previous step (see computeVelocities).
-//   - A built-in contact law (with a user formulation or in a derived law)
-//     reads only its own point and keeps the fused loop of
-//     computeVelocitiesOfPoints, on one thread.
+//     strengths and crack indices of the points before i are of this step,
+//     those of the points after i of the previous step; velocities and
+//     tractions are all of the previous step.
+//   - With no contact law or a built-in one, computeVelocities runs the fused
+//     loop of computeVelocitiesOfPoints in memory order (x index fastest), as
+//     on the fast path: these contact laws read only their own point.
+//   - With a contact law of any other type (a class derived from CoulombLaw
+//     included), computeVelocities makes upstream's two passes: it first sets
+//     the velocities of every point to those of a stuck interface, then visits
+//     the points with the x index in the outer loop and the z index in the
+//     inner loop. At the call for point i the contact law sees
+//       - at every point, the strength of this step;
+//       - at the points already visited, the final velocities, tractions,
+//         frictional strength and crack index of this step;
+//       - at the other points, the stuck velocities of this step, the
+//         tractions and frictional strength they had after their last visit,
+//         and the crack index set by this step's strength update (3 is set
+//         only when a point is visited);
+//       - at point i itself, the final normal velocities and normal traction,
+//         the stuck shear velocities, and the shear tractions, frictional
+//         strength and crack index from before the visit.
+//     If the contact law writes the velocities or the dynamic stresses of a
+//     point not yet visited, the visit computes that point's stuck velocities
+//     again from the stresses, so a written velocity is lost and a written
+//     stress is used (see computeVelocities).
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::updateInterfaceConditions() {
 
@@ -341,8 +360,12 @@ void CohesiveLaw::computeVelocities(){
     }
   }
 
-  // computeVelocitiesOfPoints sets the stuck velocities of the point again,
-  // to the same values, and then computes its final velocities
+  // computeVelocitiesOfPoints sets the stuck velocities of the point again
+  // and then computes its final velocities. The stuck velocities are those of
+  // the first pass unless the contact law wrote the velocities or the dynamic
+  // stresses of the point at an earlier call: a written velocity is then
+  // overwritten, and a written stress gives other stuck velocities. Upstream
+  // kept a written velocity in the components where the point stayed stuck.
   for (UInt ix = 0; ix < nx; ++ix)
     for (UInt iz = 0; iz < nz; ++iz) {
       UInt i = ix + iz*nx;
