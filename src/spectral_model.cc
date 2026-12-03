@@ -388,13 +388,17 @@ void SpectralModel::initConvolutionEngines(bool blank) {
 
     if (same_kernels_as_top)
       kernels[side] = kernels[0];
-    else {
-      size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side], nb_kernels, 0);
-      if (!blank)
-        kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
-                                                               history_lengths[side], nb_kernels, 0);
+    else if (!blank)
+      kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
+                                                             history_lengths[side], nb_kernels, 0);
+
+    // Only a blank run prints the memory it would need
+    if (blank) {
+      if (!same_kernels_as_top)
+        size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side],
+                                                    nb_kernels, 0);
+      size += ModalConvolutionEngine::memoryInBytes(history_lengths[side]);
     }
-    size += ModalConvolutionEngine::memoryInBytes(history_lengths[side]);
 
     // The kernel files of each side are read also when the table of the top
     // side is reused, and in a blank run (no table): the check of nu and the
