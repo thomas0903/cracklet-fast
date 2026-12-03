@@ -198,11 +198,15 @@ public:
   // Number of lags the sweep processes at once, so that the history and
   // kernel entries of a tile stay in the L1/L2 cache across its three passes
   static constexpr UInt lag_tile = 256;
-  // A sample: u1, u2 and u3, real and imaginary parts. The block buffer holds
-  // it in the order u1, u3, u2, as an entry of the shear ring followed by an
+  // The values of one sample, real and imaginary part of each component, in
+  // the four places that hold them:
+  //   spectrum (push) and restart file  u1, u2, u3   ([component][mode][re|im])
+  //   block buffer                      u1, u3, u2   sample_size values
+  //   shear ring                        u1, u3       shear_entry_size values
+  //   normal ring                       u2           normal_entry_size values
+  // A sample of the block buffer is an entry of the shear ring followed by an
   // entry of the normal ring.
-  static constexpr UInt entry_size = 6;
-  // An entry of the shear ring (u1, u3) and of the normal ring (u2)
+  static constexpr UInt sample_size = 6;
   static constexpr UInt shear_entry_size = 4;
   static constexpr UInt normal_entry_size = 2;
   // The three settings below are static so that tests can change them; the
@@ -305,8 +309,8 @@ private:
   inline bool hasBlockBuffer(UInt mode) const {
     return use_block_buffer && (history_length[mode] > block_length);
   }
-  // Block buffer of a mode: B entries of entry_size values, sample
-  // block_start+1+i in entry i
+  // Block buffer of a mode: B samples of sample_size values, sample
+  // block_start+1+i at position i
   inline Real * blockOf(UInt mode) { return block.get() + block_offset[mode]; }
   inline const Real * blockOf(UInt mode) const { return block.get() + block_offset[mode]; }
 

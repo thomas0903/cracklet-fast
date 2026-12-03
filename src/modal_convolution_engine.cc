@@ -80,7 +80,7 @@ bool ModalConvolutionEngine::skip_zero_inputs = true;
 namespace {
 
 constexpr UInt B = ModalConvolutionEngine::block_length;
-constexpr UInt entry_size = ModalConvolutionEngine::entry_size;
+constexpr UInt sample_size = ModalConvolutionEngine::sample_size;
 constexpr UInt shear_entry_size = ModalConvolutionEngine::shear_entry_size;
 constexpr UInt normal_entry_size = ModalConvolutionEngine::normal_entry_size;
 // The Cartesian components of a sample are u1, u2, u3, as in a spectrum and
@@ -304,7 +304,7 @@ void CRACKLET_SWEEP_NAME(const Real * shear_ring, const Real * normal_ring, UInt
       // receives the same additions, in the same order, as without them.
       const Idx k0 = (Idx)group + 1 + back;
 
-      // uL = c*u1 + s*u3 with H11 and H12 (skipped while uL is zero, see input_zero)
+      // uL = c*u1 + s*u3 with H11 and H12 (each pass is skipped while skip flags its input)
       if (!skip[Engine::_uL]) {
         Real a_re[G], a_im[G], b_re[G], b_im[G];
         for (UInt l = 0; l < G; ++l) {
@@ -571,7 +571,7 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
   for (UInt mode = 0; mode < nb_modes; ++mode) {
     block_offset[mode] = block_size;
     if (hasBlockBuffer(mode))
-      block_size += (Idx)entry_size * B;
+      block_size += (Idx)sample_size * B;
   }
 
   kernel_rows.resize(nb_modes);
@@ -604,7 +604,7 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
                 for (UInt l = 0; l < B; ++l)
                   std::fill_n(e->laneOf(mode, l), values_per_lane, 0.);
                 if (e->hasBlockBuffer(mode))
-                  std::fill_n(e->blockOf(mode), (Idx)entry_size * B, 0.);
+                  std::fill_n(e->blockOf(mode), (Idx)sample_size * B, 0.);
               });
 }
 
@@ -668,7 +668,7 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
     if (use_block_buffer && (N > B))
       nb_block_entries += B;
   }
-  return sizeof(Real) * (entry_size * (nb_entries + nb_block_entries)  // history, block
+  return sizeof(Real) * (sample_size * (nb_entries + nb_block_entries)  // history, block
                          + pending_values_per_mode * nb_modes)           // partial sums
          + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + 2 * sizeof(Idx) // per-mode data
                        + sizeof(KernelRows) + sizeof(bool));
@@ -757,7 +757,7 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
   Real * shear;
   Real * normal = nullptr;
   if (hasBlockBuffer(mode)) {
-    shear = blockOf(mode) + (Idx)entry_size * h;
+    shear = blockOf(mode) + (Idx)sample_size * h;
     normal = shear + shear_entry_size;
   } else {
     const UInt slot = nb_pushes % N;
@@ -803,7 +803,7 @@ void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
   Real * normal_ring = has_normal_history[mode] ? normalRingOf(mode) : nullptr;
   UInt slot = (block_start - B) % N;
   for (UInt i = 0; i < B; ++i) {
-    const Real * sample = samples + (Idx)entry_size * i;
+    const Real * sample = samples + (Idx)sample_size * i;
     std::copy_n(sample, shear_entry_size, shear_ring + (Idx)shear_entry_size * slot);
     if (normal_ring)
       std::copy_n(sample + shear_entry_size, normal_entry_size,
@@ -881,7 +881,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
     // Samples block_start+1+i of the block, oldest first, in entry i of the block buffer
     const Real * samples = blockOf(mode);
     for (UInt i = 0; i <= h; ++i)
-      addTerms(rotate(samples + (Idx)entry_size * i, c, s), rows.k, h - i, sums);
+      addTerms(rotate(samples + (Idx)sample_size * i, c, s), rows.k, h - i, sums);
   } else {
     // Samples block_start+1+i, oldest first, with lag h-i at most N-1, in ring
     // entry (block_start+i) mod N
@@ -929,7 +929,7 @@ void ModalConvolutionEngine::rebuildPendingSums() {
       const UInt N = e->history_length[mode];
       for (UInt i = 0; i <= h; ++i) {
         const UInt entry = (block_start + i) % N;
-        Real * sample = e->blockOf(mode) + (Idx)entry_size * i;
+        Real * sample = e->blockOf(mode) + (Idx)sample_size * i;
         std::copy_n(e->shearRingOf(mode) + (Idx)shear_entry_size * entry, shear_entry_size, sample);
         std::copy_n(e->normalEntry(mode, entry), normal_entry_size, sample + shear_entry_size);
       }
@@ -962,14 +962,14 @@ void ModalConvolutionEngine::updateZeroInputs() {
 void ModalConvolutionEngine::updateZeroInputsFromHistory() {
 
   // Every entry of every ring: the samples still within reach of the
-  // convolutions, and zero entries never written (u2 of a mode without a
-  // normal ring is +0 everywhere and is not scanned). An input whose nonzero
-  // samples have all left the rings is flagged again, which is right: the
-  // sweep only reads the rings. The modes are scanned on the threads (a
-  // production history is tens of GB, and u2 with the rate and state law is
-  // zero everywhere, so it cannot stop early); a mode stops scanning an input
-  // at its first nonzero sample. The flags are an "or" over the modes, so
-  // they do not depend on the number of threads.
+  // convolutions, and zero entries never written. The u2 of a mode without a
+  // normal ring is +0 everywhere and is not scanned, so with the rate and
+  // state law, whose u2 is zero, the scan reads only the shear rings. An
+  // input whose nonzero samples have all left the rings is flagged again,
+  // which is right: the sweep only reads the rings. The modes are scanned on
+  // the threads (a production history is tens of GB); a mode stops scanning
+  // an input at its first nonzero sample. The flags are an "or" over the
+  // modes, so they do not depend on the number of threads.
   for (UInt k = 0; k < nb_inputs; ++k) {
     input_zero[k] = skip_zero_inputs;
     input_nonzero[k].store(false, std::memory_order_relaxed);
@@ -1052,7 +1052,7 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
           if (hasBlockBuffer(mode) && (nb_pushes > 0)) {
             for (UInt i = 0; i <= h; ++i)
               values[(block_start + i) % N] =
-                  blockOf(mode)[(Idx)entry_size * i + position_in_sample[component] + part];
+                  blockOf(mode)[(Idx)sample_size * i + position_in_sample[component] + part];
           }
         }
       }

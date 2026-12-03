@@ -5,6 +5,7 @@
 #include "preintegrated_kernels.hh"
 #include "spectral_convolution_manager.hh"
 #include "data_register.hh"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -1124,6 +1125,72 @@ TEST(ModalConvolutionEngine, NormalHistoryStartsAtFirstValueOtherThanPositiveZer
   }
 }
 
+// A mode that receives one value other than +0 and +0 afterwards keeps its
+// ring, and a NaN starts a ring like any other value: outputs, NaN included,
+// are bitwise those of an engine in which every mode stores u2, and so is the
+// continuation after a restart from either engine's file
+TEST(ModalConvolutionEngine, NormalHistoryAfterOneValueAndAfterNaN) {
+  for (bool block_buffer : {true, false}) {
+    BlockBufferMode buffer_mode(block_buffer);
+    RestartDirectory directory("engine_restart_normal_one_value");
+    const ModeSet modes = standardModes();
+    const UInt nb_pushes = modes.maxLength() + 2 * B + 3;
+    const UInt pause = B + 7;
+    // u2 is +0 everywhere except one nonzero value in mode 3 at push B + 2
+    // and one NaN in mode 8 at push 5; force_storage adds a -0 in every mode
+    // at the first push
+    auto spectrum = [&](std::mt19937_64 & generator, UInt push, bool force_storage) {
+      std::vector<Real> values = randomSpectrum(generator, modes.size());
+      for (UInt mode = 0; mode < modes.size(); ++mode) {
+        Real * u2 = &values[2 * (modes.size() + mode)];
+        u2[0] = (force_storage && push == 0) ? -0. : 0.;
+        u2[1] = 0.;
+        if ((mode == 3) && (push == B + 2))
+          u2[1] = 0.25;
+        if ((mode == 8) && (push == 5))
+          u2[0] = std::numeric_limits<Real>::quiet_NaN();
+      }
+      return values;
+    };
+    std::vector<std::vector<Real>> outputs[2];
+    for (bool force_storage : {false, true}) {
+      Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      std::mt19937_64 generator(59);
+      for (UInt p = 0; p < nb_pushes; ++p) {
+        engine.push(spectrum(generator, p, force_storage).data());
+        outputs[force_storage].push_back(allOutputs(engine));
+        if (p + 1 == pause)
+          engine.writeRestart(directory.legacyFile(force_storage));
+      }
+      if (!force_storage) {
+        for (UInt mode = 0; mode < modes.size(); ++mode)
+          EXPECT_EQ(engine.hasNormalHistory(mode), (mode == 3) || (mode == 8)) << "mode " << mode;
+      }
+    }
+    for (UInt p = 0; p < nb_pushes; ++p)
+      ASSERT_TRUE(bitwiseEqual(outputs[0][p], outputs[1][p]))
+          << "buffer " << block_buffer << ", push " << p + 1;
+    // The NaN reaches the outputs (u2 convolutions of mode 8 from push 6 on)
+    EXPECT_TRUE(std::any_of(outputs[0][5].begin(), outputs[0][5].end(),
+                            [](Real value) { return std::isnan(value); }));
+    // The file of the engine that left out most rings holds +0 where the other
+    // holds the -0 of the first push, and nothing else differs: both continue
+    // as the uninterrupted run
+    for (UInt file = 0; file < 2; ++file) {
+      Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+      EXPECT_EQ(restarted.readRestart(directory.legacyFile(file)), pause);
+      std::mt19937_64 generator(59);
+      for (UInt p = 0; p < pause; ++p)
+        spectrum(generator, p, false);
+      for (UInt p = pause; p < pause + 2 * B + 1; ++p) {
+        restarted.push(spectrum(generator, p, false).data());
+        ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[0][p]))
+            << "buffer " << block_buffer << ", file " << file << ", push " << p + 1;
+      }
+    }
+  }
+}
+
 // Restart files hold every u2 value pushed, signs of zeros included: the same
 // bytes as the legacy manager, and the same bytes again after reading the
 // file back. Continuing from the file is bitwise the uninterrupted run.
@@ -1309,7 +1376,7 @@ TEST(ModalConvolutionEngine, MemoryEstimateMatchesAllocation) {
     Idx nb_entries = 0;
     for (UInt N : modes.lengths)
       nb_entries += N + ((block_buffer && N > B) ? B : 0);
-    const Idx history_bytes = sizeof(Real) * Engine::entry_size * nb_entries;
+    const Idx history_bytes = sizeof(Real) * Engine::sample_size * nb_entries;
     const Idx pending_bytes = sizeof(Real) * 2 * Engine::nb_convolutions * B * modes.size();
     EXPECT_GE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes);
     EXPECT_LE(Engine::memoryInBytes(modes.lengths), history_bytes + pending_bytes + 96 * modes.size());
