@@ -80,7 +80,7 @@ inline void Dumper::dump_binary(Bed & data, UInt size) {
 
   // Every field stores its values contiguously
   if (size > 0)
-    writeBinary((const char*)(&(data[start])), sizeof(data[0]), size);
+    writeBinary(&(data[start]), size);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -120,7 +120,7 @@ inline void Dumper::dump() {
   // For a points dumper the product is the number of values per point, an
   // integer that rounding can leave just below: round to the nearest
   if(dynamic_cast<PointsDumper*>(this))
-    size = (UInt)std::lround(ratio*data.size());
+    size = (UInt)(ratio*data.size() + 0.5);
  
   switch (output_format) {
 
