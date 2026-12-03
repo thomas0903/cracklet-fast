@@ -128,7 +128,8 @@ public:
 public:
 
   // Set the functor computing kernel kernel_id. The table owns it.
-  // Must be called before any entry is filled.
+  // Must be called before any entry is filled. A built-in KernelFunctor must
+  // cover every tau at which the rows evaluate it (see checkFileCoversRows).
   void setFunctor(UInt kernel_id, std::unique_ptr<KernelFunctor> functor);
   // The functor of kernel kernel_id. It is const so that it cannot be changed
   // (for instance by loading another kernel file) once rows have been filled.
@@ -181,6 +182,9 @@ private:
                         std::vector<DistinctRow> & distinct_rows,
                         std::vector<UInt> & row_of_mode);
   static Idx bookkeepingInBytes(Idx nb_modes, Idx nb_distinct_rows, UInt nb_kernels);
+  // Stop with an error if the kernel file of a built-in KernelFunctor ends
+  // before the largest tau at which the rows evaluate it
+  void checkFileCoversRows(const KernelFunctor & kernel) const;
   // Compute entries [from, to) of distinct row r for every kernel
   void fillRow(UInt r, UInt from, UInt to);
 
