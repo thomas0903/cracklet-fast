@@ -114,6 +114,15 @@ void RateAndStateLaw::initRegularizedWeakeningFormulation(Real v0) {
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::setVelocityPredictor(std::vector<Real> v_0_pred) {
 
+  // One value per component, the same for every element
+  if (v_0_pred.size() < dim) {
+    std::stringstream err;
+    err << "RateAndStateLaw::setVelocityPredictor needs a vector of at least "
+        << dim << " values (one per component), but got a vector of size "
+        << v_0_pred.size();
+    cRacklet::error(err);
+  }
+
   for (UInt h = 0; h < n_ele[0]; ++h) {
     for (UInt j = 0; j < n_ele[1]; ++j) {
       for (UInt dir = 0; dir < dim; ++dir) {
@@ -623,6 +632,14 @@ void RateAndStateLaw::perturbState(Real epsilon, Real k) {
 void RateAndStateLaw::perturbState(std::vector<Real> perturbation) {
 
   UInt n_ele = D.size();
+
+  if (perturbation.size() < n_ele) {
+    std::stringstream err;
+    err << "RateAndStateLaw::perturbState needs a vector of at least " << n_ele
+        << " values (one per element), but got a vector of size "
+        << perturbation.size();
+    cRacklet::error(err);
+  }
 
   for (UInt i = 0; i < n_ele; ++i) {
     phi[i] += perturbation[i];
