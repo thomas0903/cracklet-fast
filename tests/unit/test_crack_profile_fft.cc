@@ -18,6 +18,8 @@
 #include <iostream>
 #include <memory>
 #include <random>
+#include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -337,35 +339,47 @@ TEST(CrackProfileFFT, MovedFromProfileHasNoFFTs) {
 /* -------------------------------------------------------------------------- */
 // FFTW keeps wisdom from the plans made in the process until fftw_cleanup,
 // which CrackProfile calls when the last profile with an FFT set-up releases
-// it. Adding wisdom just before a profile is released therefore shows whether
-// that release was the last one.
+// it. Wisdom noted just before a profile is released therefore shows whether
+// that release cleaned up FFTW: the noted entries are gone after a clean-up,
+// even when new plans have added entries of their own since.
 class FFTWCleanupProbe {
 public:
-  FFTWCleanupProbe() {
-    fftw_forget_wisdom();
-    no_wisdom = exportedWisdom();
-  }
+  // makes a plan and notes every wisdom entry FFTW holds now
   void addWisdom() {
     fftw_complex *buffer = fftw_alloc_complex(8);
     fftw_destroy_plan(fftw_plan_dft_1d(8, buffer, buffer, FFTW_FORWARD, FFTW_MEASURE));
     fftw_free(buffer);
+    noted = wisdomEntries();
   }
-  bool cleanedUp() const { return exportedWisdom() == no_wisdom; }
+  // true when an entry noted by the last addWisdom is gone
+  bool cleanedUp() const {
+    const std::set<std::string> entries = wisdomEntries();
+    return !std::includes(entries.begin(), entries.end(), noted.begin(), noted.end());
+  }
 
 private:
-  static std::string exportedWisdom() {
+  // the lines of the exported wisdom between its header line and its
+  // closing parenthesis, one entry per line
+  static std::set<std::string> wisdomEntries() {
     char *wisdom = fftw_export_wisdom_to_string();
-    const std::string text(wisdom);
+    std::istringstream text(wisdom);
     fftw_free(wisdom);
-    return text;
+    std::set<std::string> entries;
+    std::string line;
+    std::getline(text, line);
+    while (std::getline(text, line))
+      if (line != ")")
+        entries.insert(line);
+    return entries;
   }
-  std::string no_wisdom;
+  std::set<std::string> noted;
 };
 
-// Destroys, finalizes, copies, moves and assigns profiles with FFTs in every
-// order that matters, and checks after each step whether FFTW has been
-// cleaned up, which happens when the live set-ups drop to zero. Returns the
-// number of failed checks, after printing them to stderr.
+// Destroys, finalizes, sets up again, copies, moves and assigns profiles with
+// FFTs in every order that matters, and checks after each step whether FFTW
+// has been cleaned up, which happens when the live set-ups drop to zero other
+// than through initFFT. Returns the number of failed checks, after printing
+// them to stderr.
 int checkReleasesOfTheFFTSetUp(const Grid &g) {
   FFTWCleanupProbe fftw;
   int failures = 0;
@@ -391,6 +405,7 @@ int checkReleasesOfTheFFTSetUp(const Grid &g) {
   }
   {
     auto profile = withFFTs(false);
+    fftw.addWisdom();
     profile->finalizeFFT();
     expectCleanedUp(true, "finalized");
     fftw.addWisdom();
@@ -398,8 +413,14 @@ int checkReleasesOfTheFFTSetUp(const Grid &g) {
     expectCleanedUp(false, "finalized, then destroyed");
   }
   {
+    // a new set-up replaces the old one: FFTW stays as it is, since new
+    // plans follow at once
     auto profile = withFFTs(true);
+    fftw.addWisdom();
+    profile->initFFT(false, dim);
+    expectCleanedUp(false, "only profile set up again");
     profile->finalizeFFT();
+    expectCleanedUp(true, "set up again, then finalized");
     profile->initFFT(true, dim);
     profile->initFFT(false, dim);
     fftw.addWisdom();
@@ -469,12 +490,13 @@ int checkReleasesOfTheFFTSetUp(const Grid &g) {
   return failures;
 }
 
-// Every FFT set-up is released exactly once, by finalizeFFT, by an
-// assignment or by the destructor, and FFTW is cleaned up when the last one
-// goes. A set-up never released leaks its buffer and plans (LeakSanitizer
-// reports it) and keeps FFTW from ever being cleaned up; one released twice
-// frees its buffer twice. The checks run in a new process, where no profile
-// of an earlier test can be alive.
+// Every FFT set-up is released exactly once, by finalizeFFT, by a new
+// initFFT, by an assignment or by the destructor, and FFTW is cleaned up when
+// the last one goes, except when initFFT replaces it. A set-up never released
+// leaks its buffer and plans (LeakSanitizer reports it) and keeps FFTW from
+// ever being cleaned up; one released twice frees its buffer twice. The
+// checks run in a new process, where no profile of an earlier test can be
+// alive.
 TEST(CrackProfileFFT, EveryFFTSetUpIsReleasedOnce) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   // the plan for the whole grid, and the plans for blocks of rows and columns
