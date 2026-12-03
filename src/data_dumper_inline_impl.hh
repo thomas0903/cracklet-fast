@@ -229,10 +229,10 @@ inline void Dumper::dump() {
   const Bed * data_ptr = DataRegister::readData(field_name);
   const Bed & data = *(data_ptr);
   UInt size = (UInt)(ratio*data.size());
-  // A points dumper counts the values per point in integers: the product
-  // above is one less on some grid sizes (49 points for one)
-  if(PointsDumper * ptr = dynamic_cast<PointsDumper*>(this))
-    size = data.size()/ptr->nb_elements;
+  // For a points dumper the product is the number of values per point, an
+  // integer that rounding can leave just below: round to the nearest
+  if(dynamic_cast<PointsDumper*>(this))
+    size = (UInt)std::lround(ratio*data.size());
  
   switch (output_format) {
 
