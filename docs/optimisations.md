@@ -70,7 +70,7 @@ Files: `src/preintegrated_kernels.{hh,cc}`, `src/CMakeLists.txt`, `tests/unit/te
 - `cmake/diff.sh` fails a test when the program exits non-zero, aborts or crashes, as well as when its stdout differs from the `.verified` file.
 - A test without a `.verified` file runs and must exit 0. `test_rate_and_state_refinement` ran for the first time (and passes).
 - The three Python test scripts exit with pytest's status.
-- `cRacklet` links `OpenMP::OpenMP_CXX` with PUBLIC visibility, so tests, examples, the Python module and downstream projects are compiled with OpenMP. This fixed the Apple clang with libomp build, and it is the one source incompatibility with upstream: code under `#ifdef _OPENMP` in user programs now compiles. Upstream's `single_asp_3d.cc` had an undeclared variable there, fixed in the fork's copy (see [questions-for-maintainers.md](questions-for-maintainers.md)).
+- `cRacklet` links `OpenMP::OpenMP_CXX` with PUBLIC visibility, so tests, examples, the Python module and downstream projects are compiled with OpenMP. This fixed the Apple clang with libomp build, and it is the one source incompatibility with upstream: code under `#ifdef _OPENMP` in user programs now compiles. Upstream's `single_asp_3d.cc` had an undeclared variable there, fixed in the fork's copy (bug 12 in [upstream-bugs.md](upstream-bugs.md#12-single_asp_3dcc-uses-an-undeclared-variable)).
 
 Four injected failures that upstream's harness passed (a test returning 1 after correct output, an abort after correct output, a failing unreferenced test, a failing Python assertion) now fail. Results: bitwise at 1 thread.
 
@@ -216,7 +216,7 @@ Files: `src/modal_convolution_engine.{hh,cc}`, `tests/unit/test_modal_convolutio
 
 ## #29 Two upstream tests that share a file
 
-`test_constant_speed_writing_time_ctrl` and `test_constant_speed_writing_space_ctrl` both write and then read `./test_time_loading_file.txt` in the same build directory. Under parallel ctest one could read the other's file and fail against its reference, which happened once in CI on #24. The two tests now share a ctest `RESOURCE_LOCK`; the test sources and reference files are unchanged. This is question 9 in [questions-for-maintainers.md](questions-for-maintainers.md).
+`test_constant_speed_writing_time_ctrl` and `test_constant_speed_writing_space_ctrl` both write and then read `./test_time_loading_file.txt` in the same build directory. Under parallel ctest one could read the other's file and fail against its reference, which happened once in CI on #24. The two tests now share a ctest `RESOURCE_LOCK`; the test sources and reference files are unchanged. This is bug 9 in [upstream-bugs.md](upstream-bugs.md#9-two-tests-share-one-file).
 
 Files: `tests/cst_speed/CMakeLists.txt`.
 

@@ -127,7 +127,8 @@ A law, formulation or contact law of a user's type always runs on one thread, in
 | Why a part is built the way it is, with the measurements | [docs/design/](docs/design/) |
 | Every difference from upstream a user can observe | [docs/compatibility.md](docs/compatibility.md) |
 | What each merged pull request changed | [docs/optimisations.md](docs/optimisations.md) |
-| Open questions and upstream bugs | [docs/questions-for-maintainers.md](docs/questions-for-maintainers.md) |
+| Upstream bugs, fixed or not | [docs/upstream-bugs.md](docs/upstream-bugs.md) |
+| Open questions for the maintainers | [docs/questions-for-maintainers.md](docs/questions-for-maintainers.md) |
 | Benchmarks: results and method; mechanics | [docs/benchmarks.md](docs/benchmarks.md); [benchmarks/README.md](benchmarks/README.md) |
 | The tools and the compatibility guards | [tools/README.md](tools/README.md), [tests/compat/README.md](tests/compat/README.md) |
 

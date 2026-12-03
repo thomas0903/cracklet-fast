@@ -13,7 +13,7 @@ This repository is cracklet-fast, a performance-focused fork of [cRacklet](https
 Some other cases stay below 10x, most of them 2D cases from four threads up, and a two-socket node and the 4096x4096 grid the maintainers run have not been measured.
 
 - New to the code? [docs/how-it-got-faster.md](docs/how-it-got-faster.md) explains in plain words what made it faster and why the results stay the same.
-- The fork's documentation starts at [docs/README.md](docs/README.md), in reading order for a maintainer: how the code is organised, the design notes, every difference from upstream, the benchmarks and the open questions.
+- The fork's documentation starts at [docs/README.md](docs/README.md), in reading order for a maintainer: how the code is organised, the design notes, every difference from upstream, the benchmarks, the upstream bugs found and the open questions.
 - Before changing the code, read [CONTRIBUTING.md](CONTRIBUTING.md): how to test a change, show that it gives the same bits, and time it.
 
 `doc/` is upstream's Sphinx and Doxygen tree, which does not describe the classes this fork added; `docs/` is this fork's documentation.

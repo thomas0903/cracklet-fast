@@ -412,7 +412,7 @@ dumps.
 - Results do not depend on the number of threads, at any grid size
   ([design/threading.md](design/threading.md#results-do-not-depend-on-the-thread-count)).
   Upstream's did on grids whose sides are not powers of two, through FFTW's
-  threaded plans (question 21). `computeStress()` called by one thread of a
+  threaded plans (bug 21 in [upstream-bugs.md](upstream-bugs.md#21-upstreams-results-depend-on-the-thread-count-on-small-grids)). `computeStress()` called by one thread of a
   parallel region of the caller gives the stress of a call from serial code
   (#41).
 - Results depend on the x86 instruction set at roundoff level. The sweep of
@@ -481,7 +481,8 @@ dumps.
   when the last profile with an FFT set-up releases it: through
   `finalizeFFT`, an assignment or, since #49, its destructor. Destroying one
   model no longer invalidates the plans of another; upstream called
-  `fftw_cleanup` in every model destructor (question 19). A host program that
+  `fftw_cleanup` in every model destructor (bug 19 in
+  [upstream-bugs.md](upstream-bugs.md#19-destroying-a-model-invalidates-the-fft-plans-of-every-other-model)). A host program that
   keeps FFTW plans of its own still loses them when the last cRacklet profile
   with FFTs goes, as with upstream, and since #49 that includes a standalone
   `CrackProfile` that goes out of scope without `finalizeFFT`. `initFFT` on a
@@ -527,7 +528,8 @@ unchecked; `SpectralModel` no longer uses them.
 
 ## Other upstream bugs the fork fixes
 
-Each changes behaviour only where the bug did.
+Each changes behaviour only where the bug did. [upstream-bugs.md](upstream-bugs.md)
+lists every upstream bug found, fixed or not, with the commit of each fix.
 
 | Where | Upstream | Fork | Since |
 |---|---|---|---|
@@ -608,7 +610,9 @@ entry can change an earlier one; the topic sections above give the current
 behaviour. Each entry was checked in the code, and where possible by running
 it.
 
-#2 CI. Adds `.github/workflows/ci.yml`. No effect on the library.
+#2 CI. Adds `.github/workflows/ci.yml`. No effect on the library. The unit
+tests link `stdc++fs` only for GCC older than 9, so they link with Apple clang
+and recent GCC.
 
 #3 Release info. `get_release_info.sh` escapes double quotes in commit
 messages. Upstream fails to build a checkout whose last commit message
@@ -631,8 +635,6 @@ code path on `main` yet. No observable effect apart from the new symbols.
   upstream only compared stdout. Tests without a reference output now run and
   must exit with 0 (`test_rate_and_state_refinement` had never run before).
 - The Python test scripts exit with the status of pytest.
-- `tests/unit` links `stdc++fs` only for GCC older than 9, so the unit tests
-  link with Apple clang and recent GCC.
 
 #6 Spatial fields.
 - New `CrackProfile::backwardFFT()` and `CrackProfile::getSpectrum()`.
@@ -1100,7 +1102,7 @@ merging.
 
 ## Upstream issues found on the way
 
-The upstream bugs and oddities found while building the fork, including those
-that behave the same in upstream and in the fork, are listed once, in
-[questions-for-maintainers.md](questions-for-maintainers.md), with what the
-fork does about each.
+[upstream-bugs.md](upstream-bugs.md) lists every upstream bug found while
+building the fork, fixed or not, with what the fork does about each and the
+commit of each fix. The questions they raise for the maintainers, and the other
+open questions, are in [questions-for-maintainers.md](questions-for-maintainers.md).

@@ -23,7 +23,8 @@ New to the code? [how-it-got-faster.md](how-it-got-faster.md) explains in plain 
 | 4 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to build, test, compare and time a change, the rules that protect the results and the speed, and the conventions |
 | 5 | [benchmarks.md](benchmarks.md) | The results in figures, the production cases, method and tolerances, other machines, memory at 4096x4096, what is not measured |
 | | [benchmark-tables.md](benchmark-tables.md), [figures/](figures/), [../benchmarks/README.md](../benchmarks/README.md) | Every number behind the figures; the figures and the script that draws them; how to run the benchmarks |
-| 6 | [questions-for-maintainers.md](questions-for-maintainers.md) | The questions that need an answer from the maintainers, the upstream bugs found (those the fork left as they are and those it fixed), and the questions already answered |
+| 6 | [upstream-bugs.md](upstream-bugs.md) | Every bug found in upstream while building the fork, fixed or not: an overview to scan, then where each is, what goes wrong and the fork's fix |
+| 7 | [questions-for-maintainers.md](questions-for-maintainers.md) | The questions that need an answer or a decision from the maintainers, and the questions already answered |
 
 ## History
 
