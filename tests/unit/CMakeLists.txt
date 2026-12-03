@@ -1,3 +1,8 @@
+if(CMAKE_VERSION VERSION_LESS 3.18)
+  message(FATAL_ERROR "cRacklet: the unit tests need CMake 3.18 or newer, "
+    "this is CMake ${CMAKE_VERSION}. Use a newer CMake, or configure with "
+    "-DENABLE_UNIT_TESTS=OFF to build the other tests without the unit tests.")
+endif()
 cmake_minimum_required(VERSION 3.18)
 
 # Include project source headers
@@ -18,17 +23,19 @@ TEST(installed_gtest, links) {}" CRACKLET_INSTALLED_GTEST_LINKS)
   unset(CMAKE_REQUIRED_LIBRARIES)
 endif()
 
-if(CRACKLET_INSTALLED_GTEST_LINKS)
+if(GTest_FOUND AND CRACKLET_INSTALLED_GTEST_LINKS)
   message(STATUS "cRacklet: unit tests use GoogleTest ${GTest_VERSION} from ${GTest_DIR}")
 else()
   set(_gtest_url https://github.com/google/googletest/releases/download/v1.15.2/googletest-1.15.2.tar.gz)
   set(_gtest_archive ${CMAKE_CURRENT_BINARY_DIR}/googletest-1.15.2.tar.gz)
+  set(_gtest_sha256 7b42b4d6ed48810c5362c265a17faebe90dc2373c885e5216439d37927f02926)
   if(NOT FETCHCONTENT_SOURCE_DIR_GOOGLETEST AND NOT EXISTS ${_gtest_archive})
     if(FETCHCONTENT_FULLY_DISCONNECTED)
       set(_gtest_status "1;FETCHCONTENT_FULLY_DISCONNECTED is ON")
     else()
       message(STATUS "cRacklet: downloading GoogleTest 1.15.2 for the unit tests")
-      file(DOWNLOAD ${_gtest_url} ${_gtest_archive}.part TIMEOUT 60 STATUS _gtest_status)
+      file(DOWNLOAD ${_gtest_url} ${_gtest_archive}.part
+        EXPECTED_HASH SHA256=${_gtest_sha256} TIMEOUT 60 STATUS _gtest_status)
     endif()
     list(GET _gtest_status 0 _gtest_error)
     if(_gtest_error)
@@ -39,6 +46,7 @@ else()
         "from ${_gtest_url} (${_gtest_status}). Without internet access:\n"
         "  - install GoogleTest 1.10 or newer and give its location in GTest_DIR or CMAKE_PREFIX_PATH,\n"
         "  - or give the path of a copy of its sources in FETCHCONTENT_SOURCE_DIR_GOOGLETEST,\n"
+        "  - or copy the archive, downloaded elsewhere, to ${_gtest_archive},\n"
         "  - or configure with -DENABLE_UNIT_TESTS=OFF to build the other tests without the unit tests.")
     endif()
     file(RENAME ${_gtest_archive}.part ${_gtest_archive})
@@ -52,7 +60,7 @@ else()
   FetchContent_Declare(
     googletest
     URL      ${_gtest_archive}
-    URL_HASH SHA256=7b42b4d6ed48810c5362c265a17faebe90dc2373c885e5216439d37927f02926
+    URL_HASH SHA256=${_gtest_sha256}
   )
   set(INSTALL_GTEST OFF CACHE BOOL "Disable installation" FORCE)
   FetchContent_MakeAvailable(googletest)
