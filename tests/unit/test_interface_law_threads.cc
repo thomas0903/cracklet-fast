@@ -5,7 +5,7 @@
 // threads, one after the other in one child process, and compares every
 // registered field byte for byte.
 // The models are larger than the thresholds of the laws and the teams large
-// enough (see point_threads.hh and RateAndStateLaw), so that the laws really
+// enough (see point_threads.hh and rate_and_state_law.cc), so that the laws really
 // run their loops on several threads. The FFTW plans are made
 // with the same number of threads in every run, so that only the thread count
 // of the time stepping changes.
@@ -38,17 +38,11 @@ namespace {
 /* -------------------------------------------------------------------------- */
 // The thresholds of the laws: the cohesive laws use threads from
 // point_threads.hh's points_for_small_teams on teams of two or three threads
-// and from its points on larger teams; the rate-and-state thresholds are
-// protected
+// and from its points on larger teams
 struct CohesiveThreshold {
   static constexpr UInt points =
       std::max(cRacklet::point_loop_threshold.points,
                cRacklet::point_loop_threshold.points_for_small_teams);
-};
-struct RateAndStateThreshold : public RateAndStateLaw {
-  static constexpr UInt elements = std::max(
-      RateAndStateLaw::min_elements_for_threads,
-      RateAndStateLaw::min_elements_for_small_teams);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -215,7 +209,11 @@ RunResult runViscoelastic(int nb_threads, UInt nb_elements, UInt nb_steps) {
 // Rate and state friction with the load step of
 // tests/friction/test_rate_and_state_refinement: both the imposed-velocity
 // predictor and the interface update have to refine their internal time step.
-RunResult runRateAndState(int nb_threads, UInt nb_elements, UInt nb_steps) {
+// Without the load step no element refines, and the predictor runs before the
+// interface update of every step; result.predictor then holds the velocities
+// it predicted, step after step.
+RunResult runRateAndState(int nb_threads, UInt nb_elements, UInt nb_steps,
+                          bool load_step = true) {
   setThreads(fftw_threads);
   std::filesystem::create_directories("threads_out");
   const Real dom_size = 0.5 / 512 * nb_elements;
@@ -252,16 +250,29 @@ RunResult runRateAndState(int nb_threads, UInt nb_elements, UInt nb_steps) {
     // A small heterogeneity, so that the elements differ
     law.insertGaussianPerturbation(nb_elements / 20., 1e-4);
 
-    // Load step: the slip rate jumps while phi keeps its old value
-    model.setLoadingCase(4e6, 90, 90);
-    model.updateLoads();
-    model.computeStress();
-    result.predictor = law.computeNextAverageVelocity();
-    model.computeInterfaceFields();
-    model.increaseTimeStep();
+    if (load_step) {
+      // Load step: the slip rate jumps while phi keeps its old value
+      model.setLoadingCase(4e6, 90, 90);
+      model.updateLoads();
+      model.computeStress();
+      result.predictor = law.computeNextAverageVelocity();
+      model.computeInterfaceFields();
+      model.increaseTimeStep();
 
-    for (UInt t = 0; t < nb_steps; ++t)
-      solveStep(model);
+      for (UInt t = 0; t < nb_steps; ++t)
+        solveStep(model);
+    } else {
+      for (UInt t = 0; t < nb_steps; ++t) {
+        model.updateDisplacements();
+        model.fftOnDisplacements();
+        model.computeStress();
+        std::vector<Real> predicted = law.computeNextAverageVelocity();
+        result.predictor.insert(result.predictor.end(), predicted.begin(),
+                                predicted.end());
+        model.computeInterfaceFields();
+        model.increaseTimeStep();
+      }
+    }
 
     std::cerr.rdbuf(old_cerr);
     result.fields = FieldReader::take();
@@ -363,9 +374,11 @@ Failures checkViscoelastic() {
 /* -------------------------------------------------------------------------- */
 Failures checkRateAndState() {
   Failures failures;
+  // The threshold of the rate-and-state law is private to
+  // rate_and_state_law.cc: at most 1024 elements on teams of three and four
+  // threads, under both wait policies. 8192 elements stay above it if it is
+  // retuned within reason; raise this size with it otherwise.
   const UInt nb_elements = 8192, nb_steps = 20;
-  expect(failures, nb_elements >= RateAndStateThreshold::elements,
-         "model below the threshold");
   RunResult serial = runRateAndState(1, nb_elements, nb_steps);
   // Both kinds of internal time-step refinement must have happened
   expect(failures, serial.warnings.find("locally refined") != std::string::npos,
@@ -385,6 +398,36 @@ Failures checkRateAndState() {
            with + "other predicted velocity");
     // Same warnings, in the same order
     expect(failures, serial.warnings == threaded.warnings, with + "other warnings");
+  }
+  return failures;
+}
+
+/* -------------------------------------------------------------------------- */
+// computeNextAverageVelocity solves the elements on threads and solves again
+// in a serial loop only those that have to refine their time step or fail. In
+// checkRateAndState every element refines, so the threaded results are never
+// used; here no element refines, so every slip rate of the threaded runs comes
+// from the threaded loop.
+Failures checkRateAndStatePredictor() {
+  Failures failures;
+  // Above the threshold of the law, as in checkRateAndState
+  const UInt nb_elements = 8192, nb_steps = 20;
+  RunResult serial = runRateAndState(1, nb_elements, nb_steps, false);
+  // No warning means that no element was solved again
+  expect(failures, serial.warnings.empty(), "an element refined its time step");
+  for (int nb_threads : rateAndStateThreadCounts()) {
+    RunResult threaded =
+        runRateAndState(nb_threads, nb_elements, nb_steps, false);
+    expectSameFields(failures, serial, threaded, nb_threads);
+    std::string with = "with " + std::to_string(nb_threads) + " threads: ";
+    expect(failures,
+           serial.predictor.size() == 2 * nb_steps &&
+               threaded.predictor.size() == serial.predictor.size() &&
+               std::memcmp(serial.predictor.data(), threaded.predictor.data(),
+                           serial.predictor.size() * sizeof(Real)) == 0,
+           with + "other predicted velocities");
+    expect(failures, threaded.warnings.empty(),
+           with + "an element refined its time step");
   }
   return failures;
 }
@@ -416,4 +459,13 @@ TEST(InterfaceLawThreads, RateAndStateWithRefinement) {
 #endif
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(runInChild(checkRateAndState), ::testing::ExitedWithCode(0), "");
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(InterfaceLawThreads, RateAndStatePredictor) {
+#if !defined(_OPENMP)
+  GTEST_SKIP() << "built without OpenMP: nothing to compare";
+#endif
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(runInChild(checkRateAndStatePredictor), ::testing::ExitedWithCode(0), "");
 }

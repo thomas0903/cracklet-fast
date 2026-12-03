@@ -86,7 +86,7 @@ Additions:
 | Protected virtual in `CohesiveLaw`, overridden in `CohesiveLawViscoelastic`: `updateStrengthOfPoints`, `computeVelocitiesOfPoints`, `canUpdatePointsConcurrently`; protected `hasBuiltInContactLaw` | #12 |
 | Protected static in `InterfaceLaw`: `min_points_for_threads`, `getPointBlockOfThisThread` (both removed again in #23; never in upstream) | #12 |
 | `UInt CrackProfile::getFFTThreads() const`; user-declared copy and move constructors and assignments of `CrackProfile` | #15 |
-| Installed header `point_threads.hh`: `struct cRacklet::ThreadThreshold`, `cRacklet::point_loop_threshold`; protected virtual `CohesiveLaw::pointLoopThreshold()`, overridden in `CohesiveLawViscoelastic`; protected static `RateAndStateLaw::element_loop_threshold`. The protected static `CohesiveLawViscoelastic::viscoelastic_point_threshold` of #23 was removed again in #37; never in upstream | #23 |
+| Installed header `point_threads.hh`: `struct cRacklet::ThreadThreshold`, `cRacklet::point_loop_threshold`; protected virtual `CohesiveLaw::pointLoopThreshold()`, overridden in `CohesiveLawViscoelastic`. The protected statics of #23 moved into the `.cc` files again: `CohesiveLawViscoelastic::viscoelastic_point_threshold` in #37, `RateAndStateLaw::element_loop_threshold`, `min_elements_for_threads` and `min_elements_for_small_teams` later; never in upstream | #23 |
 
 Additions are source compatible, except in three unlikely cases:
 
