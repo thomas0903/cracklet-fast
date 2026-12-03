@@ -64,7 +64,7 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   Real delta_v_1 = 0.0;
   Real residual_0, residual_1;
   Real m = 0;
-  Real accepted_strength, tangent;
+  Real tangent;
   Real trial_strength = 0.;
   Real max_rate = std::numeric_limits<Real>::max();
   if (visco_formulation->isLimiting()) {
@@ -93,10 +93,9 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
   // is at most twice the accepted one and, for a limiting formulation, the
   // trial rate is below the limiting velocity. The solve stops when the step
   // is below the tolerance of has_converged relative to max(1, rate).
+  Real accepted_strength =
+      visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
   while ((!cRacklet::has_converged(converg_v))) {
-    accepted_strength =
-        visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
-
     tangent = visco_formulation->getTangent(strength_v0, accepted_rate, vel_lim);
 
     det_J = tangent * (alpha_0 + alpha_1) + alpha_0 * alpha_1;
@@ -154,13 +153,12 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
         cRacklet::error("Solution has not been found");
       }
     }
-  }
 
-  // The traction is the strength at the rate of the converged velocities. The
-  // shear solve (computeIndepShearVelocities) uses the strength from the start
-  // of its last iteration instead.
-  accepted_strength =
-      visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
+    // The trial step is accepted. trial_rate came from the same two
+    // subtractions as accepted_rate, so trial_strength is the strength at
+    // accepted_rate.
+    accepted_strength = trial_strength;
+  }
 
   Real dt = dxmin * beta / (std::max(cs[0], cs[1]));
 
@@ -174,6 +172,9 @@ void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
 
     (*velocities[0])[i * dim + 1] = temp_veloc[0];
     (*velocities[1])[i * dim + 1] = temp_veloc[1];
+    // The traction is the strength at the converged rate. The shear solve
+    // (computeIndepShearVelocities) uses the strength from the start of its
+    // last iteration instead.
     (*intfc_trac)[i * dim + 1] = accepted_strength;
     computeShearVelocities(shr_strength[i], i);
   }
@@ -282,7 +283,7 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     Real delta_v_1 = 0.0;
     Real residual_0, residual_1;
     Real m = 0;
-    Real accepted_strength, tangent;
+    Real tangent;
     Real trial_strength = 0.;
     Real trial_rate = 0.;
     Real max_rate = std::numeric_limits<Real>::max();
@@ -304,9 +305,13 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
     // The first iteration evaluates S and S' at the rate of the last shear
     // solve at this point, while v_0 and v_1 start from the current velocities,
     // which computeVelocitiesOfPoints set to those of a stuck interface.
+    Real accepted_strength =
+        visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
+    // Strength at the rate on entry to the iteration: the traction is
+    // projected with its value from the last iteration
+    Real entry_strength;
     while ((!cRacklet::has_converged(converg_v))) {
-      accepted_strength =
-          visco_formulation->getStrength(strength_v0, accepted_rate, vel_lim);
+      entry_strength = accepted_strength;
 
       tangent =
           visco_formulation->getTangent(strength_v0, accepted_rate, vel_lim);
@@ -364,18 +369,21 @@ void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
           cRacklet::error("Solution has not been found");
         }
       }
+
+      // The trial step is accepted (see computeIndepNormalVelocities)
+      accepted_strength = trial_strength;
     }
 
-    // The traction is projected with accepted_strength, the strength at the
-    // rate on entry to the last iteration, before its final step. The normal
-    // solve evaluates the strength again at the converged rate instead.
+    // The traction is projected with entry_strength, the strength at the rate
+    // on entry to the last iteration, before its final step. The normal solve
+    // uses the strength at the converged rate instead.
     for (UInt j = 0; j < 2; ++j) {
       (*velocities[0])[i * dim + 2 * j] =
           shr_veloc[0] * cmpted_stress[j] / dyn_stress[0];
       (*velocities[1])[i * dim + 2 * j] =
           shr_veloc[1] * cmpted_stress[2 + j] / dyn_stress[1];
       (*intfc_trac)[i * dim + 2 * j] =
-          accepted_strength * cmpted_stress[j] / dyn_stress[0];
+          entry_strength * cmpted_stress[j] / dyn_stress[0];
     }
   }
   this->prev_shr_vel[i] = accepted_rate;
