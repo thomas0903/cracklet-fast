@@ -1153,6 +1153,15 @@ sets the same values as before, and `setLoadingShape` takes any size before
 outside the profile, negative ones included. The Python interface configures
 with CMake 4 when pybind11 has to be downloaded.
 
+#66 Option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`). With it off,
+results, restart files, output files and the engine's machine code are those
+of `main`. With it on, the convolution history is stored as `float`: results
+differ from the default build by up to about 1e-6 of the field scale, and
+homogeneous slip-weakening runs flag some broken points as in contact (crack
+state 3), which `getCrackTipPosition` and `launchCrack` see. Restart files
+keep their format and load in all directions; `Simulation_Summary.cra` says
+that the option is on. API, Python module and output formats are unchanged.
+
 #26, #28 and #45 Benchmarks only (`benchmarks/`). No effect on the library.
 
 Pull requests #11, #13, #14, #21, #22, #25, #31, #33, #34, #36, #38, #51 and
