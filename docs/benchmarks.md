@@ -2,7 +2,7 @@
 
 How the speed and correctness numbers of the fork were produced, what they mean, and the results against upstream cRacklet `64520a3`. The mechanics (building, running, file formats, every option) are in [../benchmarks/README.md](../benchmarks/README.md), and every table behind the figures on this page is in [benchmark-tables.md](benchmark-tables.md).
 
-Status: 2 December 2026, when the work ended. The results come from the final official run of `main` at `23fa345`, on the benchmark machine with nothing else running, unless a section names another source.
+Status: the results come from the final official run of the first phase of the work, on 2 December 2026, of `main` at `23fa345`, on the benchmark machine with nothing else running, unless a section names another source. Pull requests merged after that run are not in these numbers.
 
 ## Contents
 
@@ -153,6 +153,8 @@ For every case `compare.py` compares the final fields (displacements, velocities
 
 The measured differences of every case are in [benchmark-tables.md](benchmark-tables.md#measured-differences-against-upstream). In the final run the largest is about 4e-12 of the field maximum (`mode2_rate_state_2d` velocities after 20 000 steps), the same at every thread count of a case; every pull request merged after `1381ccb` gave results bitwise identical to the `main` it started from.
 
+The tolerance leaves a wide margin, and it is relative to the whole field on purpose. Between `main` and upstream on the standard tier, at 1, 4 and 16 threads, the worst per-field difference is about 4e-12 against the limit of 1e-9. Compared value by value, the relative differences grow where values are small, up to 5e-8 for values a millionth of their field's maximum, while the absolute difference never exceeds about 4e-12 of the maximum: each value comes out of spectral sums over the whole field, so its roundoff scales with the field's maximum, not with the value.
+
 ## Intel Ice Lake
 
 The maintainers' nodes have Intel Xeon Platinum 8360Y CPUs (Ice Lake server, AVX-512); the benchmark machine is an AMD EPYC Milan without AVX-512. On 2 December the project rented a 4-core Intel Ice Lake cloud machine (Xeon Platinum 8375C, 8 hardware threads) and timed upstream and the fork there in one session.
@@ -197,6 +199,8 @@ The fork uses less memory than upstream in every case except `bimaterial_2d`, wh
 
 Peak memory per grid point is nearly constant at fixed tcut and beta, so the memory of a 4096x4096 run can be extrapolated from the measured 1024x1024 runs. Neither code fits the 32-core request there; the fork would need about a fifth less memory to fit it. A 4096x4096 run therefore takes the 64-core request with either code, and the fork leaves more of it unused ([table](benchmark-tables.md#memory-per-grid-point-and-at-4096x4096)).
 
+Most of the memory is the convolution history, which holds the same values as upstream's ([where the memory goes](design/convolution-engine.md#memory)). A prototype that stores the history of the normal displacement only for the modes where it is not zero brought the rate-and-state case under the 32-core request with the same results, but made the cases with a nonzero normal displacement a few percent slower at 1 to 4 threads, so it was not merged. It is kept ready as draft pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62) for the maintainers to decide ([question 35](questions-for-maintainers.md#35-less-memory-at-4096x4096-for-slower-runs-at-low-thread-counts)). The slip-weakening case cannot get under that request by any exact change of storage: its history alone is larger.
+
 ## The 2D cases above four threads
 
 In the final run the 2D cases fell below 10x from four threads up, with one exception, `bimaterial_2d` at 16 threads at 10.0x. `viscoelastic_2d` also misses at one and two threads, for another reason: its viscoelastic law is only 1.4x faster than upstream's and takes a quarter of a one-thread run (#24).
@@ -215,7 +219,7 @@ What would be needed: the whole step in one parallel region (convolution push, t
 - More than 16 threads on the project's own machine. The 32 and 64-thread numbers come from one socket of a shared server whose other users moved the 64-thread results by a factor of two between series.
 - A long run on a machine with fragmented memory. The huge-page default was chosen on the argument that a 20 000-step run amortises a set-up cost paid once; the runs on the fragmented server were 600 steps long.
 
-`benchmarks/cluster/bench_node.sh` measures the first three on one of the maintainers' nodes ([../benchmarks/cluster/README.md](../benchmarks/cluster/README.md)). It clones and builds both codes on the node, runs the two 3D production cases at 16, 32 and 64 threads (default 1024x1024 for 1000 steps, about 4.5 hours; the grid is a setting, and 4096x4096 needs the 64-core request), and writes one report: a status line, the field comparison verdict, `lscpu`, the NUMA layout, the cores the job got and the NUMA nodes that 16, 32 and 64 bound threads sit on, the transparent huge page settings, compiler and modules, which sweep versions were built, and for each case and thread count one row per code and variant (site binding, bound threads, bound with `numactl --interleave=all`, bound with `CRACKLET_HUGE_PAGES=0`) with whole-run time, set-up, time loop, last fifth, peak RSS, CPU seconds per wall second and the speedups. The script has never run under SLURM; it was tested on the benchmark machine with stand-ins for `sbatch`, `srun` and `module`.
+`benchmarks/cluster/bench_node.sh` measures the first three on one of the maintainers' nodes ([../benchmarks/cluster/README.md](../benchmarks/cluster/README.md)). It clones and builds both codes on the node, runs the two 3D production cases at 16, 32 and 64 threads (default 1024x1024 for 1000 steps, about 7 hours by the script's estimate; the grid is a setting, and 4096x4096 needs the 64-core request), and writes one report: a status line, the field comparison verdict, `lscpu`, the NUMA layout, the cores the job got and the NUMA nodes that 16, 32 and 64 bound threads sit on, the transparent huge page settings, compiler and modules, which sweep versions were built, and for each case and thread count one row per code and variant (site binding, bound threads, bound with `numactl --interleave=all`, bound with `CRACKLET_HUGE_PAGES=0`) with whole-run time, set-up, time loop, last fifth, peak RSS, CPU seconds per wall second and the speedups. The script has never run under SLURM; it was tested on the benchmark machine with stand-ins for `sbatch`, `srun` and `module`.
 
 ## Reproducing the numbers
 

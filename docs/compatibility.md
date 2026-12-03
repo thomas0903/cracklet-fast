@@ -3,25 +3,33 @@
 This document is for the maintainers of [cRacklet](https://gitlab.com/cracklet/cracklet).
 It compares cracklet-fast `main` with upstream commit
 `64520a3cec59c8c3db0bd5d5636395d969005c71` and lists every difference we
-found, compatible or not, with the pull request that introduced it.
+found that a user can observe, compatible or not, with the pull request that
+introduced it.
 
-State audited: `main` at `70800bc` (pull requests #1 to #10). Every later
-pull request through #30 added its own entry under "Observable differences, by
-pull request" and kept the guards of `tests/compat/` passing, so the document
-describes `main` at `23fa345`. Checks ran on 1 and 2 December 2026, on x86-64 Linux (Ubuntu 24.04, GCC 13.3, Release, OpenMP) unless noted,
-with the macOS ARM build (Apple clang 21, Homebrew libomp and pybind11 3) as a
-second platform for the API checks.
+The topic sections below describe the current behaviour, each complete on
+its own. The last section, "Observable differences, by pull request", is
+the history: one entry per pull request, written when it merged. The first
+audit covered pull requests #1 to #10 (`main` at `70800bc`); every later
+pull request added its entry and kept the guards of `tests/compat/` passing.
+The counts in the sections on the C++ API, the ABI and the installed package
+were recomputed on 3 December 2026 for `main` at `e10ed3a` (pull requests up
+to #52), on x86-64 Linux (Ubuntu 24.04, GCC 13.3, Release, OpenMP), with the
+tools named under "How it was checked". The macOS ARM build (Apple clang,
+Homebrew libomp and pybind11 3) served as a second platform for the API
+checks of the first audit.
 
 ## Summary
 
 | Area | Result on `main` |
 |---|---|
-| C++ API, source level | Compatible. All 523 public entities of the upstream headers are present with the same signatures, default arguments, virtual specifiers and access. 33 additions. |
-| C++ ABI | Not compatible. Four classes changed size and `CohesiveFormulation` has a new virtual function. Code compiled against upstream must be recompiled. |
-| Installed package | Same installed files. The CMake package now carries OpenMP as a dependency and as compile flags for downstream targets. |
-| Python module | Identical: every class, method signature, default argument, property and enum value. NumPy views of registered fields behave the same. |
-| Restart files | Same format, readable in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. Byte-identical up to #12; since #16 the values differ from upstream at roundoff level (see #16 below). |
-| Output files | Same formats for every dumper kind, text and binary. Byte-identical up to #12; since #16 the values differ at roundoff level, while the printed output of the upstream tests is unchanged. |
+| C++ API, source level | Compatible. All 523 public entities of the upstream headers are present with the same signatures, default arguments, virtual specifiers and access. 57 additions. |
+| C++ ABI | Not compatible. Nine classes changed size, `CohesiveFormulation` and the cohesive laws have new virtual functions, and a few exported symbols changed. Code compiled against upstream must be recompiled. |
+| Installed package | One more installed header (`point_threads.hh`). The CMake package carries OpenMP as a dependency and as compile flags for downstream targets. |
+| Build | A configure without a build type builds Release; user flags are kept; the release information holds no credentials and follows new commits. |
+| Python module | Identical: every class, method signature, default argument, property and enum value. NumPy views of registered fields behave the same. `CrackProfile.__call__` raises `IndexError` outside the profile (#61). |
+| Restart files | Same format, readable in both directions, 2D, 3D and 2D into 3D, for cohesive with contact, viscoelastic and rate and state laws. Byte-identical up to #12; since #16 the values differ from upstream at roundoff level. Short or unwritable files are now errors. |
+| Output files | Same formats for every dumper kind, text and binary. Byte-identical up to #12; since #16 the values differ at roundoff level, while the printed output of the upstream tests is unchanged. On some grid sizes (49 points, 98, 103, ...) a points dumper writes values upstream dropped (#61). |
+| Results | Equal to upstream's up to roundoff (about 1e-12 of the field scale after 20 000 steps), independent of the number of threads, dependent at roundoff level on whether the x86 CPU has AVX2. |
 | Upstream tests | All 28 upstream tests pass against the fork, with upstream's test sources unchanged. |
 | Upstream examples | All compile against the fork except `examples/003_3d_asperity/single_asp_3d.cc` in an OpenMP build, the one source incompatibility we found. Every example that finishes writes identical files with both. |
 
@@ -39,15 +47,17 @@ ctest guards built on them.
   Private members are left out, except a private virtual function that
   overrides nothing, which a subclass can still override. A private override
   of a base class function is left out: users cannot call it, and a subclass
-  overrides the base class's function. Dumps of upstream and of `main` were compared
-  entry by entry. The upstream dump made on Linux (libclang 18, libstdc++) and
-  the one made on macOS (Apple libclang, libc++) are identical.
+  overrides the base class's function. `cpp_api.py diff` compares the dump of
+  `main` with the upstream snapshot `tests/compat/upstream_cpp_api.txt` entry
+  by entry. The upstream dump made on Linux (libclang 18, libstdc++) and the
+  one made on macOS (Apple libclang, libc++) are identical.
 - C++ ABI: `nm -C -D --defined-only` on both `libcRacklet.so`, and the size and
-  alignment of every class printed by a program that `cpp_api.py sizes`
-  generates.
-- Installed package: `tools/compat/check_installed_package.sh` installs a build
-  and builds a downstream project with `find_package(cRacklet)` and
-  `add_cracklet_simulation()` against the install tree and the build tree.
+  alignment of every class of the upstream snapshot, printed by the program
+  that `cpp_api.py sizes` generates, compiled against each tree.
+- Installed package: `cmake --install` of both builds, and
+  `tools/compat/check_installed_package.sh`, which builds a downstream
+  project with `find_package(cRacklet)` and `add_cracklet_simulation()`
+  against the install tree and the build tree.
 - Python: `tools/compat/python_api.py` imports the module and records every
   name with its pybind11 signature lines; `tools/compat/python_buffers.py`
   takes NumPy views of all registered fields and checks them after 20 time
@@ -61,6 +71,9 @@ ctest guards built on them.
   with upstream's `tests/` and `examples/`, built with all example switches on;
   ctest on it, and `tools/compat/run_examples.sh`, which runs every example of
   that build and of the upstream build side by side and compares their files.
+- Completeness of this page: every commit of `git log 64520a3..main -- src
+  python cmake CMakeLists.txt get_release_info.sh` belongs to a pull request
+  with an entry in the history below.
 
 ## C++ API
 
@@ -73,22 +86,25 @@ constants and 16 macros (all include guards). The libclang comparison finds the
 same default values, the same `virtual`, `static` and `const` qualifiers and
 the same access for all of them.
 
-Additions:
+Additions (57 entries in the output of `cpp_api.py diff`, which counts every
+member of a new struct and every override on its own):
 
 | Added | Pull request |
 |---|---|
-| `struct CohesiveFields` (global namespace): pointers to the per-point fields of a cohesive interface | #7 |
+| `struct CohesiveFields` (global namespace, 12 members): pointers to the per-point fields of a cohesive interface | #7 |
 | `virtual void CohesiveFormulation::updateInterfaceStrength(const CohesiveFields &)`, overridden by the five built-in formulations | #7 |
 | `template<class Formulation> void updateCohesivePoints(Formulation &, const CohesiveFields &)` (global namespace) | #7 |
 | `void CrackProfile::backwardFFT()` and `Real * CrackProfile::getSpectrum()` | #6 |
 | `namespace cRacklet::text_output`: `formatValue` (two overloads), `streamMatchesFormatValue`, `max_value_chars` | #9 |
-| Protected in `Dumper`: `forFieldData`, `dumpValues`, nested class `ChunkWriter`, `output_chunk_size` | #9 |
+| Protected in `Dumper`: `forFieldData`, nested class `ChunkWriter` (constructor, `reserve`, `commit`, `finish`), `output_chunk_size` | #9 |
 | Protected virtual in `CohesiveLaw`, overridden in `CohesiveLawViscoelastic`: `updateStrengthOfPoints`, `computeVelocitiesOfPoints`, `canUpdatePointsConcurrently`; protected `hasBuiltInContactLaw` | #12 |
 | Protected static in `InterfaceLaw`: `min_points_for_threads`, `getPointBlockOfThisThread` (both removed again in #23; never in upstream) | #12 |
 | `UInt CrackProfile::getFFTThreads() const`; user-declared copy and move constructors and assignments of `CrackProfile` | #15 |
-| Installed header `point_threads.hh`: `struct cRacklet::ThreadThreshold`, `cRacklet::point_loop_threshold`; protected virtual `CohesiveLaw::pointLoopThreshold()`, overridden in `CohesiveLawViscoelastic`; protected static `RateAndStateLaw::element_loop_threshold`. The protected static `CohesiveLawViscoelastic::viscoelastic_point_threshold` of #23 was removed again in #37; never in upstream | #23 |
+| Installed header `point_threads.hh` (include guard `__POINT_THREADS__`): `struct cRacklet::ThreadThreshold`, `cRacklet::point_loop_threshold`; protected virtual `CohesiveLaw::pointLoopThreshold()`, overridden in `CohesiveLawViscoelastic`. The protected statics of #23 moved into the `.cc` files again: `CohesiveLawViscoelastic::viscoelastic_point_threshold` in #37, `RateAndStateLaw::element_loop_threshold`, `min_elements_for_threads` and `min_elements_for_small_teams` in #52; never in upstream | #23 |
+| Include guard `__SPECTRAL_CONVOLUTION_MANAGER__` in `spectral_convolution_manager.hh` | #32 |
+| `bool KernelFunctor::coversTau(Real) const`, `Real KernelFunctor::getLastSampleTau() const`, `const std::string & KernelFunctor::getFileName() const` (in `ConvolutionManager`) | #44 |
 
-Additions are source compatible, except in three unlikely cases:
+Additions are source compatible, except in a few unlikely cases:
 
 - `CohesiveFields` and `updateCohesivePoints` are new names in the global
   namespace. User code that defines the same names would no longer compile.
@@ -96,11 +112,13 @@ Additions are source compatible, except in three unlikely cases:
   `void updateInterfaceStrength(const CohesiveFields &)` would now override the
   new virtual function. The type is new, so no upstream-era code can have it.
 - A user subclass of `Dumper` that declares members named `forFieldData`,
-  `dumpValues`, `ChunkWriter` or `output_chunk_size` would hide the new ones.
+  `ChunkWriter` or `output_chunk_size` would hide the new ones.
 - A user subclass of `CohesiveLaw` or `InterfaceLaw` that declares members
   with the names added in #12 or #23 would hide or override them. A user
   subclass of `CohesiveLaw` that defines `pointLoopThreshold()` changes
   nothing: user subclasses always update their points on one thread.
+- Code that defines the macros `__POINT_THREADS__` or
+  `__SPECTRAL_CONVOLUTION_MANAGER__` would skip those headers.
 
 User formulations keep working as before. `CohesiveFormulation::updateInterfaceStrength`
 calls the per-point method `updateStrengthAndIdCrack` through a virtual call
@@ -109,47 +127,76 @@ built-in formulation, or of the abstract base, still has its own per-point
 method called for every point that has opened or broken. The guard
 `compat_downstream_user_runs` checks this.
 
-`preintegrated_kernels.hh` (#4) is not in the installed list and no installed
-header includes it.
+The headers of the fork's new classes, `modal_convolution_engine.hh` (#16)
+and `preintegrated_kernels.hh` (#4), and `point_threads_internal.hh` (#23)
+are not in the installed list, and no installed header includes them.
 
 ## C++ ABI
 
 Not required, but user code compiled against upstream headers cannot be
-linked against the fork's library without recompiling:
+linked against the fork's library without recompiling. Classes of the
+upstream snapshot whose size changed (x86-64, GCC 13.3; the alignment of
+every class is unchanged):
 
 | Class | Upstream size (bytes) | Fork size | Cause |
 |---|---|---|---|
 | `Dumper` | 552 | 576 | output buffer of the chunked writer (#9) |
 | `IntegratorsDumper` | 576 | 600 | derives from `Dumper` |
 | `PointsDumper` | 600 | 736 | staging arrays (#9) |
-| `RateAndStateLaw` | 352 | 376 | `phi_at_step_start` (#7) |
+| `RateAndStateLaw` | 352 | 376 | an array of state variables for a step that may be retried (#7), since #12 the new state variables of a step, copied into the state once every element succeeded |
+| `CrackProfile` | 72 | 112 | FFT method, plans per component and thread count (#15, #18) |
+| `InterfaceFields` | 128 | 168 | holds `CrackProfile`s |
+| `SpectralModel` | 704 | 712 | holds a `CrackProfile`; the two convolution engines and the mode directions in place of upstream's convolution managers and nine convolution arrays (#16) |
+| `ConvolutionManager::KernelFunctor` | 40 | 72 | kernel file name (#44) |
+| `ConvolutionManager::H_33` | 40 | 72 | derives from `KernelFunctor` |
 
-The other 31 classes keep their size and alignment (x86-64, GCC 13.3).
-`CohesiveFormulation` and the five built-in formulations have one more virtual
-function (#7), so their vtables differ. `CohesiveLaw` and
-`CohesiveLawViscoelastic` have three more virtual functions (#12): source code
-that derives from them still compiles, but a user binary built against an
-earlier header must be rebuilt.
+The other 26 of the 35 classes and template instances measured keep their
+size. `CohesiveFormulation` and the five built-in formulations have one more
+virtual function (#7), so their vtables differ. `CohesiveLaw` and
+`CohesiveLawViscoelastic` have four more virtual functions (three in #12,
+`pointLoopThreshold` in #23): source code that derives from them still
+compiles, but a user binary built against an earlier header must be rebuilt.
 
-Exported symbols: one changed, `DataDumper::printTime(std::string)` became
-`DataDumper::printTime(const std::string &)` (private, #9). The weak symbol of
-the inline `CohesiveLaw::computeShearVelocities` is no longer emitted, which
-does not matter because callers have their own copy. 33 symbols were added,
-mostly `PreintegratedKernels` (#4), the new methods of `CrackProfile`,
-`PointsDumper` and `DataDumper`, and the new virtual function of the
-formulations.
+Exported symbols. `nm` lists 7 symbols that upstream's library exports and the
+fork's does not, and 85 that only the fork's exports. Of the 7:
+
+- two changed, both private: `DataDumper::printTime(std::string)` is now
+  `DataDumper::printTime(const std::string &)` (#9), and
+  `SpectralModel::initConvolutionManagers(bool)` is now
+  `SpectralModel::initConvolutionEngines(bool)` (#50);
+- `SpectralModel::~SpectralModel()` is defined in the library instead of
+  emitted as a weak symbol from a header (#16); it is still exported;
+- no longer emitted: the weak symbols of the inline
+  `CohesiveLaw::computeShearVelocities`, of upstream's private member template
+  `SpectralModel::computeConvolutions<2>` (removed in #16), of a standard
+  library template instance, and the definition of
+  `Interfacer<_linear_coupled_cohesive>::createIncohIntfc()`, an explicit
+  specialization defined in a header and `inline` since #12 so that two
+  source files can include it. Callers compiled against either header carry
+  their own copy of each.
+
+The 85 added symbols are the classes of the engine and the kernel table, the
+new methods of `CohesiveLaw`, `CohesiveLawViscoelastic`, the formulations,
+`CrackProfile`, `KernelFunctor`, `PointsDumper`, `DataDumper` and
+`SpectralModel`, three static settings of the engine, and weak symbols of
+inline functions and template instances (standard containers, the
+`shared_ptr` of the kernel table, the rate and state solver, the check of
+idle threads).
 
 ## Installed package
 
-Both trees install the same 40 files (29 headers, the library, the Python
-module, `cRackletConfig.cmake`, the target files, `cRackletSimulationMacros.cmake`,
-`cRackletTests.cmake`, `cRackletTools.cmake` and the find modules). The
-package files differ in how OpenMP reaches downstream targets:
+Upstream installs 40 files (29 headers, the library, the Python module,
+`cRackletConfig.cmake`, the target files, `cRackletSimulationMacros.cmake`,
+`cRackletTests.cmake`, `cRackletTools.cmake` and the find modules). The fork
+installs the same files and the header `point_threads.hh` (#23), which
+`cohesive_law.hh` includes because `CohesiveLaw::pointLoopThreshold()` returns
+a `cRacklet::ThreadThreshold`. The package files differ in how OpenMP reaches
+downstream targets:
 
 | | Upstream | Fork |
 |---|---|---|
 | `cRackletConfig.cmake` | no dependency | `find_dependency(OpenMP COMPONENTS CXX)` when built with `CRACKLET_MULTI_THREADED` (#5, #8) |
-| link interface of `cRacklet` | `-fopenmp` as a link flag | `OpenMP::OpenMP_CXX` (#5) |
+| link interface of `cRacklet` | `-fopenmp` and `libfftw3_omp` | `OpenMP::OpenMP_CXX` (#5); no `libfftw3_omp` (#18) |
 | compile interface of `cRacklet` | nothing | `CRACKLET_USE_OPENMP` and the OpenMP compile flags (#5) |
 
 A downstream project with `find_package(cRacklet)` and
@@ -161,6 +208,57 @@ installs the kernel files and `cRackletConfig.cmake` sets `KERNELS_DIR` only in
 the build tree. That is an upstream limitation the fork kept as it was.
 
 The compile interface is the source of the one incompatibility below.
+
+## Build system
+
+- Build type. A new build directory configured without `CMAKE_BUILD_TYPE`
+  (and without the `CMAKE_BUILD_TYPE` environment variable that CMake 3.22
+  and newer read) builds Release and says so (#42). Upstream's README says to
+  run a plain `cmake ..`, which built without optimisation flags; results of
+  such a build differ from a Release build at roundoff level. The Fortran
+  kernel tool gets `-O3` too in that case.
+- Flags. The Release flags are `-O3 -DNDEBUG -DAKANTU_NDEBUG`, as upstream,
+  plus `-fno-math-errno` with GCC and Clang (#15), which changes no result. A
+  value given in `CMAKE_CXX_FLAGS_RELEASE` replaces cRacklet's flags and gets
+  `-fno-math-errno` appended unless it contains `-fmath-errno` (#42); a
+  `-fmath-errno` given through `CXXFLAGS` or `CMAKE_CXX_FLAGS` is still
+  overridden, since the Release flags come later on the command line. The
+  flags are set for cRacklet's own directory, so a parent project that adds
+  cRacklet with `add_subdirectory` keeps its own (#42; upstream forced them
+  into the cache). `CRACKLET_CXX_FLAGS_<CONFIG>` records the flags cRacklet
+  compiles with.
+- Options. `CRACKLET_OPTIMIZE_FOR_HOST_CPU` (#15, default `OFF`) adds
+  `-march=native` (`-mcpu=native` on ARM) and changes results at roundoff
+  level. `CRACKLET_SWEEP_VERSIONS` (#39, default `ON`) builds the sweep of
+  the convolutions for baseline x86-64 and for AVX2 with FMA; `OFF` builds
+  the baseline version only (see "Results" below). `-DFORCE_COLORED_OUTPUT=ON`
+  configures (#42; upstream called an undefined `add_flags`).
+- CMake minimum: 3.11, and 3.18 with the unit tests (#42; upstream declared
+  3.10, which drops a source property cRacklet uses without a word). The unit
+  tests take an installed GoogleTest, or download its release archive once
+  with a hash check, and stop with a message that names the alternatives
+  when neither works (#42; upstream cloned it at every configure). The
+  project that downloads pybind11 when none is installed declares 3.11 too
+  (#61; upstream declared 3.1, which CMake 4 rejects, so the Python interface
+  did not configure with CMake 4 and no installed pybind11).
+- Release information in `Simulation_Summary.cra` (#3, #42). Commit messages
+  with double quotes build. The remote URL has no user name or password. The
+  information is regenerated at every build, so it names the current commit
+  and local changes; a new commit or an edit of any tracked file recompiles
+  `release.cc` and relinks the library and the programs linked to it.
+  Outside a git checkout of cRacklet the block says so and holds no git
+  information. Still compiled into the library and written to every output
+  folder: the host and path of the remote URL, the hash, dates, message and
+  the names and email addresses of the author and committer of the last
+  commit (and of the last commit of `origin/master` in a clone that has that
+  branch), and `git status -uno` (branch name and the names of modified
+  files). The full diff of the working tree is compiled into the library (into
+  every executable with `BUILD_SHARED_LIBS=OFF`) but not written to output
+  files.
+- Test driver. `cmake/diff.sh` fails a test on a non-zero exit status as well
+  as on an output difference, and a test without a reference file runs and
+  must exit 0 (#5). Two upstream tests that write the same file share a ctest
+  `RESOURCE_LOCK` (#29).
 
 ## The source incompatibility: OpenMP flags reach user code
 
@@ -224,13 +322,31 @@ on. What #6 changed is internal: the temporaries are gone.
 In both versions a jump field has no shape before the first time step, and
 taking a NumPy view of it then crashes the interpreter.
 
+Since #41 a model on which `initModel` was never called can be destroyed:
+upstream's `m = cracklet.SpectralModel(); del m` ended the interpreter with a
+segmentation fault. As in upstream, any error of the library ends the
+interpreter, because `cRacklet::error` terminates the process (question 28 in
+[questions-for-maintainers.md](questions-for-maintainers.md)).
+
+Since #61 `CrackProfile.__call__(i)` raises `IndexError` when `i` is outside
+`[0, size)`, negative indices included. Upstream read outside the profile and
+returned whatever was there, or crashed. Indices in range return the same
+values. The setters that take a list (see "Inputs that now stop with an
+error") end the interpreter with a message when the list is too short.
+
 ## Restart and output files
 
-`tools/compat/cross_restart.py` was run against the upstream build and the
-`main` build, with 1 and with 2 OpenMP threads. Each case pauses after 60
-steps and continues for 60 more. The cases are small (32 points in 2D, 32 x 8
-in 3D) and the dynamics are not trivial: in the cohesive cases the whole
-interface breaks, and the rate and state cases evolve the state variable.
+Restart files keep upstream's names, formats and layout and load in both
+directions, in 2D, in 3D and from 2D into 3D (`restartModel(true)`).
+[architecture.md](architecture.md#restart) lists which object writes which
+file.
+
+`tools/compat/cross_restart.py` pauses seven small cases after 60 steps and
+continues them for 60 more, in the four combinations of pausing with
+upstream or the fork and restarting with either. The cases are small (32
+points in 2D, 32 x 8 in 3D) and the dynamics are not trivial: in the cohesive
+cases the whole interface breaks, and the rate and state cases evolve the
+state variable.
 
 | Case | Laws |
 |---|---|
@@ -239,27 +355,212 @@ interface breaks, and the rate and state cases evolve the state variable.
 | `viscoelastic_2d`, `viscoelastic_3d` | viscoelastic cohesive law with contact |
 | `rate_state_2d`, `rate_state_3d` | rate and state friction, PMMA parameters of `tests/friction` |
 
-With each thread count, all 1445 comparisons over the seven cases were
-bitwise equal:
+It compares the restart files written by both builds (`restart_U_0.cra`,
+`restart_U_1.cra`, displacements, velocities, loads, strengths, contact
+history, state variable, computers), every registered field at the pause and
+after continuing, and every file written by the dumpers (whole fields in text
+and binary, strided fields, vector components, points, energy integrators,
+their timer and info files, `Parameters.cra` and `Simulation_Summary.cra`
+without its date and git block). Run on 3 December 2026 for `main` at
+`e10ed3a`, at 1 and at 2 OpenMP threads, x86-64 Linux, GCC 13.3:
 
-- the restart files written by upstream and by the fork (`restart_U_0.cra`,
-  `restart_U_1.cra`, displacements, velocities, loads, strengths, contact
-  history, state variable, computers), byte for byte;
-- every registered field at the pause and after continuing, in the four
-  combinations upstream into upstream, upstream into fork, fork into upstream
-  and fork into fork;
-- every file written by the dumpers: whole fields in text and binary, strided
-  fields, vector components, points (text and binary), energy integrators,
-  their timer and info files, `Parameters.cra` and `Simulation_Summary.cra`
-  (without its date and git block).
+- Against upstream, every check passes within 1e-12 of the scale of its field
+  or file (`--tolerance 1e-12 --history-tolerance 1e-12`, 63 checks). In its
+  default bitwise mode the tool reports 435 differences at one thread and 441
+  at two, all at roundoff level: the largest is 4.0e-14 of the largest value
+  of its field or file. The fork's results have differed from upstream's at
+  roundoff level since #16 (see "Results"), and so do the values in its
+  restart and output files.
+- Against `main` as it was after #43, before the restart and FFT changes of
+  #44, #46, #49 and #50, every comparison is bitwise equal.
+- Before #16 (at #10 and #12) all 1445 comparisons against upstream were
+  bitwise equal at 1 and 2 threads; the case `cohesive_2d_to_3d` then read a
+  file of a 3D model, which #17 corrected (see #17 below).
 
-Importing a 2D restart into a 3D model (`restartModel(true)`) assumes, as
-upstream does, that each imported mode `(k, 0)` keeps the same history length
-in both models, which holds when `dxmin`, beta, the kernel cut-off and the
-number of time steps are the same. Upstream reads a mismatched file silently,
-with the data shifted. The block convolution engine rejects a convolution
-restart file whose size does not match the model (shorter or longer), but a
-mismatch that keeps the total size the same cannot be detected.
+What the fork checks that upstream did not, and the one fix:
+
+- A convolution restart file that is shorter or longer than the model
+  expects is an error, and so is a convolution restart file that cannot be
+  opened or written (#16). Upstream read a file of the wrong size silently.
+- A field restart file (displacements, velocities, loads, strengths, state
+  variable, `V_0`, `sigma_np1`, contact history) that cannot be written, or
+  that is shorter than the model expects, is an error (#44). Upstream left a
+  truncated file without a message, or kept the old values of the rest of the
+  field. A longer field file is still accepted, as upstream does.
+  `restart_computers.cra` is still written and read without these checks.
+- Restarting a rate and state model from 2D into 3D gives every 3D row the
+  `V_0` of the 2D row (#46). Upstream gave every row the first half of the 2D
+  row twice; a uniform `V_0` came out right.
+
+As upstream, importing a 2D restart into a 3D model assumes that each
+imported mode `(k, 0)` keeps the same history length in both models, which
+holds when `dxmin`, beta, the kernel cut-off and the number of time steps are
+the same. The fork rejects a convolution file whose size does not match, but
+a mismatch that keeps the total size the same cannot be detected. Also as
+upstream, the step counter after `restartModel()` is one ahead of the
+uninterrupted run (question 27 in
+[questions-for-maintainers.md](questions-for-maintainers.md)). On one
+machine, continuing a paused run is bitwise identical to not pausing; between
+x86 machines with and without AVX2 it is not (see "Results").
+
+Output files: every dumper writes the same format with the same characters
+(#9; `test_data_dumper_output` compares the files with bytes made by
+upstream's dumper code, #10). Binary files are flushed after every dump, like
+text files, so a file read while the simulation runs holds only complete
+dumps.
+
+Since #61 a points dumper writes every value of every field at each point on
+any grid. Upstream counted the values per point with a floating-point
+product that truncates to one less on some numbers of points (below 200: 49,
+98, 103, 107, 161, 187, 196 and 197), so it left scalar fields out and, on
+all of these but 161 and 187, dropped a component of each vector field and
+read the rest with the wrong stride. On
+those grid sizes the files now differ from upstream's: each line holds the
+values the format promises. On every other grid size, powers of two
+included, the files are byte-identical to those of `main` before #61.
+
+## Results
+
+- Results differ from upstream's at roundoff level since #16: the engine sums
+  the same terms in a different order. On the upstream tests the largest
+  difference is 4.1e-13 of the field scale; on the benchmark cases it is
+  about 4e-12 after 20 000 steps
+  ([benchmarks.md](benchmarks.md#correctness-tolerances-and-measured-differences)).
+  Crack positions are the same, and the printed output of the upstream tests
+  is unchanged. The maintainers accept differences of this size (question 2).
+- Results do not depend on the number of threads, at any grid size
+  ([design/threading.md](design/threading.md#results-do-not-depend-on-the-thread-count)).
+  Upstream's did on grids whose sides are not powers of two, through FFTW's
+  threaded plans (bug 21 in [upstream-bugs.md](upstream-bugs.md#21-upstreams-results-depend-on-the-thread-count-on-small-grids)). `computeStress()` called by one thread of a
+  parallel region of the caller gives the stress of a call from serial code
+  (#41).
+- Results depend on the x86 instruction set at roundoff level. The sweep of
+  the convolutions is compiled for baseline x86-64 and for AVX2 with FMA, and
+  the library picks one at load time (#16, #27, #30); AVX-512 machines run the
+  AVX2 version. After 600 steps of a 256x64 case the two versions differ by up
+  to 1.1e-13 of the field scale. Continuing a paused run on a machine of the
+  other kind therefore gives other bits than an uninterrupted run; upstream
+  gave the same bits on every x86-64 machine (question 7).
+  `-DCRACKLET_SWEEP_VERSIONS=OFF` builds the baseline version only, and so do
+  ThreadSanitizer builds that CMake recognises (#23). GCC 11 builds have the
+  AVX2 version since #30. ARM results differ from x86 at roundoff level, as
+  upstream's do.
+- The FFTs of lines and small grids use upstream's plan. On planes of 2^16
+  points or more the blocked transforms (#18) give upstream's bits on most
+  grids and differ by at most 3e-16 of the largest value on wide grids with few
+  rows.
+- Since #16, every pull request kept the results of the `main` it started
+  from bit for bit, except where its entry below says otherwise.
+
+## Interface laws and user code
+
+- Threads. The point loops of `CohesiveLaw`, `CohesiveLawViscoelastic` and
+  `RateAndStateLaw` run on the OpenMP threads above size thresholds (#12,
+  #23; [design/threading.md](design/threading.md#thresholds)). Results,
+  warnings and error messages are those of the serial loop, with one
+  exception: if the Newton solver of `CohesiveLawViscoelastic` fails at points
+  handled by different threads in the same step, the diagnostic lines printed
+  before the error can belong to another failing point than with the serial
+  loop. They are printed one point at a time, never interleaved.
+- User code runs on one thread. A user subclass of `CohesiveLaw` or
+  `CohesiveLawViscoelastic`, a user formulation (a subclass of a built-in one
+  included) or a contact law of a user type (a subclass of `CoulombLaw` or
+  `RegularizedCoulombLaw` included) keeps the whole update on the calling
+  thread, so user code is never called from several threads at once (#12).
+- Formulations are called as upstream calls them: in index order, for every
+  point that has opened or is broken, before any velocity is updated.
+- Contact laws of a user type are called as upstream calls them (#40): after
+  the stuck velocities of every point are set, with the x index in the outer
+  loop and the z index in the inner loop. The built-in contact laws, which
+  read only their own point, are called in memory order (x fastest), on
+  threads above the threshold (#7, #12). One difference from upstream
+  remains: if a user contact law writes the velocities or the dynamic
+  stresses of a point not yet visited, the visit of that point computes its
+  stuck velocities again from its stresses, so a written velocity is lost and
+  a written stress is used. Upstream kept a written velocity in the
+  components where the point stayed stuck and ignored a written stress.
+  `src/contact_law.hh` and the comment above
+  `CohesiveLaw::updateInterfaceConditions` in `src/cohesive_law.cc` state what
+  each hook sees.
+- With `preventSurfaceOverlapping(nullptr)` a closed point has a shear
+  strength of zero, frictionless contact, which the maintainers confirmed is
+  intended (#7, question 1). Upstream left the value uninitialised.
+  `CohesiveLawViscoelastic` on the same path no longer dereferences a null
+  pointer.
+- `RateAndStateLaw::setV0` takes exactly two values, the x and z components
+  of `V_0`, as its Python documentation says, and sets them on every element
+  (#46). Upstream looped over three directions: every call read `v_0[2]` and
+  wrote one value past the end of `V_0`, and on a 3D grid the first element
+  of every row after the first got x = `v_0[2]`. The other elements get the
+  values they got before.
+
+## FFTW and the host program
+
+- `CrackProfile` sets up FFTW, not `DataRegister` (#15). `fftw_cleanup` runs
+  when the last profile with an FFT set-up releases it: through
+  `finalizeFFT`, an assignment or, since #49, its destructor. Destroying one
+  model no longer invalidates the plans of another; upstream called
+  `fftw_cleanup` in every model destructor (bug 19 in
+  [upstream-bugs.md](upstream-bugs.md#19-destroying-a-model-invalidates-the-fft-plans-of-every-other-model)). A host program that
+  keeps FFTW plans of its own still loses them when the last cRacklet profile
+  with FFTs goes, as with upstream, and since #49 that includes a standalone
+  `CrackProfile` that goes out of scope without `finalizeFFT`. `initFFT` on a
+  profile that already has a set-up replaces it without calling
+  `fftw_cleanup` (#49).
+- A copy of a `CrackProfile` gets no FFT set-up, a move takes it, and an
+  assignment releases the target's (#15). Upstream's implicit copy shared the
+  buffer and plans of the original.
+- The library no longer calls `fftw_init_threads` and no longer links
+  `libfftw3_omp` (#18). A host program that makes multi-threaded FFTW plans
+  of its own calls `fftw_init_threads` itself, as FFTW requires.
+- `initFFT` fixes the number of threads of the blocked transforms from
+  `omp_get_max_threads()` at that moment, so raising the thread count after
+  `SpectralModel::initModel` gives those transforms no more threads; a lower
+  count takes effect. Speed only.
+- After `computeStress()` the spectrum buffer of a stress profile, reachable
+  only through `getSpectrum()` (new in #6), holds a destroyed transform input.
+  `SpectralModel` no longer allocates upstream's private buffer `F_k`.
+
+## Inputs that now stop with an error
+
+Upstream accepted these with undefined behaviour, a crash or silently wrong
+results. The fork stops with a message through `cRacklet::error`, which, as
+in upstream, ends the process (question 28):
+
+| Input | Message | Since |
+|---|---|---|
+| `DataDumper::dump(name)` with a name no dumper writes to (upstream: segmentation fault) | `No dumper writing to <name>` | #9 |
+| A kernel cut-off that leaves a mode a history length of 0, or an unbounded one with an unknown number of time steps (upstream: division by zero, or an allocation of 2^32 entries per mode) | `The kernel cut-off time ... is too short for the mode with modal number ...` | #16 |
+| A quotient `time_cut/(dx*modal_number)` that is NaN, infinite or negative, or of 2^32 or more with an unknown number of time steps (upstream: undefined conversion) | `The kernel cut-off time ... gives ... time steps of history ...`, `... keeps more time steps of history than ...` | #43 |
+| A history that needs a kernel beyond the last sample of its kernel file, for the built-in `KernelFunctor` (upstream: read past the samples) | `The kernel cut-off time is longer than the kernel file ... covers` | #44 |
+| A restart file of the wrong size, or one that cannot be written | see "Restart and output files" | #16, #44 |
+| `RateAndStateLaw::setV0` with other than two values (upstream: out-of-bounds read or write) | `setV0 takes the two shear components (x, z) of the steady-state velocity, but got a vector of size N` | #46 |
+| `CrackProfile::stridedFFT` or `backwardFFT()` before `initFFT` | `CrackProfile::... called before initFFT(...)` | #6, #18 |
+| A vector shorter than what the setter reads, given to `SpectralModel::setLoadingShape` (after `initModel`), `setLoadingFromVector`, `perturbLoadingFromVector`, `setDisplacements`, `setVelocities`, `RateAndStateLaw::setVelocityPredictor` or `perturbState(std::vector<Real>)`, from C++ or Python (upstream: read past the end of the vector). A longer vector is accepted as before. | `<Class>::<setter> needs a vector of at least N values (...), but got a vector of size M` | #61 |
+
+With the shipped kernel files (last sample at tau = 100) the kernel check
+affects only runs with a cut-off time above 100 whose number of time steps
+does not keep every history inside the file; a cut-off of 100 or less is
+never affected, and user subclasses of `KernelFunctor` are not checked. The
+legacy paths `ConvolutionManager::loadKernel(std::string)` and
+`SpectralConvolutionManager::loadKernel` are still public and still
+unchecked; `SpectralModel` no longer uses them.
+
+## Other upstream bugs the fork fixes
+
+Each changes behaviour only where the bug did. [upstream-bugs.md](upstream-bugs.md)
+lists every upstream bug found, fixed or not, with the commit of each fix.
+
+| Where | Upstream | Fork | Since |
+|---|---|---|---|
+| `DataRegister::getCrackTipPosition`, `getCohesiveTipPosition` with every point up to `x_end = nx` broken or cohesive | read the first point of the next row, or past the end of the array on the last row | stop at `x_end`; the returned positions are unchanged | #44 |
+| Destroying a `SpectralModel` on which `initModel` was never called | crash, from C++ and from Python (`m = cracklet.SpectralModel(); del m`) | destroyed cleanly | #41 |
+| A model with two materials whose bottom Poisson ratio prints fewer digits than the top one (top 0.35, bottom 0.05) | asked for the bottom kernel files of a wrong ratio (`nu_.55_h11b.dat`) and stopped | reads the files of its own ratio (`nu_.5_h11b.dat`); every other model reads the same files in the same order with the same output | #50 |
+| `CohesiveLawViscoelastic::initPowerLawFormulation` | a `memcpy` of `lim_velocity` onto itself, undefined behaviour without effect | removed | #32 |
+| `spectral_convolution_manager.hh` included twice | compile error | include guard | #32 |
+| A points dumper on 49, 98, 103, 107, 161, 187, 196 or 197 points (below 200) | left scalar fields out and, on all but 161 and 187, a component of vector fields | writes every value; other grid sizes unchanged | #61 |
+| Python `CrackProfile.__call__(i)` with `i` outside `[0, size)` | read outside the profile | `IndexError` | #61 |
+| Build system | see "Build system" | | #3, #5, #42, #61 |
 
 ## Upstream tests and examples
 
@@ -293,13 +594,17 @@ thread does which work, or how memory is backed.
 
 | Variable | Read since | Effect |
 |---|---|---|
-| `OMP_WAIT_POLICY` | #23 | `passive` tells the library that idle OpenMP threads sleep; a team of four threads or more then needs 512 interface points per thread before a cohesive or model point loop uses threads, and 64 elements per thread for the rate and state law. Anything else, or nothing, gives the rule for spinning threads. |
+| `OMP_WAIT_POLICY` | #23 | `passive` tells the library that idle OpenMP threads sleep. On a team of four threads or more, the point loops of `SpectralModel` and `CohesiveLaw` and the transforms of the two sides then need 512 interface points per thread before they use threads, and the rate and state law 64 elements per thread; `CohesiveLawViscoelastic` has no per-thread minimum ([design/threading.md](design/threading.md#thresholds)). Anything else, or nothing, gives the rule for spinning threads. |
 | `GOMP_SPINCOUNT` | #23 | `0` means the same as `OMP_WAIT_POLICY=passive` (GCC's runtime). An empty value makes libgomp print a warning; unset the variable instead. |
 | `KMP_BLOCKTIME` | #23 | `0` (also `0ms`, `0us`, `0s`) means the same (LLVM's runtime). |
-| `CRACKLET_HUGE_PAGES` | #30 | `0` stops the engine from advising the kernel to back its arrays with transparent huge pages. Any other value, or none, keeps the hint. Read once, when the first engine is built. Turn it off for short runs on machines whose memory is fragmented, where the hint made set-up take 13 to 16 s longer; leave it on for long runs ([design/convolution-engine.md](design/convolution-engine.md#known-limits)). |
+| `CRACKLET_HUGE_PAGES` | #30 | `0` stops the engine from advising the kernel to back its arrays with transparent huge pages. Any other value, or none, keeps the hint. Read once, when the first engine is built. Turn it off for short runs on machines whose memory is fragmented, where the hint made set-up take more than ten seconds longer; leave it on for long runs ([design/convolution-engine.md](design/convolution-engine.md#known-limits)). |
 
-The three OpenMP variables are read once, at the first point loop that needs
-them, with case and surrounding blanks ignored (details under #23 below).
+The three OpenMP variables are read once, with case and surrounding blanks
+ignored, at the first point loop that needs them: a loop on a team of four
+threads or more, on an interface at or above the base threshold of its loop.
+That can be before the first time step (the jump fields at initialisation, a
+load setter), or never on a small model. A variable changed after that read is
+not seen ([design/threading.md](design/threading.md#idle-threads-that-sleep)).
 
 Settings the library does not read but that matter on many-core nodes, from
 measurements on a 96-core single-socket server with four NUMA nodes
@@ -311,23 +616,25 @@ measurements on a 96-core single-socket server with four NUMA nodes
   because every barrier waits for the slowest thread. GCC's runtime does not bind
   threads by default, and SLURM confines a job to its cores without ordering the
   threads within them.
-- `numactl --interleave=all` (or the list of the threads' NUMA nodes) gained 12%
-  at 32 threads and 14% at 64 on that server. On a two-socket node it may help less
-  or lose; compare one run with it and one without on each kind of machine.
-  `benchmarks/cluster/bench_node.sh` does that comparison.
+- `numactl --interleave=all` (or the list of the threads' NUMA nodes) gained
+  about an eighth at 32 and 64 threads on that server. On a two-socket node it
+  may help less or lose; compare one run with it and one without on each kind
+  of machine. `benchmarks/cluster/bench_node.sh` does that comparison.
 
-Build options that change which code runs: `CRACKLET_OPTIMIZE_FOR_HOST_CPU`
-(#15, default off, adds `-march=native` and changes results at roundoff level)
-and `CRACKLET_SWEEP_VERSIONS` (default on: configure probes, #16 and #30,
-choose the instruction-set versions of the sweep; off gives the baseline sweep
-on every machine).
+The build options that change which code runs, `CRACKLET_OPTIMIZE_FOR_HOST_CPU`
+and `CRACKLET_SWEEP_VERSIONS`, are described under "Build system".
 
 ## Observable differences, by pull request
 
-Every difference we found between upstream and `main`. Each was checked in
-the code, and where possible by running it.
+The history: every difference we found between upstream and `main`, under
+the pull request that introduced it, as written when it merged. A later
+entry can change an earlier one; the topic sections above give the current
+behaviour. Each entry was checked in the code, and where possible by running
+it.
 
-#2 CI. Adds `.github/workflows/ci.yml`. No effect on the library.
+#2 CI. Adds `.github/workflows/ci.yml`. No effect on the library. The unit
+tests link `stdc++fs` only for GCC older than 9, so they link with Apple clang
+and recent GCC.
 
 #3 Release info. `get_release_info.sh` escapes double quotes in commit
 messages. Upstream fails to build a checkout whose last commit message
@@ -350,8 +657,6 @@ code path on `main` yet. No observable effect apart from the new symbols.
   upstream only compared stdout. Tests without a reference output now run and
   must exit with 0 (`test_rate_and_state_refinement` had never run before).
 - The Python test scripts exit with the status of pytest.
-- `tests/unit` links `stdc++fs` only for GCC older than 9, so the unit tests
-  link with Apple clang and recent GCC.
 
 #6 Spatial fields.
 - New `CrackProfile::backwardFFT()` and `CrackProfile::getSpectrum()`.
@@ -377,12 +682,12 @@ code path on `main` yet. No observable effect apart from the new symbols.
 - `CohesiveLawViscoelastic` with overlap prevention and no contact law used to
   dereference a null pointer; it now behaves like `CohesiveLaw` (strength
   zero).
-- In 3D, `computeVelocities` visits the interface points in memory order
-  (x fastest) instead of z fastest. The contact law is called in this order,
-  so a user `ContactLaw` that keeps state not indexed by the point number
-  would see its calls in a different order. `contact_law.hh` now documents
-  that the order is unspecified. `RegularizedCoulombLaw` stores its history
-  per point and is unaffected.
+- In 3D, `computeVelocities` visited the interface points in memory order
+  (x fastest) instead of z fastest, and called the contact law in this
+  order; `contact_law.hh` said that the order is unspecified. Since #40 this
+  holds only for the built-in contact laws, which read only their own point
+  (`RegularizedCoulombLaw` stores its history per point): a contact law of a
+  user type is called in upstream's order again (see #40).
 - New virtual `CohesiveFormulation::updateInterfaceStrength` and the
   `CohesiveFields` struct (see the API section).
 - `RateAndStateLaw`: when a time step is retried with a finer internal step,
@@ -552,10 +857,13 @@ still 27% below upstream).
   surrounding blanks ignored: `OMP_WAIT_POLICY=passive`, `GOMP_SPINCOUNT=0`
   (GCC's runtime), or `KMP_BLOCKTIME=0`, also written `0ms`, `0us` or `0s`
   (LLVM's runtime). It was then the only setting the library reads from the
-  environment for its own decisions (#30 adds `CRACKLET_HUGE_PAGES`). It changes which thread computes which
-  point, so it changes the speed, never the results.
+  environment for its own decisions (#30 adds `CRACKLET_HUGE_PAGES`). It
+  changes which thread computes which point, so it changes the speed, never
+  the results.
 - Not detected: a program that calls `kmp_set_blocktime()`, a variable
-  changed after the first time step, the shorter spinning of GCC's runtime
+  changed after the library read it (at the first point loop on four or more
+  threads at or above its base threshold, which can come before the first
+  time step, or never on a small model), the shorter spinning of GCC's runtime
   when there are more threads than CPUs, and threads that fall asleep after
   spinning for a while because a program leaves long gaps between time
   steps. Such runs get the rule for spinning threads, which costs speed only.
@@ -563,30 +871,12 @@ still 27% below upstream).
   starts: `passive` gives the rule for sleeping threads, anything else (or
   nothing) the rule for spinning ones. The variable changes the OpenMP
   runtime's behaviour as well, which is what the rule follows.
-- The measurement behind the per-thread minimum, on 16 threads, 16-core AMD
-  EPYC Milan, GCC 13.3. The PR's author, 3D asperity case at 128x32 (4096
-  points), median of five runs, per-step median and whole time loop, with
-  the minimum / without it: with sleeping threads 0.76 / 1.04 ms per step
-  over 400 steps and 0.85 / 1.04 ms over 2000 steps, whole loop 2.09 / 2.36 s
-  over 2000 steps; with spinning threads the minimum does not apply and both
-  give 0.29 ms per step. The reviewer's spot check, solve time in s, the rule
-  as it is / the other choice: `asperity_3d` 128x32 with spinning threads
-  1.20 against 1.76 with the minimum forced, with sleeping threads 3.13
-  against 3.32 with the minimum skipped; `rate_state_2d` 1.35 against 1.62
-  with spinning threads, 2.62 against 5.21 with sleeping threads.
-- The two measurements of the minimum with sleeping threads agree once the
-  run length is taken into account. Skipping the minimum adds 0.2 to 0.3 ms
-  to every step: all the threads are woken in four more regions (stage
-  timers: +0.08 ms in the displacement update, +0.13 ms in the law with the
-  velocity jumps, +0.09 ms in the end-of-step jump fields). The block sweep of the convolution engine every 16
-  steps grows with the histories and makes longer runs slower per step on
-  average, so the same extra cost weighs less: the median step of a short
-  run goes from 0.76 to 1.04 ms (+37%), a 2000-step loop from 2.09 to 2.36 s
-  (+13%), and the reviewer's longer solve from 3.13 to 3.32 s (+6%). The
-  numbers above are the ones to use. An earlier figure from the PR,
-  1.13 against 0.77 ms per step, came from an intermediate build that also
-  ran the energy integrators in the jump-field region (one more barrier,
-  removed before the PR was finished) and should not be used.
+- With sleeping threads on 16 threads, skipping the per-thread minimum made
+  every step of the 4096-point asperity case about a quarter of a millisecond
+  slower, because all the threads are woken in four more regions; the
+  measurements, and an earlier figure from the pull request that should not
+  be used, are in
+  [design/threading.md](design/threading.md#measured-per-thread-minimum).
 - Not installed: `point_threads_internal.hh` with the decision and the block
   split (`cRacklet::internal`). The protected `InterfaceLaw::useThreadsFor`
   and `getPointBlockOfThisThread`, and the constants `min_points_for_threads`
@@ -633,25 +923,227 @@ of each build.
 `test_constant_speed_writing_space_ctrl` share a ctest `RESOURCE_LOCK`,
 because both write and read `./test_time_loading_file.txt`.
 
-#26 and #28 Benchmarks only (`benchmarks/`). No effect on the library.
+#32 Readability and two upstream one-liners. Results, output files and the
+API are unchanged.
+- `CohesiveLawViscoelastic::initPowerLawFormulation` no longer copies
+  `lim_velocity` onto itself with `memcpy`, which did nothing and is
+  undefined behaviour for overlapping ranges.
+- `spectral_convolution_manager.hh` has an include guard
+  (`__SPECTRAL_CONVOLUTION_MANAGER__`), so including it twice compiles.
+- `interface_law.hh` no longer includes `<limits>` and `<omp.h>` itself; the
+  headers it includes first bring both, and the file is again upstream's.
 
-Pull requests #11, #13, #14, #21, #22 and #25 changed tests, tools, CI or
-documentation only, and #20 was closed without merging.
+#35 Engine readability. The compiler sees the same sweep, and results,
+restart files and output files are bitwise those of `main`. The error for a
+convolution restart file that cannot be opened names the file.
+
+#37 Threading rule documented. The protected static
+`CohesiveLawViscoelastic::viscoelastic_point_threshold` of #23 (never in
+upstream) is a constant in `cohesive_law_viscoelastic.cc`, where
+`pointLoopThreshold()` is now defined; the call was already virtual. Results
+are bitwise those of `main`.
+
+#39 Option `CRACKLET_SWEEP_VERSIONS`, default `ON`. `OFF` skips the compile
+probes and builds the baseline sweep only, as setting the probe results
+`CRACKLET_HAVE_TARGET_CLONES=OFF` and `CRACKLET_HAVE_SWEEP_AVX2_FMA=OFF` did
+before (that still works). The detection moved into
+`cmake/cRackletSweepVersions.cmake`, with the same cache variables, messages
+and flags.
+
+#40 User contact laws see this step's velocities. With a contact law whose
+exact type is not `CoulombLaw` or `RegularizedCoulombLaw` (a class derived
+from one of them included), `CohesiveLaw` and `CohesiveLawViscoelastic` again
+set the stuck velocities of every point before the first call of the contact
+law, and call it with the x index in the outer loop and the z index in the
+inner loop, as upstream did. From #7 to #40 such a contact law read the
+previous step's velocities at the points not visited yet, and in 3D was
+called in memory order. One difference from upstream remains: if a contact
+law writes the velocities or the dynamic stresses of a point not yet
+visited, the visit of that point computes its stuck velocities again from its
+stresses, so a written velocity is lost and a written stress is used.
+`contact_law.hh` documents the order and what a user contact law sees,
+including the calls from `initInterfaceConditions` and from the first step,
+both with step number 0. Results with no contact law or a built-in one are
+unchanged, bit for bit.
+
+#41 Two fixes in `SpectralModel`.
+- `computeStress()` called by one thread of a parallel region of the caller
+  (inside `omp single`, say) gives the stress of a call from serial code.
+  From #19 to #41 it wrote only that thread's share of the traction spectrum
+  on grids of fewer than 2000 modes, or when the calling thread allowed one
+  thread to the regions it opens, and every stress value was wrong. Upstream
+  computes the whole spectrum there. Calls from serial code, as in the
+  repository's programs and the Python module, give the same bits as before.
+- A model on which `initModel` was never called (default-constructed, or
+  constructed with its parameters only) can be destroyed. Upstream crashes
+  there, from C++ and from Python (`m = cracklet.SpectralModel(); del m`).
+
+#42 Build system (details under "Build system" above). A plain `cmake ..`
+without a build type builds Release, where upstream's default build had no
+optimisation flags, so results differ from such a build at roundoff level.
+Release flags given in `CMAKE_CXX_FLAGS_RELEASE` are honoured, with
+`-fno-math-errno` appended unless they contain `-fmath-errno`; a
+`-fmath-errno` given through `CXXFLAGS` or `CMAKE_CXX_FLAGS` is still
+overridden, as before. A parent project that adds cRacklet with
+`add_subdirectory` keeps its own flags. The URL in `Simulation_Summary.cra`
+has no user name or password, and the commit shown is the current one, also
+after rebuilds; outside a git checkout of cRacklet the block says so and holds
+no git information. GoogleTest comes from an installed package or from its
+release archive. The CMake minimum is 3.11, and 3.18 with the unit tests.
+`-DFORCE_COLORED_OUTPUT=ON` configures. For users of a private fork: still
+compiled into the library and written to every output folder are the remote
+URL's host and path, the name and email of the author and committer of the
+last commit (and of the last commit of `origin/master` in a clone that has
+it), with hash, dates and message, and `git status -uno` (branch name and the
+names of modified files). The full working-tree diff is compiled into the
+library binary (into every executable with `BUILD_SHARED_LIBS=OFF`) but not
+written to output files.
+
+#43 History lengths of very long cuts. `ModalConvolutionEngine::historyLengths`
+bounds the length by the number of time steps before converting it to
+`UInt`. Results, restart files and output files are bitwise those of `main`.
+- A quotient `time_cut/(dx*modal_number)` of 2^32 or more gives the number of
+  time steps, or stops with an error message when the number of time steps is
+  unknown. Upstream's conversion was undefined behaviour there.
+- A quotient that is NaN, infinite or negative stops with an error message.
+  Upstream's conversion was undefined behaviour for NaN, infinity and -1 or
+  less; a quotient between -1 and 0 acted as a cut shorter than one step.
+- Every other input gives upstream's history lengths.
+
+#44 Kernel file bound, tip search, field restart files. Fixes of three
+upstream defects. Results, restart files and output files are bitwise those
+of `main`.
+- A model whose convolution history needs the kernel beyond the last sample
+  of a kernel file stops at set-up with "The kernel cut-off time is longer
+  than the kernel file ... covers". The message gives the largest cut-off the
+  file allows and says that a smaller number of time steps also works.
+  Upstream read past the end of the samples without a message. With the
+  shipped files (last sample at tau = 100) this affects runs with a cut-off
+  time above 100 whose number of time steps does not keep every history
+  inside the file; a run with an unknown number of steps (0) counts as long.
+  A cut-off of 100 or less is never affected, and user subclasses of
+  `KernelFunctor` are not checked. The legacy paths
+  `ConvolutionManager::loadKernel(std::string)` and
+  `SpectralConvolutionManager::loadKernel` are still public and still
+  unchecked; `SpectralModel` no longer uses them.
+- `ConvolutionManager::KernelFunctor` gains the public methods `coversTau`,
+  `getLastSampleTau` and `getFileName` and a `std::string` member. It and
+  `ConvolutionManager::H_33`, which derives from it, grow from 40 to 72 bytes
+  (x86-64, GCC 13.3). The library exports three new symbols: `coversTau`,
+  `getLastSampleTau` and the private `PreintegratedKernels::checkFileCoversRows`.
+- `DataRegister::getCrackTipPosition` and `getCohesiveTipPosition` no longer
+  read the point after `x_end`. Upstream read past the row, and on the last
+  row past the array, when the whole row up to `x_end = nx` was broken or
+  cohesive. The returned positions are unchanged.
+- `DataRegister::restartData` stops with "Writing the restart file ...
+  failed" when writing a restart file fails or the file cannot be created,
+  and with "The restart file ... is shorter than this model expects" when a
+  file is too short. Upstream left a truncated file, or none, without a
+  message, and kept the old values of the rest of a field read from a short
+  file. This covers the displacement, velocity, load, strength, state, `V_0`,
+  `sigma_np1` and contact history files, not `restart_computers.cra`. Files
+  written and files read are unchanged, and a longer file is still accepted.
+
+#46 Rate and state fixes (upstream bugs).
+- `RateAndStateLaw::setV0` takes exactly two values, the x and z
+  components of `V_0`, as its Python documentation says, and sets them on
+  every element. Upstream looped over three directions: every call read
+  `v_0[2]` and wrote one value past the end of `V_0`, and on a 3D grid the
+  first element of every row after the first got x = `v_0[2]`. The other
+  elements get the values they got before. An argument of any other length
+  now stops with an error; upstream accepted it.
+- Restarting a rate and state model from 2D into 3D (`restartModel(true)`)
+  gives every 3D row the `V_0` of the 2D model. Upstream gave every row the
+  first half of the 2D row twice, so each element in the second half of a
+  row took the `V_0` of the element half a row before it; a uniform `V_0`
+  came out right. The restart files are unchanged, and restarts between
+  models of the same dimension behave as before.
+
+#47 and #48 Benchmark harness only (`benchmarks/`). No effect on the library.
+`run.py --resume` keeps failed runs on record and refuses a resume with
+another tier or another `libcRacklet`. `run.py` records the SHA-256 of the
+`libcRacklet` the cases loaded and the `CRACKLET_*` variables. `compare.py`
+now refuses (exit 2) a result set whose cases loaded a `libcRacklet` other
+than their build's through `LD_LIBRARY_PATH` or `LD_PRELOAD`, fails a dump
+when any run of it failed (also when a rerun succeeded), reports a field file
+of the wrong size or an unreadable observable file as a failure instead of
+stopping with a traceback, and exits 2 when `results.json` is missing. It
+notes, without refusing, differing `CRACKLET_*` variables and two sets that
+loaded the same library. A thread count given twice to `run.py` runs once
+(#48).
+
+#49 Dumper and FFT set-up fixes.
+- A `PointsDumper` whose last field has no values (a jump field before the
+  first computation of the jumps) no longer forms an address one past its
+  staged values. Builds with standard library bounds checks
+  (`_GLIBCXX_ASSERTIONS`, `_LIBCPP_HARDENING_MODE`) stopped there. The files
+  written are unchanged.
+- The destructor of `CrackProfile` releases the FFT set-up, as `finalizeFFT`
+  does. A profile set up with `initFFT` and destroyed without `finalizeFFT`
+  leaked its buffer and plans, and `fftw_cleanup` never ran again in that
+  process. Calling `finalizeFFT` before destruction still works, and so does
+  calling it twice.
+- Destroying the last profile that has an FFT set-up now calls
+  `fftw_cleanup`, as `finalizeFFT` does; before, a profile destroyed without
+  `finalizeFFT` left FFTW untouched. A host program that keeps FFTW plans of
+  its own and lets a standalone `CrackProfile` with FFTs go out of scope
+  loses those plans.
+- `initFFT` on a profile that already has an FFT set-up releases the old one
+  without calling `fftw_cleanup`, also when it is the only live set-up. From
+  #15 to #49 it ran `fftw_cleanup` in that case, which left the host program's
+  own FFTW plans undefined; upstream's `initFFT` never called it.
+- Documented, unchanged: `initFFT` fixes the number of threads of the
+  transforms from `omp_get_max_threads()` at that moment. Raising the number
+  of threads after `SpectralModel::initModel` does not give the FFTs of planes
+  of 2^16 points or more more threads. Results are unchanged.
+
+#50 SpectralModel readability. Results, restart files and output files are
+bitwise those of `main`. One change of behaviour: the bottom side of a model
+with two materials reads the kernel files of its own Poisson ratio also when
+that ratio prints fewer digits than the top one. Before, top 0.35 and bottom
+0.05 asked for `nu_.55_h11b.dat` instead of `nu_.5_h11b.dat`, and the run
+stopped at the missing file or at the check of nu. Such a run now starts;
+every other model reads the same files, in the same order, with the same
+output. Upstream has the same bug. The private
+`SpectralModel::initConvolutionManagers(bool)`, an exported symbol, is now
+`SpectralModel::initConvolutionEngines(bool)`; no user code can call it.
+
+#52 Rate and state law readability. Results, restart files and output files
+are bitwise those of `main`, and the error messages are unchanged word for
+word. The protected statics `element_loop_threshold`,
+`min_elements_for_threads` and `min_elements_for_small_teams` of #23 (never
+in upstream) are constants in `rate_and_state_law.cc`.
+
+#61 Four upstream bug fixes. Results, restart files and the output of every
+test and benchmark case are bitwise those of `main`. A points dumper on some
+grid sizes (49, 98, 103, 107, 161, 187, 196 and 197 below 200 points) writes
+the values upstream dropped; on every other grid size its files are
+unchanged. The setters `SpectralModel::setLoadingShape`,
+`setLoadingFromVector`, `perturbLoadingFromVector`, `setDisplacements`,
+`setVelocities`, `RateAndStateLaw::setVelocityPredictor` and
+`perturbState(std::vector<Real>)` stop with a message when their vector is
+too short, from C++ and from Python; a vector of the right size or longer
+sets the same values as before, and `setLoadingShape` takes any size before
+`initModel`. Python `CrackProfile.__call__` raises `IndexError` for an index
+outside the profile, negative ones included. The Python interface configures
+with CMake 4 when pybind11 has to be downloaded.
+
+#55 Viscoelastic law readability. Results unchanged. The diagnostics that
+`CohesiveLawViscoelastic` prints to standard output before a failed Newton
+solve stops the program no longer include the line `Error s : 1`, a value
+that was never updated.
+
+#26, #28 and #45 Benchmarks only (`benchmarks/`). No effect on the library.
+
+Pull requests #11, #13, #14, #21, #22, #25, #31, #33, #34, #36, #38, #51 and
+#54 changed tests, tools, CI or documentation only, and #20 was closed without
+merging.
+
+#53 (rate and state law, open when this page was last revised): entry to come.
 
 ## Upstream issues found on the way
 
-They behave the same in upstream and in the fork.
-
-- `DataDumper::initPointsDumper(filename, points, format)` and
-  `initPointsDumper(filename, start, end, nb_points, format)` ignore `format`
-  and always write text.
-- A NumPy view of a jump field taken before the first time step crashes.
-- From an install tree, `add_cracklet_simulation(... NU_TOP ...)` fails: the
-  kernel files are not installed and `KERNELS_DIR` is not set.
-- `single_asp_3d.cc` uses an undeclared variable in its OpenMP blocks (fixed
-  in the fork, see above).
-- `mode_III_rate_and_state` and `mode_II_rate_and_state` read `input_PMMA.dat`
-  by default, which is not in the repository (question 4 in
-  [questions-for-maintainers.md](questions-for-maintainers.md)).
-- `examples/python/002-bimaterial/bimaterial.py` passes a NumPy integer array
-  to `initPointsDumper`, which the binding does not accept.
+[upstream-bugs.md](upstream-bugs.md) lists every upstream bug found while
+building the fork, fixed or not, with what the fork does about each and the
+commit of each fix. The questions they raise for the maintainers, and the other
+open questions, are in [questions-for-maintainers.md](questions-for-maintainers.md).

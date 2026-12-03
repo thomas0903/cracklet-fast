@@ -287,14 +287,14 @@ jobs:
       SAN_FLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
       # The checks of GCC's standard library (an index within its container, a
       # valid iterator). They abort where the sanitizers see nothing wrong,
-      # for example on v[v.size()] used only to take an address. A unit test
-      # that aborts fails; an upstream test program that aborts fails because
-      # its output stops short of the reference.
+      # for example on v[v.size()] used only to take an address. A test that
+      # aborts fails: the unit tests directly, the upstream test programs
+      # through their driver cmake/diff.sh, which checks the exit status.
       LIBSTDCXX_CHECKS: -D_GLIBCXX_ASSERTIONS
-      # Reports go to files under san/ instead of stderr. The test driver
-      # cmake/diff.sh compares stdout with a reference and ignores both the
-      # exit status and stderr of the test program, so a report that does not
-      # change stdout would pass unnoticed. The last step prints the reports
+      # Reports go to files under san/ instead of stderr. A report does not
+      # always fail its test: UBSan carries on after one and the program
+      # still exits with status 0 and the expected output, which is all the
+      # test driver cmake/diff.sh checks. The last step prints the reports
       # and fails the job if there are any.
       ASAN_OPTIONS: log_path=${{ github.workspace }}/san/asan:detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1
       UBSAN_OPTIONS: log_path=${{ github.workspace }}/san/ubsan:print_stacktrace=1

@@ -238,7 +238,7 @@ The fork's results against these baselines are in [../docs/benchmarks.md](../doc
 
 ## Upstream behaviour found while building the cases
 
-These came up in upstream 64520a3 while porting its programs. Each item says whether this fork changed it.
+These came up in upstream 64520a3 while porting its programs. Each item says whether this fork changed it; the bugs among them are also in [../docs/upstream-bugs.md](../docs/upstream-bugs.md).
 
 - `examples/007_rough_surfaces/onset_of_sliding.cc` increments `t` in the `for` header and again at the end of the loop body, so it runs half of the requested steps. Its progress printout computes `t % (UInt)(0.01 * nb_time_steps)`, a division by zero below 100 steps. `createSineLoading` assumes a square grid. The fork leaves the example as it is.
 - `examples/003_3d_asperity/single_asp_3d.cc` assigns `max_num_threads` inside `#if defined(_OPENMP)`, but nothing declares it. Upstream compiled the examples without `-fopenmp`, so the block compiled away and the 2D phase never ran on one thread as intended. The fork passes the OpenMP flags to every target that links the library, so the unchanged upstream file no longer compiles in an OpenMP build; the fork's copy declares the variable, and its 2D phase now runs on one thread (see "The source incompatibility" in `docs/compatibility.md`).

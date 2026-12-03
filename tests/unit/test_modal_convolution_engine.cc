@@ -652,6 +652,54 @@ TEST(ModalConvolutionEngine, RestartFilesCompatibleWithLegacy) {
 }
 
 /* -------------------------------------------------------------------------- */
+// Restart files are written and read in batches of rings: with rings that
+// fill several batches per component, and one ring longer than a batch, the
+// file is still the legacy manager's, byte for byte, a restart from it
+// continues bitwise, and a file one value short is rejected.
+TEST(ModalConvolutionEngine, RestartFilesInSeveralBatches) {
+  RestartDirectory directory("engine_restart_batches");
+  ModeSet modes;
+  for (UInt i = 0; i < 300; ++i)
+    modes.add(250 + i, 0.01 * i);
+  modes.add(70000, 0.3); // 140000 values per component, more than one batch
+  modes.add(B + 1, 1.2);
+  modes.finish();
+  const UInt pause = 2 * B + 5;
+  std::mt19937_64 generator(13);
+  std::vector<std::vector<Real>> spectra;
+  for (UInt p = 0; p < pause + 2 * B + 1; ++p)
+    spectra.push_back(randomSpectrum(generator, modes.size()));
+
+  Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  auto legacy = makeLegacy(modes);
+  for (UInt p = 0; p < pause; ++p) {
+    reference.push(spectra[p].data());
+    legacy->storeFields(spectra[p].data());
+  }
+  legacy->restart(0, true);
+  reference.writeRestart(directory.legacyFile(1));
+  ASSERT_EQ(fileBytes(directory.legacyFile(0)), fileBytes(directory.legacyFile(1)));
+
+  Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  EXPECT_EQ(restarted.readRestart(directory.legacyFile(0)), pause);
+  EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference)));
+  for (UInt p = pause; p < spectra.size(); ++p) {
+    reference.push(spectra[p].data());
+    restarted.push(spectra[p].data());
+    ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference))) << "push " << p + 1;
+  }
+
+  // The same file without its last value and the step count
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  std::vector<char> bytes = fileBytes(directory.legacyFile(0));
+  bytes.resize(bytes.size() - sizeof(UInt) - sizeof(Real));
+  const std::string short_file = directory.legacyFile(2);
+  std::ofstream(short_file, std::ios::binary).write(bytes.data(), bytes.size());
+  Engine from_short_file(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  EXPECT_DEATH(from_short_file.readRestart(short_file), "shorter than this model expects");
+}
+
+/* -------------------------------------------------------------------------- */
 // A file of a 2D model loads into a 3D model as in SpectralConvolutionManager::restart:
 // the 2D modes are the first modes of the 3D model, scaled by nz.
 TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
