@@ -1,8 +1,8 @@
 /**
  * @file   modal_convolution_engine.hh
  *
- * @brief  Pre-integrated kernels of every mode, shared by the modes that have
- *         the same ones
+ * @brief  Pre-integrated kernels, and the history convolutions of one half-space
+ *         computed block-wise in time
  *
  * @section LICENSE
  *
@@ -33,6 +33,7 @@
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "convolution_manager.hh"
+#include <complex>
 #include <memory>
 #include <vector>
 /* -------------------------------------------------------------------------- */
@@ -143,6 +144,182 @@ inline const Real * PreintegratedKernels::row(UInt kernel_id, UInt mode) const {
 
   const DistinctRow & distinct_row = distinct_rows[row_of_mode[mode]];
   return table + distinct_row.offset + kernel_id * distinct_row.stride;
+}
+
+/* -------------------------------------------------------------------------- */
+/* History convolutions of one half-space. For a Fourier mode with history
+ * length N (mod_cut in SpectralConvolutionManager), after p pushes of samples
+ * U^1 ... U^p, each convolution is, as in ConvolutionManager::convolute,
+ *
+ *   y_p = sum_{i=0}^{min(p,N)-1} K[i] * U^{p-i}                          (1)
+ *
+ * The in-plane displacement is taken along and across the wavevector,
+ * uL = c*u1 + s*u3 and uT = -s*u1 + c*u3 with c = k/q and s = m/q, so that the
+ * traction needs five convolutions (H11*uL, H12*uL, H12*u2, H22*u2, H33*uT)
+ * instead of eight. The history stays Cartesian, as in the restart files of
+ * SpectralConvolutionManager::restart.
+ *
+ * Time is cut into blocks of B = block_length pushes. In the block that starts
+ * after p0 pushes, lane r holds the partial sums of output y_{p0+1+r}, and (1)
+ * splits at the block start:
+ *
+ *   y_{p0+1+r} = sum_{back} K[r+1+back] U^{p0-back} + sum_{h<=r} K[r-h] U^{p0+1+h}
+ *
+ * The block sweep adds the first part to all B lanes at the first push of the
+ * block, in one pass over the history: the history is read once per B steps
+ * instead of eight times per step. Lane completion adds the second part to
+ * lane h at push p0+1+h. Only lags up to N-1 are summed. These are the terms
+ * of (1) in another order, so results differ from ConvolutionManager::convolute
+ * at roundoff level.
+ *
+ * Each mode is processed by one
+ * thread, so results do not depend on the thread count.
+ */
+class ModalConvolutionEngine {
+
+public:
+  // Kernel ids, in the order SpectralModel loads them
+  enum Kernel { _h11 = 0, _h22 = 1, _h12 = 2, _h33 = 3 };
+  static constexpr UInt nb_kernels = 4;
+  // The five convolutions of a mode
+  enum Convolution { _h11_uL = 0, _h12_uL = 1, _h12_u2 = 2, _h22_u2 = 3, _h33_uT = 4 };
+  static constexpr UInt nb_convolutions = 5;
+  // Number of pushes per block (B)
+  static constexpr UInt block_length = 16;
+  // Lags the sweep reads at once, so that a tile stays in cache across its three passes
+  static constexpr UInt lag_tile = 256;
+  // A history entry: one sample (u1, u2, u3), real and imaginary parts
+  static constexpr UInt entry_size = 6;
+  // Below this amount of work (roughly in multiply-adds) a phase runs
+  // serially. The library reads it but never sets it.
+  static Idx parallel_work_threshold;
+
+  /* ------------------------------------------------------------------------ */
+  /* Constructors/Destructors                                                 */
+  /* ------------------------------------------------------------------------ */
+public:
+  // kernels: the rows of every mode (may be shared with another engine);
+  // history_lengths: N of each mode; cos_angle, sin_angle: c and s of each mode
+  ModalConvolutionEngine(std::shared_ptr<PreintegratedKernels> kernels,
+                         const std::vector<UInt> & history_lengths,
+                         const std::vector<Real> & cos_angle,
+                         const std::vector<Real> & sin_angle);
+
+  ModalConvolutionEngine(const ModalConvolutionEngine &) = delete;
+  ModalConvolutionEngine & operator=(const ModalConvolutionEngine &) = delete;
+
+  /* ------------------------------------------------------------------------ */
+  /* Methods                                                                  */
+  /* ------------------------------------------------------------------------ */
+public:
+  // History length of each mode, as SpectralConvolutionManager::init computes it, with
+  // nb_time_steps = 0 meaning unknown; stops on lengths that init leaves undefined
+  static std::vector<UInt> historyLengths(Real time_cut, UInt nb_time_steps, Real dx,
+                                          const std::vector<Real> & modal_numbers);
+  // Bytes allocated by an engine with these history lengths (kernel table not included)
+  static Idx memoryInBytes(const std::vector<UInt> & history_lengths);
+
+  // Push the next sample of every mode of several engines (the two half-spaces),
+  // which have received the same number of pushes. Each spectrum is laid out
+  // [component][mode][re|im], like the output of CrackProfile::stridedFFT.
+  static void push(const std::vector<ModalConvolutionEngine *> & engines,
+                   const std::vector<const Real *> & spectra);
+
+  // Convolution of a mode after the last push, equation (1)
+  inline std::complex<Real> convolution(UInt mode, Convolution which) const;
+
+private:
+  // Pointers to the kernel rows of a mode, indexed by Kernel
+  struct KernelRows {
+    const Real * k[nb_kernels];
+  };
+  // History ring of a mode: sample j (counted from 1) in entry (j-1) mod N
+  inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
+  inline const Real * historyOf(UInt mode) const {
+    return history.get() + history_offset[mode];
+  }
+  // Partial sums of lane l of a mode
+  inline Real * laneOf(UInt mode, UInt l) {
+    return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
+  }
+  inline const Real * laneOf(UInt mode, UInt l) const {
+    return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
+  }
+  // Block buffer of a mode: sample block_start+1+i in entry i
+  inline Real * blockOf(UInt mode) {
+    return block.get() + (Idx)entry_size * block_length * mode;
+  }
+  inline const Real * blockOf(UInt mode) const {
+    return block.get() + (Idx)entry_size * block_length * mode;
+  }
+
+  // One push for one mode: block sweep at a block start, store, lane completion
+  void pushMode(UInt mode, const Real * spectrum);
+  // Block sweep: set lanes first_lane..B-1 to the terms of the samples up to block_start
+  void sweepPastSamples(UInt mode, UInt block_start, UInt first_lane);
+  // Add to lane h the terms of the samples pushed since block_start
+  void completeLane(UInt mode, UInt block_start, UInt h);
+  // Move the last min(B, N) samples of the block that ended at block_start into the ring
+  void moveBlockToHistory(UInt mode, UInt block_start);
+  // Run body(engine, engine index, mode) for every mode of every engine (all
+  // with the same modes), the threads taking chunks of modes as they become
+  // free; serial below the threshold of the summed work(engine, mode)
+  template <class Work, class Body>
+  static void forEachMode(const std::vector<ModalConvolutionEngine *> & engines, Work work,
+                          Body body);
+  // Same with one range of equally many modes per thread, the same ranges at
+  // every call with the same team; serial below the threshold of total_work
+  template <class Body>
+  static void forEachModeEvenly(const std::vector<ModalConvolutionEngine *> & engines,
+                                Idx total_work, Body body);
+
+  /* ------------------------------------------------------------------------ */
+  /* Accessors                                                                */
+  /* ------------------------------------------------------------------------ */
+public:
+  UInt getNbModes() const { return history_length.size(); }
+  UInt getNbPushes() const { return nb_pushes; }
+
+  /* ------------------------------------------------------------------------ */
+  /* Class Members                                                            */
+  /* ------------------------------------------------------------------------ */
+private:
+  // A lane holds the real and imaginary parts of the five convolutions
+  static constexpr UInt values_per_lane = 2 * nb_convolutions;
+  // Values of the partial sums of one mode (B lanes)
+  static constexpr UInt pending_values_per_mode = values_per_lane * block_length;
+
+  std::shared_ptr<PreintegratedKernels> kernels;
+  // N of each mode
+  std::vector<UInt> history_length;
+  // c and s of each mode
+  std::vector<Real> cos_angle;
+  std::vector<Real> sin_angle;
+  // Position of the history of each mode in history
+  std::vector<Idx> history_offset;
+  // History rings, mode after mode
+  std::unique_ptr<Real[]> history;
+  // Partial sums [lane][mode][value]: a push reads and writes one lane of every mode
+  std::unique_ptr<Real[]> pending;
+  // Samples of the current block, B entries per mode, moved into the rings at
+  // the next block start, so that pushes and lane completion read memory in order
+  std::unique_ptr<Real[]> block;
+  // Kernel rows of each mode, looked up once
+  std::vector<KernelRows> kernel_rows;
+  // Number of samples pushed so far
+  UInt nb_pushes;
+};
+
+/* -------------------------------------------------------------------------- */
+/* inline functions                                                           */
+/* -------------------------------------------------------------------------- */
+inline std::complex<Real>
+ModalConvolutionEngine::convolution(UInt mode, Convolution which) const {
+
+  // Lane of the last push (every lane is zero before the first push)
+  const UInt lane = nb_pushes == 0 ? 0 : (nb_pushes - 1) % block_length;
+  const Real * sums = pending.get() + ((Idx)lane * history_length.size() + mode) * values_per_lane;
+  return {sums[2 * which], sums[2 * which + 1]};
 }
 
 #endif /* __MODAL_CONVOLUTION_ENGINE__ */

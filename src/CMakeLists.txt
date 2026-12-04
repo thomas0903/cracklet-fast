@@ -97,6 +97,14 @@ target_include_directories(cRacklet PUBLIC ${FFTW_INCLUDE_PATH})
 
 target_include_directories(cRacklet PUBLIC ${GSL_INCLUDE_PATH})
 
+# The lane loop of the sweep has an "omp simd" pragma, which -fopenmp-simd
+# honours without OpenMP threads and without changing floating-point semantics.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fopenmp-simd CRACKLET_HAVE_OPENMP_SIMD)
+if(CRACKLET_HAVE_OPENMP_SIMD)
+  set_source_files_properties(modal_convolution_engine.cc PROPERTIES COMPILE_OPTIONS -fopenmp-simd)
+endif()
+
 if(CRACKLET_MULTI_THREADED)
   # PUBLIC: everything that includes the cRacklet headers needs OpenMP too
   target_link_libraries(cRacklet PUBLIC ${FFTW_OPENMP_LIBRARY} OpenMP::OpenMP_CXX)

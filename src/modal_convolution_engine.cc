@@ -1,8 +1,8 @@
 /**
  * @file   modal_convolution_engine.cc
  *
- * @brief  Pre-integrated kernels of every mode, shared by the modes that have
- *         the same ones
+ * @brief  Pre-integrated kernels, and the history convolutions of one half-space
+ *         computed block-wise in time
  *
  * @section LICENSE
  *
@@ -30,8 +30,10 @@
 /* -------------------------------------------------------------------------- */
 #include "modal_convolution_engine.hh"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <sstream>
 #include <typeinfo>
@@ -246,4 +248,509 @@ void PreintegratedKernels::fillRow(UInt r, UInt from, UInt to) {
     }
     saved_sample = k_tau;
   }
+}
+
+/* -------------------------------------------------------------------------- */
+// Below this amount of work, starting threads costs more than it saves
+Idx ModalConvolutionEngine::parallel_work_threshold = 200000;
+
+namespace {
+
+constexpr UInt B = ModalConvolutionEngine::block_length;
+constexpr UInt entry_size = ModalConvolutionEngine::entry_size;
+// Values of a lane: real and imaginary parts of the five convolutions
+constexpr UInt values_per_lane = 2 * ModalConvolutionEngine::nb_convolutions;
+
+// Ring entry of the sample stored `back` samples before the sample in entry newest
+inline UInt ringEntryBack(UInt newest, UInt back, UInt N) {
+  return newest >= back ? newest - back : newest + N - back;
+}
+
+// Kernel entries a block starting after block_start pushes reads
+// (up to block_start+B-1), computed so that it cannot wrap around
+inline UInt kernelEntriesForBlock(UInt block_start) {
+  const Idx needed = (Idx)block_start + ModalConvolutionEngine::block_length;
+  return (UInt)std::min<Idx>(needed, std::numeric_limits<UInt>::max());
+}
+
+// The inputs of the convolutions (uL, u2, uT) for one history entry
+// {u1 re, u1 im, u2 re, u2 im, u3 re, u3 im}
+struct RotatedEntry {
+  Real L_re, L_im, n_re, n_im, T_re, T_im;
+};
+inline RotatedEntry rotate(const Real * entry, Real c, Real s) {
+  RotatedEntry u;
+  u.L_re = c * entry[0] + s * entry[4]; // uL = c*u1 + s*u3
+  u.L_im = c * entry[1] + s * entry[5];
+  u.n_re = entry[2];                    // u2
+  u.n_im = entry[3];
+  u.T_re = (-s) * entry[0] + c * entry[4]; // uT = -s*u1 + c*u3
+  u.T_im = (-s) * entry[1] + c * entry[5];
+  return u;
+}
+
+// Add the terms of one entry, weighted by the kernel entries at lag, to one lane
+inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, UInt lag,
+                     Real * lane) {
+  using Engine = ModalConvolutionEngine;
+  const Real K11 = kernel_rows[Engine::_h11][lag];
+  const Real K12 = kernel_rows[Engine::_h12][lag];
+  const Real K22 = kernel_rows[Engine::_h22][lag];
+  const Real K33 = kernel_rows[Engine::_h33][lag];
+  lane[2 * Engine::_h11_uL] += K11 * u.L_re;
+  lane[2 * Engine::_h11_uL + 1] += K11 * u.L_im;
+  lane[2 * Engine::_h12_uL] += K12 * u.L_re;
+  lane[2 * Engine::_h12_uL + 1] += K12 * u.L_im;
+  lane[2 * Engine::_h12_u2] += K12 * u.n_re;
+  lane[2 * Engine::_h12_u2 + 1] += K12 * u.n_im;
+  lane[2 * Engine::_h22_u2] += K22 * u.n_re;
+  lane[2 * Engine::_h22_u2 + 1] += K22 * u.n_im;
+  lane[2 * Engine::_h33_uT] += K33 * u.T_re;
+  lane[2 * Engine::_h33_uT + 1] += K33 * u.T_im;
+}
+
+/* -------------------------------------------------------------------------- */
+// Main part of the block sweep: adds to sums ([lane][value]) the samples 0 to
+// nb_past-1 entries before entry newest of the ring (sample block_start), the
+// sample `back` entries before it with kernel index l+1+back in lane l. The
+// caller keeps nb_past <= N-B, so that every index is at most N-1.
+// This function takes most of the run time. Each pass copies its sums into
+// local arrays and back: in sums they are 10 values apart and could alias the
+// history and the kernels, which would keep the compiler from holding them in
+// registers across the samples.
+void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
+                           const Real * const * kernel_rows, Real c, Real s, Real * sums) {
+
+  using Engine = ModalConvolutionEngine;
+  // Lanes are summed in groups of G, so that the sums of a pass (two kernels,
+  // real and imaginary parts) fit in 8 vector registers of 4 doubles with AVX2
+  constexpr UInt G = 8;
+  static_assert(B % G == 0, "the block length must be a multiple of 8");
+  const Real * K11 = kernel_rows[Engine::_h11];
+  const Real * K12 = kernel_rows[Engine::_h12];
+  const Real * K22 = kernel_rows[Engine::_h22];
+  const Real * K33 = kernel_rows[Engine::_h33];
+  const Real minus_s = -s;
+
+  UInt back = 0; // samples before the newest one already swept
+  while (back < nb_past) {
+    // A tile ends at the end of the sweep, at entry 0 of the ring (the next
+    // sample is in entry N-1) or after lag_tile samples
+    const UInt first_entry = (newest >= back) ? newest - back : newest + N - back;
+    UInt nb = nb_past - back;
+    if (nb > first_entry + 1)
+      nb = first_entry + 1;
+    if (nb > Engine::lag_tile)
+      nb = Engine::lag_tile;
+    // The sample back+e entries before the newest one is e entries below the first
+    const Real * first = history + (Idx)entry_size * first_entry;
+
+    for (UInt group = 0; group < B; group += G) {
+      // Lane group+l weights the sample back+e entries before the newest with
+      // kernel index group+l+1+back+e. The pragmas make GCC vectorise the
+      // loops over the lanes, which are independent: each lane receives the
+      // same additions in the same order as without them.
+      const Idx k0 = (Idx)group + 1 + back;
+
+      // uL with H11 and H12
+      {
+        Real a_re[G], a_im[G], b_re[G], b_im[G];
+        for (UInt l = 0; l < G; ++l) {
+          a_re[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h11_uL + 0];
+          a_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h11_uL + 1];
+          b_re[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h12_uL + 0];
+          b_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h12_uL + 1];
+        }
+        for (UInt e = 0; e < nb; ++e) {
+          const Real * entry = first - (Idx)entry_size * e;
+          const Real uL_re = c * entry[0] + s * entry[4];
+          const Real uL_im = c * entry[1] + s * entry[5];
+          const Real * k11 = K11 + k0 + e;
+          const Real * k12 = K12 + k0 + e;
+#pragma omp simd
+          for (UInt l = 0; l < G; ++l) {
+            a_re[l] += k11[l] * uL_re;
+            a_im[l] += k11[l] * uL_im;
+            b_re[l] += k12[l] * uL_re;
+            b_im[l] += k12[l] * uL_im;
+          }
+        }
+        for (UInt l = 0; l < G; ++l) {
+          sums[(group + l) * values_per_lane + 2 * Engine::_h11_uL + 0] = a_re[l];
+          sums[(group + l) * values_per_lane + 2 * Engine::_h11_uL + 1] = a_im[l];
+          sums[(group + l) * values_per_lane + 2 * Engine::_h12_uL + 0] = b_re[l];
+          sums[(group + l) * values_per_lane + 2 * Engine::_h12_uL + 1] = b_im[l];
+        }
+      }
+
+      // u2 with H12 and H22
+      {
+        Real a_re[G], a_im[G], b_re[G], b_im[G];
+        for (UInt l = 0; l < G; ++l) {
+          a_re[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h12_u2 + 0];
+          a_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h12_u2 + 1];
+          b_re[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h22_u2 + 0];
+          b_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h22_u2 + 1];
+        }
+        for (UInt e = 0; e < nb; ++e) {
+          const Real * entry = first - (Idx)entry_size * e;
+          const Real u2_re = entry[2];
+          const Real u2_im = entry[3];
+          const Real * k12 = K12 + k0 + e;
+          const Real * k22 = K22 + k0 + e;
+#pragma omp simd
+          for (UInt l = 0; l < G; ++l) {
+            a_re[l] += k12[l] * u2_re;
+            a_im[l] += k12[l] * u2_im;
+            b_re[l] += k22[l] * u2_re;
+            b_im[l] += k22[l] * u2_im;
+          }
+        }
+        for (UInt l = 0; l < G; ++l) {
+          sums[(group + l) * values_per_lane + 2 * Engine::_h12_u2 + 0] = a_re[l];
+          sums[(group + l) * values_per_lane + 2 * Engine::_h12_u2 + 1] = a_im[l];
+          sums[(group + l) * values_per_lane + 2 * Engine::_h22_u2 + 0] = b_re[l];
+          sums[(group + l) * values_per_lane + 2 * Engine::_h22_u2 + 1] = b_im[l];
+        }
+      }
+    }
+
+    // uT with H33, all B lanes at once: with one kernel, a group of 8 lanes
+    // would keep too few sums in flight to hide the latency of a multiply-add
+    {
+      Real a_re[B], a_im[B];
+      for (UInt l = 0; l < B; ++l) {
+        a_re[l] = sums[l * values_per_lane + 2 * Engine::_h33_uT + 0];
+        a_im[l] = sums[l * values_per_lane + 2 * Engine::_h33_uT + 1];
+      }
+      for (UInt e = 0; e < nb; ++e) {
+        const Real * entry = first - (Idx)entry_size * e;
+        const Real uT_re = minus_s * entry[0] + c * entry[4];
+        const Real uT_im = minus_s * entry[1] + c * entry[5];
+        const Real * k33 = K33 + back + 1 + e;
+#pragma omp simd
+        for (UInt l = 0; l < B; ++l) {
+          a_re[l] += k33[l] * uT_re;
+          a_im[l] += k33[l] * uT_im;
+        }
+      }
+      for (UInt l = 0; l < B; ++l) {
+        sums[l * values_per_lane + 2 * Engine::_h33_uT + 0] = a_re[l];
+        sums[l * values_per_lane + 2 * Engine::_h33_uT + 1] = a_im[l];
+      }
+    }
+    back += nb;
+  }
+}
+
+} // namespace
+
+/* -------------------------------------------------------------------------- */
+template <class Work, class Body>
+void ModalConvolutionEngine::forEachMode(const std::vector<ModalConvolutionEngine *> & engines,
+                                         Work work, Body body) {
+
+  const UInt nb_engines = engines.size();
+  const UInt nb_modes = engines[0]->getNbModes();
+#if defined(_OPENMP)
+  // Above this many modes there is always enough work for threads; below, the
+  // work is added up to decide (cheap at that size)
+  bool parallel = true;
+  if ((Idx)nb_engines * nb_modes <= (Idx(1) << 16)) {
+    Idx total_work = 0;
+    for (UInt e = 0; e < nb_engines; ++e)
+      for (UInt mode = 0; mode < nb_modes; ++mode)
+        total_work += work(engines[e], mode);
+    parallel = (total_work >= parallel_work_threshold);
+  }
+
+  if (parallel && !omp_in_parallel() && (omp_get_max_threads() > 1)) {
+    // The threads take chunks of modes as they become free, about 16 chunks
+    // per thread: a fixed chunk would leave a model of a few hundred modes
+    // fewer chunks than threads. Each mode is still processed by one thread
+    // with the same operations, so results depend neither on the schedule
+    // nor on the thread count.
+    const Idx chunk = std::max<Idx>(1, (Idx)nb_engines * nb_modes / (16 * omp_get_max_threads()));
+#pragma omp parallel for collapse(2) schedule(dynamic, chunk)
+    for (UInt e = 0; e < nb_engines; ++e)
+      for (UInt mode = 0; mode < nb_modes; ++mode)
+        body(engines[e], e, mode);
+    return;
+  }
+#else
+  (void)work; // the work only decides whether the modes run on threads
+#endif
+  for (UInt e = 0; e < nb_engines; ++e)
+    for (UInt mode = 0; mode < nb_modes; ++mode)
+      body(engines[e], e, mode);
+}
+
+/* -------------------------------------------------------------------------- */
+template <class Body>
+void ModalConvolutionEngine::forEachModeEvenly(
+    const std::vector<ModalConvolutionEngine *> & engines, Idx total_work, Body body) {
+
+  const UInt nb_engines = engines.size();
+  const UInt nb_modes = engines[0]->getNbModes();
+#if defined(_OPENMP)
+  if ((total_work >= parallel_work_threshold) && !omp_in_parallel() &&
+      (omp_get_max_threads() > 1)) {
+#pragma omp parallel for collapse(2) schedule(static)
+    for (UInt e = 0; e < nb_engines; ++e)
+      for (UInt mode = 0; mode < nb_modes; ++mode)
+        body(engines[e], e, mode);
+    return;
+  }
+#else
+  (void)total_work;
+#endif
+  for (UInt e = 0; e < nb_engines; ++e)
+    for (UInt mode = 0; mode < nb_modes; ++mode)
+      body(engines[e], e, mode);
+}
+
+/* -------------------------------------------------------------------------- */
+ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKernels> kernels,
+                                               const std::vector<UInt> & history_lengths,
+                                               const std::vector<Real> & cos_angle,
+                                               const std::vector<Real> & sin_angle)
+  : kernels(kernels), history_length(history_lengths), cos_angle(cos_angle),
+    sin_angle(sin_angle), nb_pushes(0) {
+
+  const UInt nb_modes = history_length.size();
+  if ((cos_angle.size() != nb_modes) || (sin_angle.size() != nb_modes))
+    cRacklet::error("ModalConvolutionEngine: one rotation per mode is needed");
+
+  history_offset.resize(nb_modes);
+  Idx size = 0;
+  for (UInt mode = 0; mode < nb_modes; ++mode) {
+    if (history_length[mode] == 0)
+      cRacklet::error("ModalConvolutionEngine: a mode has an empty history (time cut too short)");
+    history_offset[mode] = size;
+    size += (Idx)entry_size * history_length[mode];
+  }
+
+  kernel_rows.resize(nb_modes);
+  for (UInt mode = 0; mode < nb_modes; ++mode)
+    for (UInt k = 0; k < nb_kernels; ++k)
+      kernel_rows[mode].k[k] = this->kernels->row(k, mode);
+
+  // The modes are zeroed below on the threads, one range of equally many
+  // modes per thread, so that the pages of each range are first touched, and
+  // placed, by the thread of that range
+  history.reset(new Real[size]);
+  pending.reset(new Real[(Idx)nb_modes * pending_values_per_mode]);
+  const Idx block_size = (Idx)entry_size * B * nb_modes;
+  block.reset(new Real[block_size]);
+
+  forEachModeEvenly({this}, size / entry_size, [](ModalConvolutionEngine * e, UInt, UInt mode) {
+    std::fill_n(e->historyOf(mode), (Idx)entry_size * e->history_length[mode], 0.);
+    for (UInt l = 0; l < B; ++l)
+      std::fill_n(e->laneOf(mode, l), values_per_lane, 0.);
+    std::fill_n(e->blockOf(mode), (Idx)entry_size * B, 0.);
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+std::vector<UInt> ModalConvolutionEngine::historyLengths(Real time_cut, UInt nb_time_steps,
+                                                         Real dx,
+                                                         const std::vector<Real> & modal_numbers) {
+  if (nb_time_steps == 0) // unknown number of time steps
+    nb_time_steps = std::numeric_limits<UInt>::max();
+
+  std::vector<UInt> lengths(modal_numbers.size());
+  for (UInt mode = 0; mode < modal_numbers.size(); ++mode) {
+    const Real steps_in_cut = time_cut / (dx * modal_numbers[mode]);
+    // A NaN, an infinity or a quotient outside (-1, 2^32) cannot be
+    // converted to UInt
+    if (!std::isfinite(steps_in_cut) || (steps_in_cut < 0)) {
+      std::stringstream err;
+      err << "The kernel cut-off time " << time_cut << " gives " << steps_in_cut
+          << " time steps of history: this must be a finite non-negative number" << std::endl;
+      cRacklet::error(err);
+    }
+    // min(nb_time_steps, (UInt)steps_in_cut - 1) of SpectralConvolutionManager::init,
+    // where the subtraction wraps to UINT_MAX below one step, bounded before
+    // the narrowing
+    lengths[mode] = nb_time_steps;
+    if (steps_in_cut >= 1) {
+      const Real steps_kept = std::floor(steps_in_cut) - 1;
+      if (steps_kept < (Real)nb_time_steps)
+        lengths[mode] = (UInt)steps_kept;
+    }
+    // A length of 0 would divide by zero and UINT_MAX would allocate 2^32
+    // entries per mode
+    if ((lengths[mode] == 0) || (lengths[mode] == std::numeric_limits<UInt>::max())) {
+      std::stringstream err;
+      err << "The kernel cut-off time " << time_cut << " keeps "
+          << (lengths[mode] == 0 ? "no" : "an unbounded")
+          << " history: give the number of time steps or another cut-off" << std::endl;
+      cRacklet::error(err);
+    }
+  }
+  return lengths;
+}
+
+/* -------------------------------------------------------------------------- */
+Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_lengths) {
+
+  const Idx nb_modes = history_lengths.size();
+  Idx nb_entries = 0;
+  for (UInt N : history_lengths)
+    nb_entries += N;
+  return sizeof(Real) * entry_size * (nb_entries + B * nb_modes) // history, block
+         + sizeof(Real) * pending_values_per_mode * nb_modes             // partial sums
+         + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + sizeof(Idx)     // per-mode data
+                       + sizeof(KernelRows));
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::push(const std::vector<ModalConvolutionEngine *> & engines,
+                                  const std::vector<const Real *> & spectra) {
+
+  const UInt nb_pushes = engines[0]->nb_pushes;
+  for (auto * engine : engines) {
+    if (engine->nb_pushes != nb_pushes)
+      cRacklet::error("ModalConvolutionEngine: engines pushed together must be at the same step");
+    if (engine->getNbModes() != engines[0]->getNbModes())
+      cRacklet::error("ModalConvolutionEngine: engines pushed together must have the same modes");
+  }
+
+  // Restart files store the number of pushes as UInt
+  if (nb_pushes == std::numeric_limits<UInt>::max())
+    cRacklet::error("ModalConvolutionEngine: too many pushes for the restart file format");
+
+  const bool starts_block = (nb_pushes % B == 0);
+  if (starts_block) {
+    for (auto * engine : engines)
+      engine->kernels->extendTo(kernelEntriesForBlock(nb_pushes));
+  }
+
+  // Work in multiply-adds: the sweep (if any) plus the in-block update
+  auto work = [starts_block, nb_pushes](const ModalConvolutionEngine * e, UInt mode) -> Idx {
+    const Idx in_block = 2 * nb_convolutions * B;
+    if (!starts_block)
+      return in_block;
+    const Idx past = std::min(nb_pushes, e->history_length[mode] - 1);
+    return past * 2 * nb_convolutions * B + in_block;
+  };
+  auto push_mode = [&spectra](ModalConvolutionEngine * e, UInt engine_index, UInt mode) {
+    e->pushMode(mode, spectra[engine_index]);
+  };
+  // Between block starts every mode costs the same
+  const Idx nb_items = (Idx)engines.size() * engines[0]->getNbModes();
+  if (starts_block)
+    forEachMode(engines, work, push_mode);
+  else
+    forEachModeEvenly(engines, nb_items * 2 * nb_convolutions * B, push_mode);
+
+  for (auto * engine : engines)
+    ++engine->nb_pushes;
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
+
+  // The new sample is sample nb_pushes+1 (counted from 1). The block started
+  // after block_start = nb_pushes-h pushes, and lane h holds the output of this
+  // push. The sample goes to entry h of the block buffer.
+  const UInt h = nb_pushes % B;
+  const UInt block_start = nb_pushes - h;
+
+  if (h == 0) {
+    moveBlockToHistory(mode, block_start);
+    sweepPastSamples(mode, block_start, 0);
+  }
+
+  Real * entry = blockOf(mode) + (Idx)entry_size * h;
+  const Idx nb_modes = getNbModes();
+  for (UInt component = 0; component < 3; ++component) {
+    entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
+    entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
+  }
+
+  completeLane(mode, block_start, h);
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
+
+  if (block_start == 0)
+    return;
+  // Sample block_start-B+1+i, in entry i of the block, goes to ring entry
+  // (block_start-B+i) mod N. A ring shorter than a block keeps only the last N.
+  const UInt N = history_length[mode];
+  Real * ring = historyOf(mode);
+  const Real * samples = blockOf(mode);
+  const UInt first = (N < B) ? B - N : 0;
+  UInt slot = (block_start - B + first) % N;
+  for (UInt i = first; i < B; ++i) {
+    std::copy_n(samples + (Idx)entry_size * i, entry_size, ring + (Idx)entry_size * slot);
+    slot = (slot + 1 == N) ? 0 : slot + 1;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt first_lane) {
+
+  // The lanes are summed in a local array and written out once at the end
+  Real sums[pending_values_per_mode] = {};
+  if (block_start == 0) { // first block: no past sample
+    for (UInt l = 0; l < B; ++l)
+      std::fill_n(laneOf(mode, l), values_per_lane, 0.);
+    return;
+  }
+
+  const UInt N = history_length[mode];
+  const Real * ring = historyOf(mode);
+  const UInt newest = (block_start - 1) % N; // entry of sample block_start
+  const Real c = cos_angle[mode];
+  const Real s = sin_angle[mode];
+  const KernelRows & rows = kernel_rows[mode];
+
+  // Lane l weights sample block_start-back with kernel index l+1+back, at most
+  // N-1, which holds for every lane while back < N-B. After a restart at push
+  // p = block_start+1+first_lane the ring holds the samples from p-N+1 on, and
+  // block_start-back >= p-N+1 for every sample read here: this part may fill
+  // every lane, and those before first_lane are cleared below.
+  const UInt nb_common = (N > B) ? std::min(block_start, N - B) : 0;
+  modalConvolutionSweep(ring, N, newest, nb_common, rows.k, c, s, sums);
+
+  // The remaining samples (at most B-1), for the lanes first_lane <= l <= N-2-back
+  // only, each lane in order. A lane before first_lane could read an entry
+  // that a newer sample of the restart file has overwritten.
+  const UInt nb_past = std::min(block_start, N - 1);
+  for (UInt back = nb_common; back < nb_past; ++back) {
+    const UInt last_lane = std::min(B - 1, N - 2 - back);
+    if (last_lane < first_lane)
+      continue;
+    const RotatedEntry u = rotate(ring + (Idx)entry_size * ringEntryBack(newest, back, N), c, s);
+    for (UInt l = first_lane; l <= last_lane; ++l)
+      addTerms(u, rows.k, l + 1 + back, sums + l * values_per_lane);
+  }
+
+  // Lanes before first_lane are not needed any more
+  std::fill_n(sums, first_lane * values_per_lane, 0.);
+  for (UInt l = 0; l < B; ++l)
+    std::copy_n(sums + l * values_per_lane, values_per_lane, laneOf(mode, l));
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::completeLane(UInt mode, UInt /* block_start */, UInt h) {
+
+  const UInt N = history_length[mode];
+  const Real c = cos_angle[mode];
+  const Real s = sin_angle[mode];
+  const KernelRows & rows = kernel_rows[mode];
+  Real * lane = laneOf(mode, h);
+  Real sums[values_per_lane];
+  std::copy_n(lane, values_per_lane, sums);
+  // Samples block_start+1+i, oldest first, with lag h-i at most N-1. Counted
+  // from 0: GCC then pairs real and imaginary parts in vector instructions,
+  // which it does not for a loop starting at first.
+  const UInt first = (h + 1 > N) ? h + 1 - N : 0;
+  const Real * oldest = blockOf(mode) + (Idx)entry_size * first;
+  for (UInt k = 0; k <= h - first; ++k)
+    addTerms(rotate(oldest + (Idx)entry_size * k, c, s), rows.k, h - first - k, sums);
+  std::copy_n(sums, values_per_lane, lane);
 }
