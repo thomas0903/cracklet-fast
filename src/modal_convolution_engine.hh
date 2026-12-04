@@ -33,6 +33,7 @@
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
 #include "convolution_manager.hh"
+#include <atomic>
 #include <complex>
 #include <iosfwd>
 #include <memory>
@@ -192,15 +193,20 @@ public:
   // The five convolutions of a mode
   enum Convolution { _h11_uL = 0, _h12_uL = 1, _h12_u2 = 2, _h22_u2 = 3, _h33_uT = 4 };
   static constexpr UInt nb_convolutions = 5;
+  // The inputs of the convolutions
+  enum Input { _uL = 0, _u2 = 1, _uT = 2 };
+  static constexpr UInt nb_inputs = 3;
   // Number of pushes per block (B)
   static constexpr UInt block_length = 16;
   // Lags the sweep reads at once, so that a tile stays in cache across its three passes
   static constexpr UInt lag_tile = 256;
   // A history entry: one sample (u1, u2, u3), real and imaginary parts
   static constexpr UInt entry_size = 6;
-  // Below this amount of work (roughly in multiply-adds) a phase runs
-  // serially. The library reads it but never sets it.
+  // Switches the library reads but never sets.
+  // Below this amount of work (roughly in multiply-adds) a phase runs serially
   static Idx parallel_work_threshold;
+  // Skip the sweep passes of an input that has been exactly zero so far (see input_zero)
+  static bool skip_zero_inputs;
 
   /* ------------------------------------------------------------------------ */
   /* Constructors/Destructors                                                 */
@@ -285,6 +291,10 @@ private:
     UInt lane;
   };
   BlockPosition lastPushPosition() const;
+  // Turn the inputs found nonzero during a push into input_zero
+  void updateZeroInputs();
+  // Set input_zero from the whole history, on the threads (after a restart)
+  void updateZeroInputsFromHistory();
   // Restart files are read and written in batches of consecutive modes of at
   // most restart_batch_values values (or one mode). Returns the mode after the
   // batch that starts at first (modes before end only) and its number of values.
@@ -341,6 +351,15 @@ private:
   // Samples of the current block, B entries per mode, moved into the rings at
   // the next block start, so that pushes and lane completion read memory in order
   std::unique_ptr<Real[]> block;
+  // Inputs that have been exactly zero in every sample so far (after a
+  // restart: in every sample of the rings). Their convolutions are sums of +0
+  // terms, which the sweep skips; the tail of the sweep and lane completion
+  // still add them.
+  bool input_zero[nb_inputs] = {true, true, true};
+  // Inputs found nonzero by the threads during a push, turned into input_zero
+  // after it. Relaxed loads and stores suffice: the end of the parallel region
+  // orders the threads' stores before updateZeroInputs reads the flags.
+  std::atomic<bool> input_nonzero[nb_inputs] = {false, false, false};
   // Kernel rows of each mode, looked up once
   std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far

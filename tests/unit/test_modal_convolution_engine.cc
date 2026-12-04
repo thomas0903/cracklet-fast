@@ -6,6 +6,7 @@
 #include "data_register.hh"
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <filesystem>
@@ -457,4 +458,136 @@ TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
     expectMatchesManager(engine, *manager_3d, modes_3d, *kernels, pause + p + 1,
                         "2D restart, push " + std::to_string(p));
   }
+}
+
+/* -------------------------------------------------------------------------- */
+// Inputs that have been exactly zero so far are skipped by the sweep, with the
+// same bits as when they are summed.
+namespace {
+// Spectra in which the components in `zeroed` are exactly zero (alternately
+// +0 and -0) for the pushes before `turn_on`
+struct ZeroedSpectra {
+  std::vector<UInt> zeroed;
+  UInt turn_on;
+  std::vector<Real> operator()(std::mt19937_64 & generator, UInt nb_modes, UInt push) const {
+    std::vector<Real> spectrum = randomSpectrum(generator, nb_modes);
+    if (push < turn_on)
+      for (UInt component : zeroed)
+        for (UInt i = 0; i < 2 * nb_modes; ++i)
+          spectrum[2 * component * nb_modes + i] = (i % 3 == 0) ? -0. : 0.;
+    return spectrum;
+  }
+};
+
+struct SkipMode {
+  explicit SkipMode(bool on) : saved(Engine::skip_zero_inputs) { Engine::skip_zero_inputs = on; }
+  ~SkipMode() { Engine::skip_zero_inputs = saved; }
+  bool saved;
+};
+
+ModeSet modesOfAPlane(bool rotation_free) {
+  ModeSet modes;
+  std::vector<UInt> targets = {1, 2, B - 1, B, B + 1, 37, 300};
+  Real angle = 0.3;
+  for (UInt N : targets) {
+    if (rotation_free)
+      modes.addExact(N, 1., 0.);
+    else
+      modes.add(N, angle);
+    angle += 1.1;
+  }
+  modes.finish();
+  return modes;
+}
+
+// Outputs of every push with or without skipping
+std::vector<std::vector<Real>> runZeroed(const ModeSet & modes, const ZeroedSpectra & data,
+                                          UInt nb_pushes, bool skip) {
+  SkipMode mode(skip);
+  Engine engine(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(21);
+  std::vector<std::vector<Real>> outputs;
+  for (UInt p = 0; p < nb_pushes; ++p) {
+    push(engine, data(generator, modes.size(), p));
+    outputs.push_back(allOutputs(engine));
+  }
+  return outputs;
+}
+} // namespace
+
+/* -------------------------------------------------------------------------- */
+TEST(ModalConvolutionEngine, ZeroInputsSkippedBitwise) {
+  struct Scenario {
+    bool rotation_free;
+    std::vector<UInt> zeroed;
+  };
+  const std::vector<Scenario> scenarios = {
+      {true, {2}},     // 2D in-plane: u3 = 0, uT skipped
+      {true, {0, 1}},  // 2D anti-plane: u1 = u2 = 0, uL and u2 skipped
+      {false, {1}},    // u2 = 0 in 3D
+      {false, {2}},    // u3 = 0 in 3D: rotated inputs mix u1 in, nothing skipped
+      {false, {0, 2}}}; // u1 = u3 = 0 in 3D: uL and uT skipped
+  for (const Scenario & scenario : scenarios) {
+    const ModeSet modes = modesOfAPlane(scenario.rotation_free);
+    // the input becomes nonzero at every phase of the first blocks, or never
+    std::vector<UInt> turn_ons;
+    for (UInt k = 0; k <= 3 * B + 1; ++k)
+      turn_ons.push_back(k);
+    turn_ons.push_back(modes.maxLength() + B / 2);
+    turn_ons.push_back(std::numeric_limits<UInt>::max());
+    for (UInt turn_on : turn_ons) {
+      const ZeroedSpectra data{scenario.zeroed, turn_on};
+      const UInt nb_pushes = std::min<UInt>(turn_on, modes.maxLength()) + 2 * B + 3;
+      const auto skipped = runZeroed(modes, data, nb_pushes, true);
+      const auto computed = runZeroed(modes, data, nb_pushes, false);
+      for (UInt p = 0; p < nb_pushes; ++p) {
+        ASSERT_TRUE(bitwiseEqual(skipped[p], computed[p]))
+            << "zeroed " << scenario.zeroed[0] << ", turn on "
+            << turn_on << ", push " << p + 1;
+      }
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+TEST(ModalConvolutionEngine, ZeroInputsRestartBitwise) {
+  // u3 = 0 in a 2D-like engine until push turn_on; pause at every push count
+  // around it: the restarted engine finds the flags again from the history
+  const ModeSet modes = modesOfAPlane(true);
+  const UInt turn_on = 2 * B + 5;
+  const ZeroedSpectra data{{2}, turn_on};
+  const UInt nb_continued = 2 * B + 1;
+  const UInt last_pause = modes.maxLength() + turn_on + B;
+  std::mt19937_64 generator(21);
+  std::vector<std::vector<Real>> spectra, outputs;
+  {
+    Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < last_pause + nb_continued; ++p) {
+      spectra.push_back(data(generator, modes.size(), p));
+      push(reference, spectra.back());
+      outputs.push_back(allOutputs(reference));
+    }
+  }
+  const std::string file = "engine_restart_zero_inputs.cra";
+  std::vector<UInt> pauses;
+  for (UInt pause = 0; pause <= turn_on + 2 * B; ++pause)
+    pauses.push_back(pause);
+  for (UInt pause = modes.maxLength(); pause <= last_pause; ++pause)
+    pauses.push_back(pause);
+  for (UInt pause : pauses) {
+    Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < pause; ++p)
+      push(paused, spectra[p]);
+    paused.writeRestart(file);
+    Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    restarted.readRestart(file);
+    if (pause > 0)
+      EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
+    for (UInt p = pause; p < pause + nb_continued; ++p) {
+      push(restarted, spectra[p]);
+      ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
+          << "pause " << pause << ", push " << p + 1;
+    }
+  }
+  std::remove(file.c_str());
 }
