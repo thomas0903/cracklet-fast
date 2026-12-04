@@ -179,7 +179,9 @@ inline const Real * PreintegratedKernels::row(UInt kernel_id, UInt mode) const {
  * sweep for lanes h..B-1, which need only samples still in the history, and
  * completes lane h: the same terms in the same order, so a restarted run
  * continues bitwise as the uninterrupted one. Each mode is processed by one
- * thread, so results do not depend on the thread count.
+ * thread, so results do not depend on the thread count. On Linux the large
+ * arrays ask for transparent huge pages, unless the environment variable
+ * CRACKLET_HUGE_PAGES is 0.
  */
 class ModalConvolutionEngine {
 

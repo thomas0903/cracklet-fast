@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -42,6 +43,10 @@
 #include <utility>
 #if defined(_OPENMP)
 #include <omp.h>
+#endif
+#if defined(__linux__)
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 /* -------------------------------------------------------------------------- */
 
@@ -272,6 +277,36 @@ constexpr UInt B = ModalConvolutionEngine::block_length;
 constexpr UInt entry_size = ModalConvolutionEngine::entry_size;
 // Values of a lane: real and imaginary parts of the five convolutions
 constexpr UInt values_per_lane = 2 * ModalConvolutionEngine::nb_convolutions;
+
+// Whether to ask for transparent huge pages: unless CRACKLET_HUGE_PAGES is 0,
+// read when the first engine is built
+bool hugePagesRequested() {
+  static const bool requested = [] {
+    const char * value = std::getenv("CRACKLET_HUGE_PAGES");
+    return value == nullptr || std::strcmp(value, "0") != 0;
+  }();
+  return requested;
+}
+
+// Ask for transparent huge pages for a large array, before it is touched (Linux,
+// where they are enabled in "madvise" mode): the sweep walks through hundreds
+// of MB, and 2 MB pages cut its TLB misses. Results do not depend on it; the
+// switch is for machines with fragmented memory, where it costs time at set-up.
+template <class Value>
+inline void adviseHugePages(Value * data, Idx count) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+  if (!hugePagesRequested())
+    return;
+  const Idx page = sysconf(_SC_PAGESIZE);
+  const Idx begin = ((Idx)data + page - 1) / page * page;
+  const Idx end = ((Idx)data + count * sizeof(Value)) / page * page;
+  if (end > begin + (Idx(4) << 20)) // only worth it for arrays of several huge pages
+    madvise(reinterpret_cast<void *>(begin), end - begin, MADV_HUGEPAGE); // a hint: errors ignored
+#else
+  (void)data;
+  (void)count;
+#endif
+}
 
 // Ring entry of the sample stored `back` samples before the sample in entry newest
 inline UInt ringEntryBack(UInt newest, UInt back, UInt N) {
@@ -557,6 +592,9 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
   pending.reset(new Real[(Idx)nb_modes * pending_values_per_mode]);
   const Idx block_size = (Idx)entry_size * B * nb_modes;
   block.reset(new Real[block_size]);
+  adviseHugePages(history.get(), size);
+  adviseHugePages(pending.get(), (Idx)nb_modes * pending_values_per_mode);
+  adviseHugePages(block.get(), block_size);
 
   forEachModeEvenly({this}, size / entry_size, [](ModalConvolutionEngine * e, UInt, UInt mode) {
     std::fill_n(e->historyOf(mode), (Idx)entry_size * e->history_length[mode], 0.);
