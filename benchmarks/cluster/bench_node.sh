@@ -119,8 +119,9 @@
 : "${UPSTREAM_VARIANTS:=site bound}"
 : "${FORK_VARIANTS:=site bound interleave nohugepages}"
 # Peak memory of cracklet-fast in KiB per grid point, for the estimate and the
-# memory checks; give the largest of the commits measured. Empty: 16.5, as
-# measured on main for both cases at 1024x1024.
+# memory checks of every case; give the largest of the commits measured.
+# Empty: as measured on main at 1024x1024, 8.9 for rate and state (one
+# convolution engine) and 16.5 for slip weakening (two engines).
 : "${FORK_KIB_PER_POINT:=}"
 # 1: each code makes one untimed run per case at the largest thread count that
 # writes the final fields, and the fields are compared. 0: no such runs and no
@@ -247,19 +248,23 @@ check_settings() {
 }
 
 # FORK_KIB_PER_POINT: a number in the range of what the codes need, and below
-# the 16.5 KiB measured on main only where a commit can need less: rate and
-# state alone, one commit (the variant of pull request #62 saves memory only
-# where the normal displacement stays zero, so not with slip weakening).
+# what main needs (8.9 KiB with rate and state, 16.5 with slip weakening) only
+# where another commit can need less: not with slip weakening, which keeps two
+# convolution engines with every commit, and not with FORK2_COMMIT, where it
+# must cover main too.
 check_fork_kib() {
   local kib=$FORK_KIB_PER_POINT
-  if ! [[ $kib =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v v="$kib" 'BEGIN { exit !(v >= 10 && v <= 30) }'; then
-    die "FORK_KIB_PER_POINT=$kib: give KiB per grid point between 10 and 30 (main needs 16.5, the variant of pull request #62 12.1 with rate and state), or leave it empty"
+  if ! [[ $kib =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v v="$kib" 'BEGIN { exit !(v >= 5 && v <= 30) }'; then
+    die "FORK_KIB_PER_POINT=$kib: give KiB per grid point between 5 and 30 (main needs 8.9 with rate and state, 16.5 with slip weakening), or leave it empty"
   fi
-  awk -v v="$kib" 'BEGIN { exit !(v < 16.5) }' || return 0
-  case " $CASES " in *" mode2_slip_weakening_3d "*)
-    die "FORK_KIB_PER_POINT=$kib is below the 16.5 KiB per grid point that slip weakening needs with every commit: set CASES=mode2_rate_state_3d, or leave FORK_KIB_PER_POINT empty" ;;
-  esac
-  [ -z "$FORK2_COMMIT" ] || die "FORK_KIB_PER_POINT=$kib is below the 16.5 KiB per grid point of main, and with FORK2_COMMIT it must cover both commits: leave it empty"
+  if awk -v v="$kib" 'BEGIN { exit !(v < 16.5) }'; then
+    case " $CASES " in *" mode2_slip_weakening_3d "*)
+      die "FORK_KIB_PER_POINT=$kib is below the 16.5 KiB per grid point that slip weakening needs with every commit: set CASES=mode2_rate_state_3d, or leave FORK_KIB_PER_POINT empty" ;;
+    esac
+  fi
+  if [ -n "$FORK2_COMMIT" ] && awk -v v="$kib" 'BEGIN { exit !(v < 8.9) }'; then
+    die "FORK_KIB_PER_POINT=$kib is below the 8.9 KiB per grid point of main with rate and state, and with FORK2_COMMIT it must cover both commits: give at least 8.9, or leave it empty"
+  fi
 }
 
 # --------------------------------------------------------------------------
@@ -390,15 +395,30 @@ oom_kills_new() {
   [ -n "$now" ] && [ -n "$OOM_SEEN" ] && echo $((now - OOM_SEEN))
 }
 
+# Whether the job may be sized for one convolution engine where a run takes
+# two: rate and state without upstream runs (which, when present, need more
+# than two engines and size the job), with the estimate's 8.9 KiB per grid
+# point or a FORK_KIB_PER_POINT below the 16.5 of two engines.
+sized_for_one_engine() {
+  [ "$UPSTREAM_VARIANTS" = none ] || return 1
+  case " $CASES " in *" mode2_rate_state_3d "*) ;; *) return 1 ;; esac
+  [ -z "$FORK_KIB_PER_POINT" ] || awk -v v="$FORK_KIB_PER_POINT" 'BEGIN { exit !(v < 16.5) }'
+}
+
 # memory_cause KILLS: what a failed run or a stop may owe to the memory limit,
 # for its failure line, with KILLS from oom_kills_new. When the kernel does
-# not tell (KILLS empty) and FORK_KIB_PER_POINT is set, the memory limit is
-# named as a possible cause.
+# not tell (KILLS empty) and the memory estimate may be too low
+# (FORK_KIB_PER_POINT set, or a job sized for one engine), the memory limit
+# is named as a possible cause.
 memory_cause() {
+  local advice="more cores in THREADS or a smaller grid"
+  sized_for_one_engine && advice="more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT=16.5 if the run took a second convolution engine"
   if [ "${1:-0}" -gt 0 ]; then
-    echo "; the kernel killed $1 process(es) of this job for lack of memory: the runs need more memory than the job has (more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT empty), and a resubmission with the same settings fails again"
+    echo "; the kernel killed $1 process(es) of this job for lack of memory: the runs need more memory than the job has ($advice), and a resubmission with the same settings fails again"
   elif [ -z "$1" ] && [ -n "$FORK_KIB_PER_POINT" ]; then
-    echo "; with FORK_KIB_PER_POINT=$FORK_KIB_PER_POINT the cause may also be the memory limit (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure"
+    echo "; with FORK_KIB_PER_POINT=$FORK_KIB_PER_POINT the cause may also be the memory limit (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure ($advice)"
+  elif [ -z "$1" ] && sized_for_one_engine; then
+    echo "; the job is sized for rate and state with one convolution engine (8.9 KiB per grid point), so the cause may also be the memory limit, reached if the run took a second engine (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure (more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT=16.5)"
   fi
 }
 
@@ -628,20 +648,23 @@ def fill_sum(n):
     return sum(t / 318 if t < 159 else 1 - 79.6 / t for t in range(1, n + 1))
 
 # Whole-run seconds at 16 threads on the reference machine (16-core AMD EPYC
-# Milan, GCC 13.3), from the rows in docs/benchmark-tables.md at the tag
-# pre-slim. Upstream: per grid point, C0 per step plus C1 per step weighted by
-# how full the histories are; this fits the six 16-thread rows (256x256 1000
-# steps, 512x512 500, 1024x1024 400) within 0.4%. cracklet-fast: per point and
-# step, the largest value of its 16-thread rows (1024x1024, 400 steps). Its
-# cost per point grows with the grid and with the fill of the histories, so
-# this overestimates the small rows (1.28 times at 256x256) and underestimates
-# longer runs on larger grids, possibly by a factor 1.5 to 2 at 4096x4096
-# (never measured), which is under an hour of a 14-hour job: cracklet-fast is a
-# few percent of a job.
+# Milan, GCC 13.3). Upstream: per grid point, C0 per step plus C1 per step
+# weighted by how full the histories are; this fits its six 16-thread rows in
+# benchmarks/results/upstream-*.json (256x256 1000 steps, 512x512 500,
+# 1024x1024 400) within 0.4%. cracklet-fast: per point and step, the largest
+# value of its 16-thread rows in the final run of 4 December 2026 (1024x1024,
+# 400 steps). Its cost per point grows with the grid and with the fill of the
+# histories, so this overestimates the small rows (1.24 to 1.27 times at
+# 256x256) and underestimates longer runs on larger grids, possibly by a factor
+# 1.5 to 2 at 4096x4096 (never measured), which is under an hour of a 14-hour
+# job: cracklet-fast is a few percent of a job.
 UPSTREAM = {"mode2_slip_weakening_3d": (0.7299e-6, 0.4456e-6), "mode2_rate_state_3d": (0.9000e-6, 0.2980e-6)}
-FORK = {"mode2_slip_weakening_3d": 0.0615e-6, "mode2_rate_state_3d": 0.0730e-6}
-# Peak RSS in KiB per grid point (upstream, cracklet-fast), measured at 256x256 to 1024x1024.
-MEMORY = {"mode2_slip_weakening_3d": (22.1, 16.5), "mode2_rate_state_3d": (22.1, 16.5)}
+FORK = {"mode2_slip_weakening_3d": 0.0525e-6, "mode2_rate_state_3d": 0.0518e-6}
+# Peak RSS in KiB per grid point (upstream, cracklet-fast), measured at
+# 1024x1024 (2 to 3% more at 256x256). cracklet-fast keeps one
+# convolution engine with rate and state, whose bottom side mirrors the top for
+# the whole run, and two with slip weakening.
+MEMORY = {"mode2_slip_weakening_3d": (22.1, 16.5), "mode2_rate_state_3d": (22.1, 8.9)}
 
 def reference_s(code, case, nx, nz, n):
     if code == "upstream":

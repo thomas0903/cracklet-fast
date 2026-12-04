@@ -175,24 +175,24 @@ L 0 3
    </g>
    <g id="patch_3">
     <path d="M 115.2 194.4912 
-L 217.299823 194.4912 
-L 217.299823 210.9888 
+L 217.229972 194.4912 
+L 217.229972 210.9888 
 L 115.2 210.9888 
 z
 " clip-path="url(#p82c50863f9)" style="fill: #257de0"/>
    </g>
    <g id="patch_4">
     <path d="M 115.2 221.9872 
-L 170.166908 221.9872 
-L 170.166908 238.4848 
+L 170.266502 221.9872 
+L 170.266502 238.4848 
 L 115.2 238.4848 
 z
 " clip-path="url(#p82c50863f9)" style="fill: #257de0"/>
    </g>
    <g id="patch_5">
     <path d="M 115.2 249.4832 
-L 174.222007 249.4832 
-L 174.222007 265.9808 
+L 174.181627 249.4832 
+L 174.181627 265.9808 
 L 115.2 265.9808 
 z
 " clip-path="url(#p82c50863f9)" style="fill: #f47230"/>
@@ -238,7 +238,7 @@ L 291.6 408.96
     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="295.6" y="205.077891" transform="rotate(-0 295.6 205.077891)">283 GB</text>
    </g>
    <g id="text_17">
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="295.6" y="232.573891" transform="rotate(-0 295.6 232.573891)">152 GB</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="295.6" y="232.573891" transform="rotate(-0 295.6 232.573891)">153 GB</text>
    </g>
    <g id="text_18">
     <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="295.6" y="260.069891" transform="rotate(-0 295.6 260.069891)">163 GB</text>

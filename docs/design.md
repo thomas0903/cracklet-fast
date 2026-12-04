@@ -1,6 +1,6 @@
 # How the code works
 
-For a maintainer who knows the spectral boundary integral method and reviews the fork's library changes. Each section can stand on its own in the description of the pull request of its topic. Derivations, proofs, thresholds and what was tried are in the [appendix](appendix/design-details.md).
+For a maintainer who knows the method and reviews the library changes; each section can go into the description of its topic's pull request. Proofs, thresholds and what was tried: [appendix](appendix/design-details.md).
 
 ## The objects
 
@@ -16,7 +16,7 @@ SpectralModel                      the model; derives from DataRegister
     └── ContactLaw                 cohesive laws only
 ```
 
-`SpectralModel` creates the engines and the kernel table in `initModel` (`initConvolutionEngines`) and deletes the engines in its destructor. `DataRegister` keeps its static members, so a process holds one model at a time, as upstream ([bug 20](appendix/upstream-bugs-and-questions.md#20-two-models-cannot-exist-at-the-same-time)). The headers of the engine and of the thread helpers are not installed.
+`SpectralModel` creates the engines and the kernel table in `initModel` (`initConvolutionEngines`). `DataRegister` keeps its static members, so a process holds one model at a time, as upstream ([bug 20](appendix/upstream-bugs-and-questions.md#20-two-models-cannot-exist-at-the-same-time)). The engine and thread headers are not installed.
 
 ## One time step
 
@@ -44,7 +44,7 @@ $$
 y_{p_0+1+r} = \underbrace{\sum_{b \ge 0} K[r+1+b]\, U^{p_0-b}}_{\text{block sweep, at the first push of the block}} \;+\; \underbrace{\sum_{h=0}^{r} K[r-h]\, U^{p_0+1+h}}_{\text{lane completion, at push } p_0+1+r}
 $$
 
-Both sums keep only kernel indices up to N-1; the two ranges are disjoint and together cover upstream's. The first idea is this split: everything before the block start can be summed early. The second: one pass over a mode's history adds the first sum to all lanes at once, so the history is read once per block instead of eight times per step, and each history value meets a run of consecutive kernel entries, one per lane. Lane completion adds the block's samples, kept in a block buffer, to one lane per push, which completes it.
+Both sums keep only kernel indices up to N-1; the two ranges are disjoint and together cover upstream's. The first idea: everything before the block start can be summed early. The second: one pass over a mode's history adds the first sum to all lanes at once, so the history is read once per block instead of eight times per step, and each history value meets a run of consecutive kernel entries, one per lane. Lane completion adds the block's samples, kept in a block buffer, to one lane per push.
 
 ![The block scheme for one mode: history ring, block buffer, the lanes of partial sums, the sweep at the block start and the completion of one lane per push](diagrams/block-scheme.svg)
 
@@ -58,7 +58,6 @@ Both sums keep only kernel indices up to N-1; the two ranges are disjoint and to
 
 - Each lane is an independent sum, so vectorising the loop over the lanes changes no rounding and needs no `-ffast-math`. A `#pragma omp simd`, honoured through `-fopenmp-simd` also without OpenMP, makes GCC do it.
 - On x86-64 ELF the sweep is built for baseline x86-64 and for AVX2 with FMA (`target_clones`), and the loader picks one. A configure probe in `src/CMakeLists.txt` decides; GCC 11 builds the baseline only.
-- The sweep calls no other function: a baseline function is not inlined into a clone.
 
 ### Inputs that are exactly zero
 
@@ -66,7 +65,7 @@ Each engine keeps a flag per input (`uL`, `u2`, `uT`) that stays set while every
 
 ### One engine for identical materials
 
-With the same material on both sides, the model keeps one engine while the bottom spectrum is the mirror image of the top one (`u1` and `u3` negated, `u2` the same), checked at every push by `isMirrorImage`. The bottom traction then takes the top convolutions, those of `uL` and `uT` negated. Rounding to nearest is symmetric, so an engine fed the mirror image would compute exactly these values, and signs of exact zeros cannot matter since every sum starts at +0. The first push where the mirror breaks creates the bottom engine as the mirror image of the top one (`setToMirrorImageOf`), without a message. The rate and state law keeps one engine for the whole run; the cohesive laws switch at the first push or soon after.
+With the same material on both sides, the model keeps one engine while the bottom spectrum is the mirror image of the top one (`u1` and `u3` negated, `u2` the same), checked at every push by `isMirrorImage`. The bottom traction then takes the top convolutions, those of `uL` and `uT` negated. Rounding to nearest is symmetric, so an engine fed the mirror image would compute exactly these values, and signs of exact zeros cannot matter since every sum starts at +0. The first push where the mirror breaks creates the bottom engine as the mirror image of the top one (`setToMirrorImageOf`), without a message. The rate and state law keeps one engine throughout; the cohesive laws switch at the first push or soon after.
 
 ### Single-precision history
 
@@ -80,8 +79,8 @@ Lines and smaller planes keep upstream's FFTW plan for the whole grid, on one th
 
 ![Which thread computes which point in one time step: every point loop gives each thread the same block of points, the spectral stages share out modes and FFT blocks in their own way, the energy integrators run on one thread](diagrams/threading.svg)
 
-- Each value is computed by one thread with the same operations whatever the thread count; the split only decides which thread. Results and files are those of one thread.
-- Every point loop gives each thread the same block of points (`pointBlockOfThisThread` in `src/point_threads.hh`), so a thread mostly reads what it wrote in the loop before.
+- Each value is computed by one thread with the same operations; the split only decides which thread.
+- Every point loop gives each thread the same block of points (`pointBlockOfThisThread` in `src/point_threads.hh`), so a thread mostly reads what it last wrote.
 - One minimum number of points, `point_loop_min_points`, decides whether the point loops of `SpectralModel` and `CohesiveLaw` use threads. The viscoelastic and rate and state laws, whose points cost more, have smaller minimums.
 - At a block start the modes go to the threads in chunks under a dynamic schedule, since their work differs by orders of magnitude; between block starts each thread gets an equal range. Phases below `parallel_work_threshold` stay on one thread.
 - A law, formulation or contact law of a user's type runs on one thread, in upstream's order (`CohesiveLaw::canUpdatePointsConcurrently`).
@@ -89,7 +88,7 @@ Lines and smaller planes keep upstream's FFTW plan for the whole grid, on one th
 
 ## Restart
 
-Restart files keep upstream's format and load in both directions. Nothing about blocks is written: after reading the history, the engine replays the sweep of the current block for the lanes it still needs and completes the current lane, the same terms in the same order as the uninterrupted run, so a continued run gives its bits. With one engine the bottom file is written as the mirror image of the top history; on reading, a bottom file that mirrors the top one keeps one engine.
+Restart files keep upstream's format and load in both directions. Nothing about blocks is written: after reading the history, the engine replays the sweep of the current block for the lanes it still needs and completes the current lane, the same terms in the same order as the uninterrupted run, so on the same kind of machine a continued run gives its bits, with two exceptions. With `RegularizedCoulombLaw` the step counter, one ahead after a restart as in upstream ([bug 27](appendix/upstream-bugs-and-questions.md#27-the-step-counter-after-a-restart-is-one-ahead)), changes the fields. With one engine the bottom file is written as the mirror image of the top history, so it can differ from a two-engine run's in the signs of a few exact zeros, which change nothing; on reading, a bottom file that mirrors the top one keeps one engine.
 
 ## Invariants to keep
 
@@ -104,8 +103,8 @@ Restart files keep upstream's format and load in both directions. Nothing about 
 - The engine against upstream's `SpectralConvolutionManager`, kept as the reference, for many history lengths, every block phase and ring wrap.
 - The traction against upstream's eight-product formula, 2D and 3D, homogeneous and bimaterial.
 - Every upstream test passes against its unchanged reference output.
-- Whole benchmark runs match upstream within {{MAX_DIFF}} of each field's largest value, with the same crack states.
-- Results are bitwise the same at every thread count tested; a paused run continues with the bits of the uninterrupted one.
+- Whole benchmark runs match upstream within about 4e-12 of each field's largest value, with the same crack states.
+- Results are bitwise the same at every thread count tested, and a paused run continues with the uninterrupted one's bits ([exceptions](#restart)).
 
 ## Where things are in the code
 
@@ -129,4 +128,4 @@ Upstream files and what each gained:
 | `CMakeLists.txt`, `src/CMakeLists.txt`, `cmake/` | Release by default, OpenMP linked publicly, the clone probe, the single-precision option, a test driver that can fail |
 | `python/py_crack_profile.cc`, `get_release_info.sh`, `examples/003_3d_asperity/single_asp_3d.cc` | Upstream bug fixes |
 
-Tests, benchmarks, tools and CI stay in the fork.
+Each pull request carries the unit tests that prove its topic; the benchmark harness, the compatibility guards, the fork's CI and the remaining tests stay in the fork.
