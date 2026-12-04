@@ -251,6 +251,9 @@ private:
   std::vector<Real> fric_strength;
   // Vector of the initial steady-state sliding velocity
   std::vector<Real> V_0;
+  // State variable at the end of the time step being computed by
+  // updateInterfaceConditions, copied into phi once every element succeeded
+  std::vector<Real> phi_after_step;
   
   CrackProfile * shear_velo_jump;
   CrackProfile * dot_u_top;

@@ -32,12 +32,15 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "rate_and_state_law.hh"
+#include "point_threads.hh"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <math.h>
 #include <random>
+#include <type_traits>
 /* -------------------------------------------------------------------------- */
 namespace {
 // Constants for updateInterfaceConditions()
@@ -47,6 +50,11 @@ constexpr UInt MAX_NEWTON_ITERATIONS = 100000; // Convergence iteration limit
 // Max doublings of the internal time step: per element and for the interface
 constexpr UInt MAX_LOCAL_REFINEMENT_DEPTH = 5;
 constexpr UInt MAX_INTERFACE_REFINEMENT_DEPTH = 8;
+
+// Smallest interface on which the element loop runs on threads. An element
+// costs much more than a point of a cohesive law (Newton iterations), so
+// threads pay off on smaller interfaces than in the other point loops.
+constexpr UInt element_loop_threshold = 256;
 } // namespace
 /* -------------------------------------------------------------------------- */
 void RateAndStateLaw::initStateEvolution() {
@@ -370,21 +378,18 @@ void RateAndStateLaw::updateInterfaceConditions() {
   //   2. State evolution: explicit ODE integration of phi via state_evol
   //   operator
   // Operator order preserves stability for semi-implicit integration.
+  //
+  // The elements of a pass are updated on threads. After a failed pass, its
+  // failed element of lowest index, the one a serial loop stops at, is updated
+  // again alone to print the warning or raise the error, so the output does
+  // not depend on the number of threads.
 
   UInt n_ele = D.size();
+  phi_after_step.resize(n_ele);
 
-  CrackProfile tau_x = stresses->getStridedPart(3, 0);
-  CrackProfile tau_z = stresses->getStridedPart(3, 2);
-
-  CrackProfile shear_stress = tau_x * tau_x + tau_z * tau_z;
-  shear_stress.squareRoot();
   bool is_good = false;
   bool reset_flag = false;
 
-  // Save initial state before entering refinement loop
-  std::vector<Real> initial_phi = phi;
-  std::vector<Real> initial_cf = cf;
-  std::vector<Real> initial_fric_strength = fric_strength;
   UInt nb_t_stp = 1;
 
   // Outer loop: Detect negative state variables (phi) at any node and refine
@@ -392,13 +397,20 @@ void RateAndStateLaw::updateInterfaceConditions() {
   // (phi > 0) at all nodes.
   while (!is_good) {
     reset_flag = false;
-    // Reset to initial conditions for retry with larger nb_t_stp
-    // (if previous iteration triggered refinement)
-    phi = initial_phi;
-    cf = initial_cf;
-    fric_strength = initial_fric_strength;
 
-    for (UInt element_idx = 0; element_idx < n_ele; ++element_idx) {
+    // Updates element_idx from phi[element_idx] and returns false if it fails.
+    // Apart from nb_t_stp and the constants of the law, it reads only fields
+    // of element_idx, which the threads and the replay below rely on. It
+    // writes only outputs of element_idx: phi_after_step, cf (before reading
+    // it), the velocities and the traction of both sides and fric_strength.
+    // A failed pass therefore leaves phi as it was, and the next pass writes
+    // every output again. A failure is silent without report, so that
+    // elements can be updated on threads; with report it prints the warning
+    // and doubles nb_t_stp, or raises the error. The replay of the lowest
+    // failed element runs the same code on the same inputs and so fails
+    // again. report is std::true_type or std::false_type, so that each call
+    // gets its own copy, which the compiler inlines.
+    auto updateElement = [&](UInt element_idx, auto report) {
       // Compute nodal velocity magnitude from 2D components
       Real nodal_velocity_magnitude =
           sqrt(V_0[element_idx * 2 + 0] * V_0[element_idx * 2 + 0] +
@@ -408,10 +420,15 @@ void RateAndStateLaw::updateInterfaceConditions() {
       Real stress, slip_rate;
 
       // Compute shear stress direction (normalized components)
-      Real shear_stress_magnitude = shear_stress[element_idx];
-      std::vector<Real> shear_stress_direction = {
-          tau_x[element_idx] / shear_stress_magnitude,
-          tau_z[element_idx] / shear_stress_magnitude};
+      const Real tau_x = (*stresses)[element_idx * 3 + 0];
+      const Real tau_z = (*stresses)[element_idx * 3 + 2];
+      // Two statements, so that Clang does not fuse a product into the sum
+      const Real tau_x_squared = tau_x * tau_x;
+      const Real tau_z_squared = tau_z * tau_z;
+      Real shear_stress_magnitude = sqrt(tau_x_squared + tau_z_squared);
+      std::array<Real, 2> shear_stress_direction = {
+          tau_x / shear_stress_magnitude,
+          tau_z / shear_stress_magnitude};
 
       stress = shear_stress_magnitude;
       slip_rate = (*shear_velo_jump)[element_idx] + nodal_velocity_magnitude;
@@ -444,6 +461,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
               normalized_stress - cf[element_idx] - impedance_damping;
 
           if (!std::isfinite(friction_residual) || !std::isfinite(slip_rate)) {
+            if (!report)
+              return false;
             std::stringstream msg;
             msg << "Non-finite value in the rate and state solver! Element: "
                 << element_idx << " slip_rate=" << slip_rate
@@ -475,6 +494,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
           friction_convergence = friction_residual;
           newton_iteration_count += 1;
           if (newton_iteration_count > MAX_NEWTON_ITERATIONS) {
+            if (!report)
+              return false;
             std::stringstream msg;
             msg << "No convergence in the rate and state solver ! Element: "
                 << element_idx
@@ -493,6 +514,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
                           delta_t / (Real)(nb_t_stp));
 
         if (!std::isfinite(updated_state_variable)) {
+          if (!report)
+            return false;
           std::stringstream msg;
           msg << "Non-finite state variable after evolution! Element: "
               << element_idx << " phi=" << updated_state_variable
@@ -503,6 +526,8 @@ void RateAndStateLaw::updateInterfaceConditions() {
         // Check for negative state variable: triggers internal time-step
         // refinement
         if (updated_state_variable <= 0) {
+          if (!report)
+            return false;
           nb_t_stp *= 2;
           reset_flag = true;
           std::cerr << "WARNING ! Negative state variable (phi) detected! "
@@ -525,12 +550,12 @@ void RateAndStateLaw::updateInterfaceConditions() {
       // Exit element loop if refinement was triggered: restart entire interface
       // with larger nb_t_stp
       if (reset_flag) {
-        break;
+        return false;
       }
 
       // Accept converged state if physically valid
       if (updated_state_variable > 0) {
-        phi[element_idx] = updated_state_variable;
+        phi_after_step[element_idx] = updated_state_variable;
       }
 
       // Update interface kinematics: compute relative slip velocity and
@@ -557,7 +582,52 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
       // Cache frictional strength
       fric_strength[element_idx] = sigma_0 * cf[element_idx];
+      return true;
+    };
+
+    // The failed element of lowest index. In the block of a thread, an
+    // element after a failed one cannot change it and is skipped. A thread
+    // writes the shared minimum only if its block failed, so that a pass
+    // without failure writes no variable that other threads read.
+    UInt first_failed_element = n_ele;
+#if defined (_OPENMP)
+#pragma omp parallel \
+    if (cRacklet::internal::useThreads(n_ele, element_loop_threshold))
+#endif
+    {
+      UInt first_failed_in_block = n_ele;
+#if defined (_OPENMP)
+#pragma omp for schedule(static) nowait
+#endif
+      for (UInt element_idx = 0; element_idx < n_ele; ++element_idx)
+        if (element_idx < first_failed_in_block &&
+            !updateElement(element_idx, std::false_type()))
+          first_failed_in_block = element_idx;
+      if (first_failed_in_block < n_ele) {
+#if defined (_OPENMP)
+#pragma omp critical
+#endif
+        first_failed_element =
+            std::min(first_failed_element, first_failed_in_block);
+      }
+#if defined (_OPENMP)
+#pragma omp barrier
+#endif
+
+      // After a successful pass, each thread copies the elements it updated
+      if (first_failed_element == n_ele) {
+#if defined (_OPENMP)
+#pragma omp for schedule(static) nowait
+#endif
+        for (UInt element_idx = 0; element_idx < n_ele; ++element_idx)
+          phi[element_idx] = phi_after_step[element_idx];
+      }
     }
+
+    // Refines the internal time step or raises the error. A replay that
+    // succeeded would end the step without committing phi.
+    if (first_failed_element < n_ele && updateElement(first_failed_element, std::true_type()))
+      cRacklet::error("RateAndStateLaw: an element that failed on the threads succeeded alone");
 
     // If no elements triggered refinement, interface computation is successful
     if (!reset_flag) {
