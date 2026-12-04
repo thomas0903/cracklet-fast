@@ -33,6 +33,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <iostream>
 #include <limits>
 #include <new>
 #include <sstream>
@@ -753,4 +755,186 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt /* block_start */, UIn
   for (UInt k = 0; k <= h - first; ++k)
     addTerms(rotate(oldest + (Idx)entry_size * k, c, s), rows.k, h - first - k, sums);
   std::copy_n(sums, values_per_lane, lane);
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::rebuildPendingSums() {
+
+  if (nb_pushes == 0) {
+    forEachModeEvenly({this}, (Idx)getNbModes() * pending_values_per_mode,
+                      [](ModalConvolutionEngine * e, UInt, UInt mode) {
+                        for (UInt l = 0; l < B; ++l)
+                          std::fill_n(e->laneOf(mode, l), values_per_lane, 0.);
+                      });
+    return;
+  }
+
+  // Called right after readRestart: the rings hold the samples of the
+  // current block, as the file does
+  const BlockPosition last = lastPushPosition();
+  const UInt h = last.lane;
+  const UInt block_start = last.block_start;
+  kernels->extendTo(kernelEntriesForBlock(block_start));
+
+  auto work = [block_start](const ModalConvolutionEngine * e, UInt mode) -> Idx {
+    return (Idx)std::min(block_start, e->history_length[mode] - 1) * 2 * nb_convolutions * B + 1;
+  };
+  // The sweep and the completion of lane h of the uninterrupted run, for the
+  // lanes h..B-1, which read no sample older than nb_pushes-N+1
+  forEachMode({this}, work, [block_start, h](ModalConvolutionEngine * e, UInt, UInt mode) {
+    // In a ring shorter than the block, the entries i < h+1-N get newer
+    // samples, which are never read
+    const UInt N = e->history_length[mode];
+    for (UInt i = 0; i <= h; ++i)
+      std::copy_n(e->historyOf(mode) + (Idx)entry_size * ((block_start + i) % N), entry_size,
+                  e->blockOf(mode) + (Idx)entry_size * i);
+    e->sweepPastSamples(mode, block_start, h);
+    e->completeLane(mode, block_start, h);
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+ModalConvolutionEngine::BlockPosition ModalConvolutionEngine::lastPushPosition() const {
+
+  if (nb_pushes == 0)
+    return {0, 0};
+  const UInt lane = (nb_pushes - 1) % B;
+  return {nb_pushes - 1 - lane, lane};
+}
+
+/* -------------------------------------------------------------------------- */
+UInt ModalConvolutionEngine::restartBatchEnd(UInt first, UInt end, Idx & nb_values) const {
+
+  nb_values = 2 * (Idx)history_length[first];
+  UInt next = first + 1;
+  while ((next < end) && (nb_values + 2 * (Idx)history_length[next] <= restart_batch_values)) {
+    nb_values += 2 * (Idx)history_length[next];
+    ++next;
+  }
+  return next;
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
+
+  std::ofstream file(filename, std::ios::out | std::ios::binary);
+  if (!file.is_open())
+    cRacklet::error("Unable to create the restart file for convolutions " + filename);
+
+  const UInt nb_modes = getNbModes();
+  // Samples of the current block, still in the block buffer
+  const BlockPosition last = lastPushPosition();
+  const UInt h = last.lane;
+  const UInt block_start = last.block_start;
+  std::vector<Real> batch;
+  for (UInt component = 0; component < 3; ++component) {
+    for (UInt first = 0, end; first < nb_modes; first = end) {
+      Idx nb_values;
+      end = restartBatchEnd(first, nb_modes, nb_values);
+      batch.resize(nb_values);
+      Real * values = batch.data();
+      for (UInt mode = first; mode < end; ++mode) {
+        const UInt N = history_length[mode];
+        const Real * ring = historyOf(mode);
+        for (UInt part = 0; part < 2; ++part, values += N) {
+          for (UInt slot = 0; slot < N; ++slot)
+            values[slot] = ring[(Idx)entry_size * slot + 2 * component + part];
+          // The file holds the ring as if every sample had been stored there
+          // (the newest sample of a slot comes last)
+          if (nb_pushes > 0) {
+            for (UInt i = 0; i <= h; ++i)
+              values[(block_start + i) % N] =
+                  blockOf(mode)[(Idx)entry_size * i + 2 * component + part];
+          }
+        }
+      }
+      file.write(reinterpret_cast<const char *>(batch.data()), sizeof(Real) * batch.size());
+    }
+  }
+  UInt step = nb_pushes;
+  file.write(reinterpret_cast<const char *>(&step), sizeof(UInt));
+  file.close();
+  if (!file)
+    cRacklet::error("Writing the restart file for convolutions " + filename + " failed");
+}
+
+/* -------------------------------------------------------------------------- */
+template <class Visit>
+ModalConvolutionEngine::RestartFileOutcome
+ModalConvolutionEngine::readRestartValues(std::ifstream & file, UInt nb_2d_modes,
+                                          Real scaling_2d, Visit visit, UInt & step) const {
+
+  // On disk: [component][mode][real ring, imaginary ring] as doubles, then
+  // the number of pushes as a UInt
+  const bool from_2d = (nb_2d_modes != 0);
+  const UInt nb_modes_in_file = from_2d ? nb_2d_modes : getNbModes();
+  std::vector<Real> batch;
+  for (UInt component = 0; component < 3; ++component) {
+    for (UInt first = 0, end; first < nb_modes_in_file; first = end) {
+      Idx nb_values;
+      end = restartBatchEnd(first, nb_modes_in_file, nb_values);
+      batch.resize(nb_values);
+      if (!file.read(reinterpret_cast<char *>(batch.data()), sizeof(Real) * batch.size()))
+        return RestartFileOutcome::too_short;
+      const Real * values = batch.data();
+      for (UInt mode = first; mode < end; ++mode) {
+        const UInt N = history_length[mode];
+        for (UInt part = 0; part < 2; ++part, values += N) {
+          for (UInt slot = 0; slot < N; ++slot) {
+            Real value = values[slot];
+            if (from_2d) // the 3D mode (k, 0) is nz times the 2D mode k
+              value *= scaling_2d;
+            visit(mode, (Idx)entry_size * slot + 2 * component + part, value);
+          }
+        }
+      }
+    }
+  }
+  file.read(reinterpret_cast<char *>(&step), sizeof(UInt));
+  if (!file)
+    return RestartFileOutcome::too_short;
+  // A longer file comes from another grid, other history lengths, or a 3D run
+  // read as 2D: its step count would be read from the wrong bytes
+  if (file.peek() != std::char_traits<char>::eof())
+    return RestartFileOutcome::too_long;
+  return RestartFileOutcome::read;
+}
+
+/* -------------------------------------------------------------------------- */
+UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2d_modes,
+                                         Real scaling_2d) {
+
+  std::ifstream file(filename, std::ios::in | std::ios::binary);
+  if (!file.is_open())
+    cRacklet::error("Unable to open the restart file for convolutions " + filename);
+
+  const bool from_2d = (nb_2d_modes != 0);
+  if (nb_2d_modes > getNbModes())
+    cRacklet::error("A 2D restart file has more modes than this model");
+  const UInt nb_modes_in_file = from_2d ? nb_2d_modes : getNbModes();
+  // Modes of a 3D model that a 2D file does not hold start from zero
+  for (UInt mode = nb_modes_in_file; mode < getNbModes(); ++mode)
+    std::fill_n(historyOf(mode), (Idx)entry_size * history_length[mode], 0.);
+
+  UInt step;
+  const RestartFileOutcome outcome = readRestartValues(
+      file, nb_2d_modes, scaling_2d,
+      [this](UInt mode, Idx index, Real value) { historyOf(mode)[index] = value; },
+      step);
+  if (outcome == RestartFileOutcome::too_short)
+    cRacklet::error("The restart file for convolutions is shorter than this model expects");
+  if (outcome == RestartFileOutcome::too_long) {
+    const Idx expected = file.tellg();
+    file.seekg(0, std::ios::end);
+    std::stringstream err;
+    err << "The restart file for convolutions " << filename << " is longer than this model expects ("
+        << (Idx)file.tellg() << " bytes instead of " << expected << ")";
+    cRacklet::error(err);
+  }
+
+  nb_pushes = step;
+  rebuildPendingSums();
+
+  std::cout << "Restarting convolution from step no " << step << std::endl;
+  return step;
 }

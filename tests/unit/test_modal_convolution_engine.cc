@@ -246,3 +246,215 @@ TEST(ModalConvolutionEngine, ThreadCountInvariance) {
   GTEST_SKIP() << "built without OpenMP";
   #endif
 }
+
+/* -------------------------------------------------------------------------- */
+namespace {
+// Restart file content: the doubles and the step
+struct RestartFile {
+  std::vector<Real> values;
+  UInt step;
+};
+RestartFile readFile(const std::string & name) {
+  std::ifstream file(name, std::ios::binary);
+  file.seekg(0, std::ios::end);
+  const Idx bytes = file.tellg();
+  file.seekg(0);
+  RestartFile content;
+  content.values.resize((bytes - sizeof(UInt)) / sizeof(Real));
+  file.read(reinterpret_cast<char *>(content.values.data()), content.values.size() * sizeof(Real));
+  file.read(reinterpret_cast<char *>(&content.step), sizeof(UInt));
+  return content;
+}
+void writeFile(const std::string & name, const RestartFile & content) {
+  std::ofstream file(name, std::ios::binary);
+  file.write(reinterpret_cast<const char *>(content.values.data()), content.values.size() * sizeof(Real));
+  file.write(reinterpret_cast<const char *>(&content.step), sizeof(UInt));
+}
+std::vector<char> fileBytes(const std::string & name) {
+  std::ifstream file(name, std::ios::binary);
+  return std::vector<char>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+// Directory for restart files, and the manager file name convention
+// (one directory per test: ctest runs tests in parallel)
+struct RestartDirectory {
+  explicit RestartDirectory(const std::string & name) : name(name) {
+    saved_output = DataRegister::output_dir;
+    saved_restart = DataRegister::restart_dir;
+    std::filesystem::create_directories(name);
+    DataRegister::output_dir = "./";
+    DataRegister::restart_dir = name + "/";
+  }
+  ~RestartDirectory() {
+    DataRegister::output_dir = saved_output;
+    DataRegister::restart_dir = saved_restart;
+  }
+  std::string managerFile(UInt side) const {
+    return "./" + name + "/restart_U_" + std::to_string(side) + ".cra";
+  }
+  std::string name, saved_output, saved_restart;
+};
+
+// Pause after each of the given numbers of pushes, restart a fresh engine from
+// the file and continue: bitwise identical to the run that was not interrupted.
+// Unused slots of the file are poisoned with NaN to check that they are never read.
+// file: name of the restart file, distinct per test (ctest runs tests in parallel)
+void expectRestartContinuesBitwise(const ModeSet & modes, const std::vector<UInt> & pauses,
+                                   const std::string & file) {
+  const UInt nb_continued = 2 * B + 1;
+  const UInt last_pause = *std::max_element(pauses.begin(), pauses.end());
+
+  // The uninterrupted run, recording every spectrum and every output
+  std::mt19937_64 generator(11);
+  std::vector<std::vector<Real>> spectra, outputs;
+  Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  for (UInt p = 0; p < last_pause + nb_continued; ++p) {
+    spectra.push_back(randomSpectrum(generator, modes.size()));
+    push(reference, spectra.back());
+    outputs.push_back(allOutputs(reference));
+  }
+
+  for (UInt pause : pauses) {
+    Engine paused(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < pause; ++p)
+      push(paused, spectra[p]);
+    paused.writeRestart(file);
+
+    // Poison the slots that were never written (sample j is in slot (j-1) mod N)
+    RestartFile content = readFile(file);
+    ASSERT_EQ(content.step, pause);
+    Idx position = 0;
+    for (UInt component = 0; component < 3; ++component)
+      for (UInt mode = 0; mode < modes.size(); ++mode)
+        for (UInt part = 0; part < 2; ++part)
+          for (UInt slot = 0; slot < modes.lengths[mode]; ++slot, ++position)
+            if (slot >= pause)
+              content.values[position] = std::numeric_limits<Real>::quiet_NaN();
+    ASSERT_EQ(position, content.values.size());
+    writeFile(file, content);
+
+    Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    EXPECT_EQ(restarted.readRestart(file), pause);
+    if (pause > 0) // computeStress right after a restart reads the output of push `pause`
+      EXPECT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[pause - 1])) << "pause " << pause;
+    for (UInt p = pause; p < pause + nb_continued; ++p) {
+      push(restarted, spectra[p]);
+      ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), outputs[p]))
+        << "pause " << pause << ", push " << p + 1;
+    }
+  }
+  std::remove(file.c_str());
+}
+} // namespace
+
+/* -------------------------------------------------------------------------- */
+// Every number of pushes from 0 to past the longest ring
+/* -------------------------------------------------------------------------- */
+TEST(ModalConvolutionEngine, RestartContinuesBitwise) {
+  ModeSet modes;
+  for (UInt N = 1; N <= B + 1; ++N)
+    modes.add(N, 0.37 * N);
+  for (UInt N : {3 * B + 5, 40u})
+    modes.add(N, 0.37 * N);
+  modes.finish();
+  // Before the first push, inside and at the ends of a block, after the rings wrap
+  const std::vector<UInt> pauses = {0, 1, B - 1, B, B + 1, 2 * B + 5, modes.maxLength(),
+                                    modes.maxLength() + B + 3};
+  expectRestartContinuesBitwise(modes, pauses, "engine_restart_bitwise.cra");
+}
+
+// The engine writes the same bytes as the manager, each reads the
+// other's file, and both continue with the same results.
+/* -------------------------------------------------------------------------- */
+TEST(ModalConvolutionEngine, RestartFilesCompatibleWithManager) {
+  RestartDirectory directory("engine_restart_manager");
+  ModeSet modes = standardModes();
+  std::mt19937_64 generator(5);
+
+  for (UInt pause : {0u, 1u, B - 1, B + 3, 2 * B, modes.maxLength() + 5}) {
+    auto kernels = makeKernels(modes);
+    Engine engine(kernels, modes.lengths, modes.c, modes.s);
+    auto manager = makeManager(modes);
+    std::vector<std::vector<Real>> continuation;
+    for (UInt p = 0; p < pause; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      push(engine, spectrum);
+      manager->storeFields(spectrum.data());
+    }
+    for (UInt p = 0; p < 2 * B + 1; ++p)
+      continuation.push_back(randomSpectrum(generator, modes.size()));
+
+    // Same file, byte for byte
+    manager->restart(0, true);
+    engine.writeRestart(directory.managerFile(1));
+    ASSERT_EQ(fileBytes(directory.managerFile(0)), fileBytes(directory.managerFile(1)))
+      << "pause " << pause;
+
+    // Engine continues from the manager file, manager from the engine's file
+    auto engine_kernels = makeKernels(modes);
+    Engine engine_from_manager(engine_kernels, modes.lengths, modes.c, modes.s);
+    EXPECT_EQ(engine_from_manager.readRestart(directory.managerFile(0)), pause);
+    auto manager_from_engine = makeManager(modes);
+    EXPECT_EQ(manager_from_engine->restart(1, false), pause);
+
+    if (pause > 0)
+      expectMatchesManager(engine_from_manager, *manager_from_engine, modes, *engine_kernels, pause,
+                          "restart at " + std::to_string(pause));
+    for (UInt p = 0; p < continuation.size(); ++p) {
+      push(engine_from_manager, continuation[p]);
+      manager_from_engine->storeFields(continuation[p].data());
+      expectMatchesManager(engine_from_manager, *manager_from_engine, modes, *engine_kernels,
+                          pause + p + 1, "restart at " + std::to_string(pause) + ", push " + std::to_string(p));
+    }
+    if (::testing::Test::HasFailure())
+      return;
+  }
+}
+
+// A file of a 2D model loads into a 3D model as in SpectralConvolutionManager::restart:
+// the 2D modes are the first modes of the 3D model, scaled by nz.
+/* -------------------------------------------------------------------------- */
+TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
+  RestartDirectory directory("engine_restart_2d_into_3d");
+  const UInt nz = 4;
+  // 2D modes, then the other 3D modes
+  ModeSet modes_2d;
+  for (UInt N : {B + 5, 3u, 30u, 1u, B})
+    modes_2d.addExact(N, 1., 0.);
+  modes_2d.finish();
+  ModeSet modes_3d = modes_2d;
+  for (UInt N : {7u, 2u, 25u, B + 1, 19u, 40u})
+    modes_3d.add(N, 0.5 * N);
+  modes_3d.finish();
+  for (UInt mode = 0; mode < modes_2d.size(); ++mode)
+    ASSERT_EQ(modes_3d.lengths[mode], modes_2d.lengths[mode]);
+
+  std::mt19937_64 generator(9);
+  const UInt pause = 23; // not a block boundary, past several ring lengths
+  auto manager_2d = makeManager(modes_2d);
+  for (UInt p = 0; p < pause; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes_2d.size());
+    manager_2d->storeFields(spectrum.data());
+  }
+  manager_2d->restart(0, true);
+
+  auto kernels = makeKernels(modes_3d);
+  Engine engine(kernels, modes_3d.lengths, modes_3d.c, modes_3d.s);
+  EXPECT_EQ(engine.readRestart(directory.managerFile(0), modes_2d.size(), nz), pause);
+  auto manager_3d = makeManager(modes_3d);
+  EXPECT_EQ(manager_3d->restart(0, false, {modes_2d.size() + 1, nz}), pause);
+
+  // Same history: writing both gives the same bytes
+  manager_3d->restart(2, true);
+  engine.writeRestart(directory.managerFile(3));
+  EXPECT_EQ(fileBytes(directory.managerFile(2)), fileBytes(directory.managerFile(3)));
+
+  expectMatchesManager(engine, *manager_3d, modes_3d, *kernels, pause, "after 2D restart");
+  for (UInt p = 0; p < 2 * B + 1; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes_3d.size());
+    push(engine, spectrum);
+    manager_3d->storeFields(spectrum.data());
+    expectMatchesManager(engine, *manager_3d, modes_3d, *kernels, pause + p + 1,
+                        "2D restart, push " + std::to_string(p));
+  }
+}

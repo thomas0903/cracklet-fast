@@ -34,7 +34,9 @@
 #include "cRacklet_common.hh"
 #include "convolution_manager.hh"
 #include <complex>
+#include <iosfwd>
 #include <memory>
+#include <string>
 #include <vector>
 /* -------------------------------------------------------------------------- */
 
@@ -172,7 +174,11 @@ inline const Real * PreintegratedKernels::row(UInt kernel_id, UInt mode) const {
  * of (1) in another order, so results differ from ConvolutionManager::convolute
  * at roundoff level.
  *
- * Each mode is processed by one
+ * Restart files hold the history in the layout of
+ * SpectralConvolutionManager::restart. Reading one at push p0+1+h replays the
+ * sweep for lanes h..B-1, which need only samples still in the history, and
+ * completes lane h: the same terms in the same order, so a restarted run
+ * continues bitwise as the uninterrupted one. Each mode is processed by one
  * thread, so results do not depend on the thread count.
  */
 class ModalConvolutionEngine {
@@ -228,6 +234,13 @@ public:
   // Convolution of a mode after the last push, equation (1)
   inline std::complex<Real> convolution(UInt mode, Convolution which) const;
 
+  // Write the history in the layout of SpectralConvolutionManager::restart
+  void writeRestart(const std::string & filename) const;
+  // Read such a file, of this model or of a 2D model with nb_2d_modes modes
+  // scaled by scaling_2d (as SpectralConvolutionManager::restart), and rebuild
+  // the partial sums. Returns the number of pushes.
+  UInt readRestart(const std::string & filename, UInt nb_2d_modes = 0, Real scaling_2d = 1.);
+
 private:
   // Pointers to the kernel rows of a mode, indexed by Kernel
   struct KernelRows {
@@ -261,6 +274,26 @@ private:
   void completeLane(UInt mode, UInt block_start, UInt h);
   // Move the last min(B, N) samples of the block that ended at block_start into the ring
   void moveBlockToHistory(UInt mode, UInt block_start);
+  // Rebuild the partial sums of the current block from the history; right
+  // after readRestart, while the rings hold the samples of the current block
+  void rebuildPendingSums();
+  // Where the last push stored its sample ({0, 0} before the first push)
+  struct BlockPosition {
+    UInt block_start;
+    UInt lane;
+  };
+  BlockPosition lastPushPosition() const;
+  // Restart files are read and written in batches of consecutive modes of at
+  // most restart_batch_values values (or one mode). Returns the mode after the
+  // batch that starts at first (modes before end only) and its number of values.
+  UInt restartBatchEnd(UInt first, UInt end, Idx & nb_values) const;
+  // Read the history values of a restart file, calling visit(mode, index in
+  // the ring, value) for each, then the number of pushes
+  enum class RestartFileOutcome { read, too_short, too_long };
+  template <class Visit>
+  RestartFileOutcome readRestartValues(std::ifstream & file, UInt nb_2d_modes,
+                                       Real scaling_2d, Visit visit, UInt & step) const;
+
   // Run body(engine, engine index, mode) for every mode of every engine (all
   // with the same modes), the threads taking chunks of modes as they become
   // free; serial below the threshold of the summed work(engine, mode)
@@ -288,6 +321,8 @@ private:
   static constexpr UInt values_per_lane = 2 * nb_convolutions;
   // Values of the partial sums of one mode (B lanes)
   static constexpr UInt pending_values_per_mode = values_per_lane * block_length;
+  // Values of a batch of restart file I/O (1 MB)
+  static constexpr Idx restart_batch_values = Idx(1) << 17;
 
   std::shared_ptr<PreintegratedKernels> kernels;
   // N of each mode
