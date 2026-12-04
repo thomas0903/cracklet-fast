@@ -345,7 +345,28 @@ void SpectralModel::setLoadingCase(Real load, Real psi, Real phi, bool write) {
 }
 
 /* -------------------------------------------------------------------------- */
+namespace {
+// Stops with an error if the vector given to setter holds fewer than
+// nb_needed values. A longer vector is accepted: only its first nb_needed
+// values are read.
+void checkVectorSize(const std::string & setter, const std::vector<Real> & values,
+		     UInt nb_needed, const std::string & content) {
+  if (values.size() >= nb_needed)
+    return;
+  std::stringstream err;
+  err << setter << " needs a vector of at least " << nb_needed << " values ("
+      << content << "), but got a vector of size " << values.size();
+  cRacklet::error(err);
+}
+} // namespace
+
+/* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingShape(std::vector<Real> shape) {
+  // updateLoads reads one value per element. Before initModel, which pads
+  // loading_ratio with ones up to the number of elements, any size works.
+  if (!loads.empty())
+    checkVectorSize("SpectralModel::setLoadingShape", shape, total_n_ele,
+		    "one per element");
   loading_ratio = shape;
 }
 /* -------------------------------------------------------------------------- */
@@ -378,6 +399,8 @@ void SpectralModel::updateLoads(Real * loading_per_dim) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
     
+  checkVectorSize("SpectralModel::setLoadingFromVector", loading, total_n_ele*dim,
+		  "three components per element");
   for (UInt x = 0; x < n_ele[0]; ++x) {
     for (UInt z = 0; z < n_ele[1]; ++z) {
       for (UInt side = 0; side < 2; ++side) {
@@ -392,6 +415,8 @@ void SpectralModel::setLoadingFromVector(std::vector<Real> loading) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::perturbLoadingFromVector(std::vector<Real> perturbation) {
 
+  checkVectorSize("SpectralModel::perturbLoadingFromVector", perturbation,
+		  total_n_ele*dim, "three components per element");
   for (UInt x = 0; x < n_ele[0]; ++x) {
     for (UInt z = 0; z < n_ele[1]; ++z) {
       for (UInt side = 0; side < 2; ++side) {
@@ -456,6 +481,8 @@ void SpectralModel::updateDisplacements() {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setDisplacements(std::vector<Real> displ,UInt side) {
   
+  checkVectorSize("SpectralModel::setDisplacements", displ, total_n_ele*dim,
+		  "three components per element");
   for (UInt i = 0; i < n_ele[0]; ++i) {
     for (UInt j = 0; j < n_ele[1]; ++j) {
       for (UInt d = 0; d < dim; ++d) {
@@ -468,6 +495,8 @@ void SpectralModel::setDisplacements(std::vector<Real> displ,UInt side) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setVelocities(std::vector<Real> vel,UInt side) {
   
+  checkVectorSize("SpectralModel::setVelocities", vel, total_n_ele*dim,
+		  "three components per element");
   for (UInt i = 0; i < n_ele[0]; ++i) {
     for (UInt j = 0; j < n_ele[1]; ++j) {
       for (UInt d = 0; d < dim; ++d) {
