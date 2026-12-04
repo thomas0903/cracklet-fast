@@ -107,7 +107,7 @@ void CohesiveLawViscoelastic::updateStrengthOfPoints(UInt begin, UInt end,
                                                      const CrackProfile * nor_opening,
                                                      const CrackProfile * shr_opening) {
 
-  for (UInt i = begin; i < end; ++i) {     
+  for (UInt i = begin; i < end; ++i) {
     
     if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
       

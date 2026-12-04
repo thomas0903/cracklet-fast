@@ -307,19 +307,19 @@ void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
 					 const CrackProfile * shr_opening) {
 
   for (UInt i = begin; i < end; ++i) {
-    
+
     if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
-      
+
       nor_strength[i] = max_nor_strength[i];
       shr_strength[i] = max_shr_strength[i];
     }
-    
+
     else {
       formulation->updateStrengthAndIdCrack(nor_strength[i], shr_strength[i],
 					    (*nor_opening)[i], (*shr_opening)[i],
 					    ind_crack[i],
-					    crit_nor_opening[i], crit_shr_opening[i], 
-					    max_nor_strength[i], max_shr_strength[i], 
+					    crit_nor_opening[i], crit_shr_opening[i],
+					    max_nor_strength[i], max_shr_strength[i],
 					    res_nor_strength[i], res_shr_strength[i]);
     }
   }
@@ -384,7 +384,7 @@ void CohesiveLaw::velocityLoop(UInt begin, UInt end){
   CrackProfile & top_velo = *velocities[0];
   CrackProfile & bot_velo = *velocities[1];
 
-  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]); 
+  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]);
   Real normal_correction = 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste);
   Real top_normal_impedance = mu[0]*eta[0];
   Real top_cs = cs[0];
@@ -409,7 +409,7 @@ void CohesiveLaw::velocityLoop(UInt begin, UInt end){
       }
 
       Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1] / top_cs;
-      
+
       if ((nor_strength[i] < trac)||(nor_strength[i]==0))
         law.computeIndepNormalVelocities(ix, iz);
       else {

@@ -358,7 +358,6 @@ public:
   UInt getNbPushes() const { return nb_pushes; }
   const std::vector<UInt> & getHistoryLengths() const { return history_length; }
   const std::shared_ptr<PreintegratedKernels> & getKernels() const { return kernels; }
-  Idx memoryInBytes() const { return memoryInBytes(history_length); }
 
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */
