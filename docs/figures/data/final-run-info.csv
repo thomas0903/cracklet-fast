@@ -2,7 +2,7 @@
 # largest_difference: the largest difference of a field from upstream's over its largest value, any case
 # (here mode2_rate_state_2d after 20 000 steps).
 key,value
-commit,23fa345
-date,2 December 2026
+commit,5a3b17e
+date,4 December 2026
 machine,16-core AMD EPYC Milan
 largest_difference,4.17e-12

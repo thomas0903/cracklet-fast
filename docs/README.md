@@ -9,10 +9,10 @@ cracklet-fast is a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) at u
 
 ## What it gives
 
-- Speed: {{SPEEDUP_PROD_MIN}}x to {{SPEEDUP_PROD_MAX}}x on the three 3D production cases, 1 to 16 threads. Every other case is faster too; small 2D cases gain less from four threads up.
-- Memory: about {{MEM_SAVING_PROD}} less than upstream. Rate-and-state runs keep one convolution engine for both sides and need about {{MEM_RATIO_RS}} of upstream's memory, so at 4096x4096 they fit a 32-core request on your nodes.
+- Speed: 12x to 27x on the three 3D production cases at 256x256, 1 to 16 threads. Every other case is faster too; small 2D cases gain less from four threads up.
+- Memory: about a quarter less than upstream. Rate-and-state runs keep one convolution engine for both sides and need two fifths of upstream's memory, so at 4096x4096 they fit a 32-core request on your nodes.
 - The same results within roundoff, whatever the number of threads.
-- About {{N_BUGS_FIXED}} upstream bugs fixed, each in a commit of its own.
+- Thirty upstream bugs fixed, one commit each.
 
 ## What it changes in the code
 
@@ -25,15 +25,15 @@ The new pieces:
 - threads in the whole time step, with one rule for the point loops;
 - buffered output, and an opt-in single-precision history.
 
-The library differs from upstream by 3104 added and 416 removed lines in 26 files of `src/`, three of them new. It is prepared as {{N_PRS}} small pull requests, one topic each ([the series](upstream-series.md)). The tests, benchmarks, compatibility guards and CI stay in the fork.
+The library differs from upstream by 3104 added and 416 removed lines in 26 files of `src/`, three of them new. It is prepared as about fourteen small pull requests, one topic each ([the series](upstream-series.md)). The tests, benchmarks, compatibility guards and CI stay in the fork.
 
 ## What stays the same
 
-The C++ API, the Python module, the output files and the restart files, which each code reads from the other. Three things differ: code compiled against upstream must be recompiled; code that includes the cRacklet headers is compiled with OpenMP; and on x86 the last digits depend on whether the processor has AVX2. Details in [what changes for a user](changes.md).
+The C++ API, the Python module, and the output and restart files, which each code reads from the other. Three things differ: code compiled against upstream must be recompiled; code that includes the cRacklet headers is compiled with OpenMP; and on x86 the last digits depend on whether the processor has AVX2. Details in [what changes for a user](changes.md).
 
 ## What needs your decision
 
-Most important first, each told in full in the [appendix](appendix/upstream-bugs-and-questions.md#decisions-needed):
+Most important first, each in full in the [appendix](appendix/upstream-bugs-and-questions.md#decisions-needed):
 
 - Should a load along one axis put exactly zero on the others? Slip-weakening runs would then keep one engine (question 8).
 - Is the step counter after a restart meant to be one step ahead (bug 27)?
@@ -41,7 +41,7 @@ Most important first, each told in full in the [appendix](appendix/upstream-bugs
 - Do your rate-and-state runs ever treat the two sides differently? If not, they keep one engine throughout (questions 56, 57).
 - Would you run the benchmark job on one of your nodes (question 6, [the recipe](../benchmarks/cluster/README.md))?
 
-{{N_OPEN_QUESTIONS}} smaller questions are there too, among them keeping OpenMP linked publicly (10) and repairing the K12 kernel files (51).
+Fourteen smaller questions are there too, among them keeping OpenMP linked publicly (10) and repairing the K12 kernel files (51).
 
 ## What was not measured
 
