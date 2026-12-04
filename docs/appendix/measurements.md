@@ -6,7 +6,7 @@ The numbers behind [results.md](../results.md), each with when and on what code 
 
 ### The machine
 
-The final run uses one cloud machine: AMD EPYC Milan, 16 vCPUs, one socket, 30 GiB, AVX2 without AVX-512, Ubuntu 24.04, GCC 13.3, FFTW 3.3.10, transparent huge pages `madvise`. Both codes are Release builds with OpenMP and upstream's flags (`-O3 -DNDEBUG -DAKANTU_NDEBUG`); the fork adds `-fno-math-errno` and picks its AVX2 sweep at load time. Timing runs held the machine alone.
+The final run uses a cloud machine: AMD EPYC Milan, 16 vCPUs, one socket, 30 GiB, AVX2 without AVX-512, Ubuntu 24.04, GCC 13.3, FFTW 3.3.10, transparent huge pages `madvise`. Both codes are Release builds with OpenMP and upstream's flags (`-O3 -DNDEBUG -DAKANTU_NDEBUG`); the fork adds `-fno-math-errno` and picks its AVX2 sweep at load time. Timing runs held the machine alone.
 
 ### The targets
 
@@ -14,7 +14,7 @@ Set by the owner at the start: at least 10x less wall time than upstream for the
 
 Where each target stands:
 
-| target | final run, and the sections below |
+| target | where it stands |
 |---|---|
 | 10x on the production 3D cases | Every row, 11.7x to 27.5x, 256x256 to 1024x1024 |
 | 10x on the other 3D cases | 34 of 38 rows; four at 9.7x to 9.998x |
@@ -51,7 +51,7 @@ A history fills one entry per step, so the convolution costs less early in a run
 The standard tier runs every case at 1, 2, 4, 8 and 16 threads (`rough_surface_3d` and `asperity_restart_3d_output` at 1, 4 and 16), three repetitions, five at 16 threads, field dumps at every thread count. The large tier runs the 3D cases at four times the grid points; the xlarge tier the three production-type cases at 1024x1024 on 16 threads, once.
 
 - Speedup is upstream's wall time of the whole process, set-up and output included, divided by the fork's, both medians over the repetitions.
-- Both codes run the same sources, compiler and settings. Upstream's baseline in `benchmarks/results/` was recorded on 1 and 2 December 2026 on the same machine, the fork on 4 December, so every speedup compares two sessions. Upstream timed again on 4 December on the two production cases at 256x256 was within 2% of the baseline at one thread and 0.89 to 1.08 of it at 16 threads (its two slip-weakening runs differed by 19%). The speedups of that session, 12.2x and 24.2x for slip weakening at 1 and 16 threads and 15.1x and 29.1x for rate and state, are within 6% of those from the baseline.
+- Both codes run the same sources, compiler and settings. Upstream's baseline in `benchmarks/results/` was recorded on 1 and 2 December 2026 on an earlier machine of the same type, the fork on 4 December on another, so every speedup compares two sessions on two machines. Upstream timed again on the machine of the final run, on the two production cases at 256x256, was within 2% of the baseline at one thread and 0.89 to 1.08 of it at 16 threads (two slip-weakening runs differed by 19%). The speedups against it, 12.2x and 24.2x for slip weakening at 1 and 16 threads and 15.1x and 29.1x for rate and state, are within 6% of the baseline's.
 - Peak memory is the largest resident set over the repetitions, from `os.wait4`.
 
 ## Tolerances and differences
@@ -136,7 +136,7 @@ To fit 235 GB with two engines the fork would need about a sixth less. A cohesiv
 
 14 of the 25 2D rows are below 10x, most from four threads up; the two rate-and-state cases stay above it to 4 or 8 threads and `bimaterial_2d` is back above it at 16. `viscoelastic_2d` misses at every thread count, 6.3x to 9.4x: its law runs upstream's Newton solver, gains little over upstream and takes about a quarter of a one-thread run.
 
-A 2D step of the fork lasts a fraction of a millisecond at 16 threads. Each parallel region leaves a few microseconds of work per thread, about what starting the region and its closing barrier cost. Profiles at 16 threads, on 2 December 2026 on the code before the slimming, found 72 to 84% of the CPU samples in threads waiting in the OpenMP runtime, against 16 to 42% for upstream, whose steps are six to nine times longer and worth sharing.
+A 2D step of the fork lasts a fraction of a millisecond at 16 threads. Each parallel region leaves a few microseconds of work per thread, about what starting the region and its closing barrier cost. Profiles at 16 threads of the code before the slimming (2 December 2026) found 72 to 84% of the CPU samples in threads waiting in the OpenMP runtime, against 16 to 42% for upstream, whose steps are six to nine times longer and worth sharing.
 
 What would be needed is the whole step in one parallel region, with barriers between the stages. The staged public calls cannot share a region, so this needs a new entry point for a whole step. Its gain was estimated at 20 to 30%, not enough for 10x on `viscoelastic_2d`, and the owner's rule was to stop at 10x unless going further costs no readability. Production runs are 3D. Some pieces dropped in the slimming made a few 2D rows slower ([last section](#what-the-reduction-of-the-code-cost)).
 
@@ -155,7 +155,7 @@ On the same machine an AVX-512 version of the sweep gave the same bits as the AV
 
 ## 16 to 64 threads
 
-On 2 and 3 December 2026 one socket of a shared 96-core AMD EPYC 9654 server (Zen 4, four NUMA nodes of 24 cores) timed the maintainers' thread counts, with the code of those days, while other users kept 25 to 60 hardware threads busy. [benchmarks/results/many-threads-epyc9654.md](../../benchmarks/results/many-threads-epyc9654.md) is the full record.
+On 2 and 3 December 2026 one socket of a shared 96-core AMD EPYC 9654 server (Zen 4, four NUMA nodes of 24 cores) timed the maintainers' thread counts, with the code of those days, while other users kept 25 to 60 hardware threads busy. [Full record](../../benchmarks/results/many-threads-epyc9654.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../figures/epyc9654-speedup-dark.svg">

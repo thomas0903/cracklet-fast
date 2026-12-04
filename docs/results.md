@@ -25,7 +25,7 @@ Every case is faster than upstream at every thread count. A few other 3D rows si
   <img alt="Speedup of the production 3D cases against grid size at 16 and 4 threads: lower on each larger grid, above 10x up to 1024x1024; larger grids not measured" src="figures/speedup-grid-size-light.svg">
 </picture>
 
-The speedup falls as the grid grows and stays above 10x up to 1024x1024. The work that touches every mode at every step takes a growing share of the fork's time, so at 4096x4096 it is likely lower ([measurements](appendix/measurements.md#large-and-xlarge-tiers)).
+The speedup falls as the grid grows and stays above 10x up to 1024x1024. Work that touches every mode at every step takes a growing share of the fork's time, so at 4096x4096 it is likely lower ([measurements](appendix/measurements.md#large-and-xlarge-tiers)).
 
 ## Memory
 
@@ -38,7 +38,7 @@ The fork needs less memory than upstream on the production cases. At 4096x4096 a
 
 ## Same results
 
-Every field of every case stays within the tolerance, 1e-9 of the field's largest value; the largest difference is about 4e-12, after 20 000 steps. The fork gives the same bits at every thread count ([details](appendix/measurements.md#tolerances-and-differences)).
+Every field stays within the tolerance, 1e-9 of its largest value; the largest difference is about 4e-12, after 20 000 steps. The fork gives the same bits at every thread count ([details](appendix/measurements.md#tolerances-and-differences)).
 
 ## Other machines
 
@@ -51,7 +51,7 @@ On a 4-core Intel Ice Lake machine, the generation of the maintainers' nodes, ev
 - Two sockets.
 - A long run on fragmented memory.
 
-Every speedup compares two sessions, since upstream was timed earlier; timing upstream again on two cases moved them by at most 6%. `benchmarks/cluster/bench_node.sh` measures the first three on one of the maintainers' nodes, both codes in one job ([how](../benchmarks/cluster/README.md)).
+Both codes were timed days apart on two machines of one type; upstream timed again on the fork's machine moved two cases' speedups by at most 6%. `benchmarks/cluster/bench_node.sh` measures the first three on one of the maintainers' nodes, both codes in one job ([how](../benchmarks/cluster/README.md)).
 
 ## Reproducing
 
