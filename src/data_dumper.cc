@@ -65,8 +65,7 @@ char * formatValue(char * out, Real value) {
   return out + std::snprintf(out, max_value_chars, "%.9e", value);
 }
 
-// Writes value as a stream prints an unsigned integer. A digit loop: for the
-// small numbers of crack ids it is faster than std::to_chars of libstdc++.
+// Writes value as a stream prints an unsigned integer
 char * formatValue(char * out, UInt value) {
 
   char reversed_digits[16];

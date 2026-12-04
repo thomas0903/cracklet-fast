@@ -237,3 +237,44 @@ The sum was measured as a whole on 4 December 2026: the slimmed `main` against `
 - With `OMP_WAIT_POLICY=passive` the two small 2D rate-and-state cases are 1.4x to 1.9x slower at 8 to 16 threads (`mode2_rate_state_2d` only at 16), while `bimaterial_2d` and `mode2_slip_weakening_2d` are 7 to 14% faster and `viscoelastic_2d` within 2%.
 
 Kept after measuring: threads in the viscoelastic law, the two sides side by side on medium grids, the skipping of exactly-zero inputs, the buffered output, huge pages, the AVX2 sweep and the blocked FFTs.
+
+## Speed after each branch
+
+The [upstream series](../upstream-series.md) timed on 4 December 2026 on the 16-core cloud machine in one session: the three production cases at 256x256, the library of upstream and of each branch with the benchmark cases of `main`, wall time of the whole run, median of 3 to 5 repetitions, neighbours timed in A B B A order. Medians per branch: [series-speed.csv](../figures/data/series-speed.csv). Upstream's own 16-thread runs drifted by about 10% over the session, so the 16-thread ratios of upstream to 05 carry that much (with upstream's fastest runs the top is about 22x on slip weakening instead of 26x); the one-thread column spreads below 1%. 01 and 02 were not timed on their own, 03, 05 and 14 only at 16 threads.
+
+Speedup over upstream after each branch:
+
+| after | 1 thread: slip weakening | rate and state | rough surface | 16 threads: slip weakening | rate and state | rough surface |
+|---|---:|---:|---:|---:|---:|---:|
+| upstream | 321 s | 330 s | 701 s | 72.2 s | 77.4 s | 142.5 s |
+| 03 | | | | 1.14 | 1.09 | 1.13 |
+| 04 | 1.02 | 1.00 | 1.02 | 1.06 | 0.97 | 1.09 |
+| 05 | | | | 1.19 | 1.09 | 1.22 |
+| 06 | 9.18 | 7.21 | 9.26 | 7.26 | 3.65 | 6.27 |
+| 07 | 12.57 | 9.06 | 12.50 | 7.82 | 3.81 | 6.78 |
+| 08 | 12.27 | 9.77 | 12.30 | 7.55 | 3.80 | 6.52 |
+| 09 | 12.30 | 9.79 | 12.26 | 11.40 | 4.48 | 9.01 |
+| 10 | 12.43 | 9.77 | 12.33 | 24.89 | 4.54 | 22.86 |
+| 11 | 12.31 | 11.34 | 12.30 | 25.96 | 23.51 | 23.70 |
+| 12 | 12.37 | 15.57 | 12.25 | 23.97 | 28.45 | 22.95 |
+| 13 | 12.38 | 15.51 | 12.28 | 26.11 | 29.91 | 24.09 |
+| 14 | | | | 26.24 | 28.74 | 24.82 |
+
+Each branch against the branch below (above 1: faster; a star: the ranges of the repetitions do not overlap), with the peak memory. At one thread 04 is compared with upstream and 06 with 04.
+
+| branch | 1 thread: slip weakening | rate and state | rough surface | 16 threads: slip weakening | rate and state | rough surface | memory, this/below |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 03 | | | | 1.14* | 1.09 | 1.13* | 1.00 |
+| 04 | 1.016* | 0.997 | 1.018* | 0.93* | 0.90* | 0.96 | 1.00 |
+| 05 | | | | 1.12* | 1.12* | 1.12* | 1.00 |
+| 06 | 9.04* | 7.23* | 9.09* | 6.11* | 3.35* | 5.15* | 0.75 |
+| 07 | 1.37* | 1.26* | 1.35* | 1.08 | 1.05 | 1.08* | 1.00 |
+| 08 | 0.976 | 1.079* | 0.984* | 0.97 | 1.00 | 0.96 | 1.00 |
+| 09 | 1.002 | 1.002 | 0.996 | 1.51* | 1.18* | 1.38* | 1.00 |
+| 10 | 1.010 | 0.998 | 1.006 | 2.18* | 1.01 | 2.54* | 1.00 |
+| 11 | 0.991 | 1.160* | 0.997 | 1.04 | 5.18* | 1.04 | 1.00 |
+| 12 | 1.004 | 1.374* | 0.996 | 0.92 | 1.21* | 0.97 | 1.00, 0.55 for rate and state |
+| 13 | 1.001 | 0.996 | 1.002 | 1.09 | 1.05 | 1.05 | 1.00 |
+| 14 | | | | 1.01 | 0.96 | 1.03 | 1.00; 0.58 to 0.62 with the single-precision history |
+
+The starred 16-thread ratios of 03, 04 and 05 are the machine's drift, not effects of those branches: 05 adds only a class that nothing calls, and a second batch gave 04 and 05 the same time. Peak memory is 1447 MiB for upstream to 05, 1075 MiB from 06 on and 586 MiB for rate and state from 12 on. Two smaller timings on the same machine, 5 interleaved runs each: 08 makes the 2D cases faster on one thread (`mode2_rate_state_2d` 1.57x, `mode2_slip_weakening_2d` 1.16x, `bimaterial_2d` 1.11x, standard grids) and changes nothing measurable on 16 threads; 13 makes one dump of a field of 65,536 values 3.5x faster as text (13.6 to 14.0 ms down to 3.9 ms) and 3.6x to 4.4x as binary (1.10 to 1.36 ms down to 0.31 ms), medians of 200 dumps, while the output case `asperity_restart_3d_output` stays within 2%.

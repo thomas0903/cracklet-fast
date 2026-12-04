@@ -18,7 +18,7 @@ A fork of [cRacklet](https://gitlab.com/cracklet/cracklet) at upstream commit `6
 
 New: a convolution engine (five sums per mode, one pass over the history per 16 steps, an AVX2 version), a shared kernel table, one engine while the sides mirror, blocked FFTs, threads in the whole step, buffered output, an opt-in single-precision history.
 
-The library diff against upstream: 3104 lines added and 416 removed in 26 files of `src/`, three new. It is planned as about fourteen pull requests, one topic each (the largest, the convolution engine, is about 950 lines); nothing has been opened on the upstream project ([the series](upstream-series.md)). Each pull request carries the unit tests that prove its topic; the benchmark harness, the compatibility guards, the fork's CI and the remaining tests stay in the fork.
+The library diff against upstream: 3097 lines added and 417 removed in 26 files of `src/`, three new. It is cut into fourteen branches of this repository, one topic each, to become pull requests (the largest, the convolution engine, adds about 1160 lines to `src/`); nothing has been opened on the upstream project ([the series](upstream-series.md)). Each pull request that changes behaviour carries trimmed unit tests of its topic (04 and 07 carry none); the benchmark harness, the compatibility guards, the fork's CI and the remaining tests stay in the fork.
 
 ## What maintaining it costs
 
@@ -51,6 +51,6 @@ In reading order:
 - [Results](results.md): how fast, on what, how sure.
 - [What changes for a user](changes.md): programs, builds, results.
 - [How the code works](design.md): for a reviewer.
-- [The upstream series](upstream-series.md): the planned pull requests.
+- [The upstream series](upstream-series.md): the branches prepared as pull requests.
 - [How it got faster](how-it-got-faster.md): the plain-language explanation, for anyone new to the code or to performance work.
 - [Appendix](appendix/): measurements, details, bugs and questions, further work.

@@ -1,56 +1,61 @@
 # The upstream series
 
-The library changes of this fork are planned as about fourteen pull requests, one topic each (the largest, the convolution engine, is about 950 lines), prepared as branches in this repository, stacked on upstream `64520a3` to give the library of `main`. Nothing has been opened on the upstream project.
+The library changes of this fork are cut into fourteen branches, `upstream/01-...` to `upstream/14-...`, one topic each, the first on cRacklet `64520a3` and each on the one before. Stacked, they give the library of `main`. Nothing has been opened on the upstream project.
 
-## The series
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/series-speed-dark.svg">
+  <img alt="Speedup over upstream after each branch, three production cases: on one thread 7x to 9x after 06 and 9x to 16x at the top, on 16 threads 23x to 30x after 11" src="figures/series-speed-light.svg">
+</picture>
 
-Sizes are estimated lines added in `src/`; the stack follows the table's order, and "Needs" names what a branch really requires. "On its own": what a branch brings with the ones it needs ([measurements](appendix/measurements.md)).
+Most of the one-thread gain comes from 06 and the gain on 16 threads from 09, 10 and 11; 12 cuts the memory and the time of rate and state. One session at 256x256, with about 10% of uncertainty on the 16-thread values from the timing of upstream ([full table](appendix/measurements.md#speed-after-each-branch)).
 
-| | Topic | On its own | Size | Needs |
-|---:|---|---|---:|---|
-| 1 | Test driver and build | Bugs 9, 10, 12, 15 to 18, 34j, 34k, 50; Release default | 100 | upstream |
-| 2 | Small bug fixes | Bugs 1, 25, 26, 31, 34d to 34i, 36, 40 | 135 | 1 |
-| 3 | Model and FFT lifetime | Bugs 19, 34a, 38 | 100 | 1 |
-| 4 | No temporaries in the time step | Fewer passes over the fields, little gain alone | 145 | 3 |
-| 5 | [Shared kernel table](design.md#the-shared-kernel-table) | Bug 34c; with 6, the memory saving | 310 | 4 |
-| 6 | [Block convolution engine](design.md#the-convolution-engine) | Most of the one-thread gain; bugs 23, 34b, 37 | 950 | 5 |
-| 7 | AVX2 sweep, large memory pages | AVX2: 22% at one thread, 7 to 8% at 16; pages: 4 to 22% | 60 | 6 |
-| 8 | [Exactly-zero inputs](design.md#inputs-that-are-exactly-zero) | Rate and state: two of five sums skipped | 100 | 7 |
-| 9 | [Blocked FFTs](design.md#the-ffts) | Bug 21; 4096x4096 transforms 324 to 254 ms on 16 threads | 170 | 3 |
-| 10 | [Threads](design.md#threads) in the step and the cohesive laws | Most of the gain from threads | 250 | 8, 9 |
-| 11 | Rate and state on threads | Rate and state on many threads | 275 | 10 |
-| 12 | [One engine](design.md#one-engine-for-identical-materials) | Rate and state: 0.54 of the memory, 0.72 to 0.89 of the step time | 225 | 11 |
-| 13 | Buffered dumpers | Faster output, same bytes | 120 | 1 |
-| 14 | [Single-precision history](design.md#single-precision-history) | An option: 0.58 of the memory | 35 | 12 |
+## Taking them
 
-So 2, 3 and 13 can be taken on upstream with branch 1 alone, and 9 with 3. These rounded estimates, made before the branches exist, add up to about 2980 of the 3104 lines the library adds.
+Review a branch against the one below (01 against `64520a3`); a branch contains every branch below it:
 
-Checks: the top of the stack equals the library of `main` (`git diff <last branch> main -- src cmake CMakeLists.txt python` is empty but for a short allowlist), `tools/compare_test_outputs.sh` between consecutive branches says `IDENTICAL` except after the bug fixes, the engine (roundoff) and one engine (zero signs in a restart file), and each branch passes the fork's CI. What upstream's own CI would need: [overview](README.md#what-maintaining-it-costs).
-
-## Description template
-
-```markdown
-## <Topic in a few words>
-
-<Two to four plain sentences: what the change does.>
-
-Why: <the gain on the production cases, one number, or "fixes upstream bug N: <one line>">.
-
-What a user sees: <one to three bullets, or "nothing">.
-
-Results: <bitwise identical to the branch before | differ at roundoff level, at most X of a field's largest value | change only where the bug was: ...>.
-Speed and memory: <one line; link to the fork's measurements>.
-
-How to review:
-- <file 1>: <what to look at first>
-- The one new idea: <name>, explained in <link to the design.md section in the fork>.
-
-Tests: <the tests that guard it and where they live>.
-Depends on: <previous branch>.
-Not in this pull request: <what a reviewer might expect and will find elsewhere>.
+```sh
+git fetch https://github.com/thomas0903/cracklet-fast.git 'refs/heads/upstream/*:refs/remotes/fork/upstream/*'
+git log --reverse -p fork/upstream/08-zero-inputs..fork/upstream/09-blocked-ffts
 ```
 
+Take one topic alone on a base where it was cherry-picked, built and tested: 03 on 01, 09 on 04, 12 on 10, 13 on 02, 14 on 12. For example:
 
-## What travels
+```sh
+git switch -c dumpers fork/upstream/02-bug-fixes
+git cherry-pick fork/upstream/12-one-engine..fork/upstream/13-buffered-dumpers
+```
 
-Each pull request carries the library code and its comments, which stand on their own, README lines where behaviour or an option changes, and the unit tests that prove its topic. The benchmark harness, the compatibility guards, the fork's CI and the remaining tests stay in the fork, with these pages and `CONTRIBUTING.md`.
+## The branches
+
+Lines against the branch below, tests included; each link leads to the text of the pull request.
+
+| Branch | Topic | Lines | Stack base | Can be taken after |
+|---|---|---|---|---|
+| [01](upstream-series/01-build-and-test-driver.md) | Test driver and build fixes | +164 -36 | upstream | upstream |
+| [02](upstream-series/02-bug-fixes.md) | Small library bug fixes | +653 -13 | 01 | 01 |
+| [03](upstream-series/03-fft-and-model-lifetime.md) | FFT set-up owned by each profile | +481 -22 | 02 | 01 |
+| [04](upstream-series/04-step-without-temporaries.md) | One pass per stage of the time step | +238 -58 | 03 | 03 |
+| [05](upstream-series/05-kernel-table.md) | Shared kernel table | +798 | 04 | review with 06 |
+| [06](upstream-series/06-convolution-engine.md) | Block convolution engine | +1961 -267 | 05 | 05 |
+| [07](upstream-series/07-avx2-and-huge-pages.md) | AVX2 sweep, huge pages | +78 -5 | 06 | 06 |
+| [08](upstream-series/08-zero-inputs.md) | Inputs that are exactly zero | +245 -8 | 07 | 07 |
+| [09](upstream-series/09-blocked-ffts.md) | FFTs independent of the thread count | +380 -45 | 08 | 04 |
+| [10](upstream-series/10-threads.md) | Threads in the step and the cohesive laws | +616 -41 | 09 | 09 |
+| [11](upstream-series/11-rate-and-state-threads.md) | Rate and state law on threads | +177 -26 | 10 | 10 |
+| [12](upstream-series/12-one-engine.md) | One engine for identical materials | +646 -21 | 11 | 10 |
+| [13](upstream-series/13-buffered-dumpers.md) | Buffered dumpers | +274 -11 | 12 | 02 |
+| [14](upstream-series/14-single-precision.md) | Single-precision history | +162 -40 | 13 | 12 |
+
+Review and merge 05 with 06, which first calls it. 04 writes its loops for a block of points, so that 10 only adds threads; FFTW's own threads stay until 09, so that 03 changes no result.
+
+Every commit builds with GCC and OpenMP and passes upstream's test programs, against their unchanged `.verified` files, and its unit tests; every branch also does with clang without OpenMP. Consecutive branches write the same bytes at one and four threads, except after 06 (summation order) and 07 (AVX2 multiply-adds): 27 restart files change, by at most 3.8e-13 and 3.2e-13 of their largest value, and no printed output.
+
+Two library blocks stay in the fork, the option `CRACKLET_BENCHMARKS` and the `CRACKLET_CXX_FLAGS_<CONFIG>` cache entries that `benchmarks/run.py` reads, with the harness, the compatibility guards, CI, `tools/`, these pages and most unit tests.
+
+## Checking the series
+
+```sh
+tools/series/check_series.sh main
+```
+
+It checks, on the branches of `origin`, that each contains the one before and touches none of the fork's tooling, and that the last holds the library of `main` apart from the two fork-only blocks. Results are compared with [`tools/compare_test_outputs.sh`](../tools/compare_test_outputs.sh).

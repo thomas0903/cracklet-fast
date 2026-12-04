@@ -401,15 +401,15 @@ void RateAndStateLaw::updateInterfaceConditions() {
     // Updates element_idx from phi[element_idx] and returns false if it fails.
     // Apart from nb_t_stp and the constants of the law, it reads only fields
     // of element_idx, which the threads and the replay below rely on. It
-    // writes only its outputs, phi_after_step and cf, which it writes before
-    // reading, so a failed pass leaves phi as it was and the next pass writes
+    // writes only outputs of element_idx: phi_after_step, cf (before reading
+    // it), the velocities and the traction of both sides and fric_strength.
+    // A failed pass therefore leaves phi as it was, and the next pass writes
     // every output again. A failure is silent without report, so that
     // elements can be updated on threads; with report it prints the warning
     // and doubles nb_t_stp, or raises the error. The replay of the lowest
     // failed element runs the same code on the same inputs and so fails
-    // again; a replay that succeeded would end the step with phi not
-    // committed. report is std::true_type or std::false_type, so that each
-    // call gets its own copy, which the compiler inlines.
+    // again. report is std::true_type or std::false_type, so that each call
+    // gets its own copy, which the compiler inlines.
     auto updateElement = [&](UInt element_idx, auto report) {
       // Compute nodal velocity magnitude from 2D components
       Real nodal_velocity_magnitude =
@@ -624,9 +624,10 @@ void RateAndStateLaw::updateInterfaceConditions() {
       }
     }
 
-    // Refines the internal time step or raises the error
-    if (first_failed_element < n_ele)
-      updateElement(first_failed_element, std::true_type());
+    // Refines the internal time step or raises the error. A replay that
+    // succeeded would end the step without committing phi.
+    if (first_failed_element < n_ele && updateElement(first_failed_element, std::true_type()))
+      cRacklet::error("RateAndStateLaw: an element that failed on the threads succeeded alone");
 
     // If no elements triggered refinement, interface computation is successful
     if (!reset_flag) {

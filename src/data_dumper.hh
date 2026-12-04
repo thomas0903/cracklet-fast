@@ -99,7 +99,7 @@ public:
       break;
     }
   }
-  // Print a backspace in the output file (and flush a binary file, so that
+  // Print a newline in the output file (and flush a binary file, so that
   // every output file holds complete dumps between calls)
   void endl(){if(output_format==_text){file << std::endl;} else {file.flush();}}
   // Accessor to Dumper's ofstream

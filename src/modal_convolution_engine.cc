@@ -39,6 +39,7 @@
 #include <limits>
 #include <new>
 #include <numeric>
+#include <sstream>
 #include <typeinfo>
 #include <utility>
 #if defined(_OPENMP)
@@ -268,7 +269,7 @@ void PreintegratedKernels::fillRow(UInt r, UInt from, UInt to) {
 #define CRACKLET_SWEEP_ATTRIBUTES
 #endif
 
-// Below about 0.1 ms of work on one thread, starting threads costs more than it saves
+// Below this amount of work, starting threads costs more than it saves
 Idx ModalConvolutionEngine::parallel_work_threshold = 200000;
 bool ModalConvolutionEngine::skip_zero_inputs = true;
 
@@ -834,7 +835,7 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
 }
 
 /* -------------------------------------------------------------------------- */
-void ModalConvolutionEngine::completeLane(UInt mode, UInt block_start, UInt h) {
+void ModalConvolutionEngine::completeLane(UInt mode, UInt /* block_start */, UInt h) {
 
   const UInt N = history_length[mode];
   const Real c = cos_angle[mode];

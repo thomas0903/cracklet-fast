@@ -799,7 +799,7 @@ SpectralModel::~SpectralModel(){
 
   // (the profiles finalize their FFTs when they are destroyed)
   this->data_finalize();
-  
+
   delete displ_jump;
   delete veloc_jump;
 
@@ -813,7 +813,7 @@ SpectralModel::~SpectralModel(){
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::computeStress() {
-  
+
   Real normalize = 1/(Real)total_n_ele; //manuel FFTW
 
   const Idx nb_modes = total_nele_fft-1;

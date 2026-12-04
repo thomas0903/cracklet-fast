@@ -58,9 +58,8 @@ inline bool useThreads(UInt n_points, UInt min_points) {
 #endif
 }
 
-// Number of the calling thread in its team, number of threads of the team
-// (0 and 1 outside of a parallel region), and the largest team of the next
-// parallel region
+// Number of the calling thread in its team, and number of threads of the
+// team (0 and 1 outside of a parallel region)
 inline UInt threadNumber() {
 #if defined(_OPENMP)
   return omp_get_thread_num();
@@ -71,13 +70,6 @@ inline UInt threadNumber() {
 inline UInt teamSize() {
 #if defined(_OPENMP)
   return omp_get_num_threads();
-#else
-  return 1;
-#endif
-}
-inline UInt maxTeamSize() {
-#if defined(_OPENMP)
-  return omp_get_max_threads();
 #else
   return 1;
 #endif

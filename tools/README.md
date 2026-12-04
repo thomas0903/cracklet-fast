@@ -23,6 +23,13 @@ of the sweep in `src/modal_convolution_engine.cc` the loader picks on each.
 CI runs it in the `avx512-sde` jobs; run it yourself after changing the
 sweep, its `target_clones` list or the compiler flags.
 
+`series/check_series.sh [ref]` checks the branches prepared for upstream
+([docs/upstream-series.md](../docs/upstream-series.md)), as fetched from
+`origin`: that each contains the one before, the first one upstream's
+`64520a3`, that none touches the fork's tooling, and that the last one holds
+the library of the ref (default `main`), apart from the two fork-only blocks
+it names.
+
 `compat/` holds the compatibility tools: snapshots and comparisons of the
 public C++ API and the Python interface, restart files exchanged between
 upstream and this fork, the examples of two builds side by side, and a check
