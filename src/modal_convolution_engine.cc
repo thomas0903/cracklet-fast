@@ -38,6 +38,7 @@
 #include <iostream>
 #include <limits>
 #include <new>
+#include <numeric>
 #include <sstream>
 #include <typeinfo>
 #include <utility>
@@ -950,7 +951,7 @@ UInt ModalConvolutionEngine::restartBatchEnd(UInt first, UInt end, Idx & nb_valu
 }
 
 /* -------------------------------------------------------------------------- */
-void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
+void ModalConvolutionEngine::writeRestart(const std::string & filename, bool mirror_image) const {
 
   std::ofstream file(filename, std::ios::out | std::ios::binary);
   if (!file.is_open())
@@ -983,6 +984,10 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename) const {
           }
         }
       }
+      // u1 and u3 lie along the interface, u2 is normal to it
+      if (mirror_image && (component != 1))
+        for (Real & value : batch)
+          value = mirroredAlongInterface(value);
       file.write(reinterpret_cast<const char *>(batch.data()), sizeof(Real) * batch.size());
     }
   }
@@ -1019,7 +1024,8 @@ ModalConvolutionEngine::readRestartValues(std::ifstream & file, UInt nb_2d_modes
             Real value = values[slot];
             if (from_2d) // the 3D mode (k, 0) is nz times the 2D mode k
               value *= scaling_2d;
-            visit(mode, (Idx)entry_size * slot + 2 * component + part, value);
+            if (!visit(mode, (Idx)entry_size * slot + 2 * component + part, value))
+              return RestartFileOutcome::different;
           }
         }
       }
@@ -1054,7 +1060,10 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
   UInt step;
   const RestartFileOutcome outcome = readRestartValues(
       file, nb_2d_modes, scaling_2d,
-      [this](UInt mode, Idx index, Real value) { historyOf(mode)[index] = value; },
+      [this](UInt mode, Idx index, Real value) {
+        historyOf(mode)[index] = value;
+        return true;
+      },
       step);
   if (outcome == RestartFileOutcome::too_short)
     cRacklet::error("The restart file for convolutions is shorter than this model expects");
@@ -1073,4 +1082,97 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
 
   std::cout << "Restarting convolution from step no " << step << std::endl;
   return step;
+}
+
+/* -------------------------------------------------------------------------- */
+namespace {
+// Whether mirror is the mirror image of value, +0 and -0 counted equal, and
+// value is 0 or within bounds (false for a NaN)
+template <class Value>
+inline bool mirrorsSample(Value value, Value mirror, bool normal, const Real * bounds) {
+  const Value expected = normal ? value : Value(ModalConvolutionEngine::mirroredAlongInterface(value));
+  const Real magnitude = std::fabs(value);
+  return (mirror == expected) && ((value == 0) || ((magnitude >= bounds[0]) && (magnitude <= bounds[1])));
+}
+} // namespace
+
+/* -------------------------------------------------------------------------- */
+bool ModalConvolutionEngine::restartFileIsMirrorImage(const std::string & filename,
+                                                      UInt nb_2d_modes, Real scaling_2d) const {
+
+  std::ifstream file(filename, std::ios::in | std::ios::binary);
+  if (!file.is_open() || (nb_2d_modes > getNbModes()))
+    return false;
+  // Right after readRestart the rings hold the file this engine read. The
+  // modes of a 3D model that a 2D file does not hold start from zero on both
+  // sides, as do the slots a file holds as zero.
+  UInt step;
+  const RestartFileOutcome outcome = readRestartValues(
+      file, nb_2d_modes, scaling_2d,
+      [this](UInt mode, Idx index, Real value) {
+        // index % entry_size is 2*component + part: u2 is component 1
+        const bool normal = (index % entry_size) / 2 == 1;
+        return mirrorsSample(historyOf(mode)[index], value, normal, mirrored_sample_bounds);
+      },
+      step);
+  return (outcome == RestartFileOutcome::read) && (step == nb_pushes);
+}
+
+/* -------------------------------------------------------------------------- */
+bool ModalConvolutionEngine::isMirrorImage(const Real * spectrum, const Real * mirror_spectrum,
+                                           UInt nb_modes) {
+
+  const Idx n = 2 * (Idx)nb_modes; // values per component
+  bool mirrored = true;
+  // An "and" over the values, so the result does not depend on the threads.
+  // The reduction variable is written by name: what happens to a write
+  // through a reference (a lambda capturing it) is unspecified in OpenMP.
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static) reduction(&& : mirrored) \
+  if ((n * 3 >= parallel_work_threshold) && !omp_in_parallel())
+#endif
+  for (Idx i = 0; i < n; ++i)
+    for (UInt component = 0; component < 3; ++component) // u2 is component 1
+      mirrored = mirrored && mirrorsSample(spectrum[component * n + i],
+                                           mirror_spectrum[component * n + i],
+                                           component == 1, mirrored_sample_bounds);
+  return mirrored;
+}
+
+/* -------------------------------------------------------------------------- */
+void ModalConvolutionEngine::setToMirrorImageOf(const ModalConvolutionEngine & other) {
+
+  if ((other.history_length != history_length) || (other.kernels != kernels) ||
+      (other.cos_angle != cos_angle) || (other.sin_angle != sin_angle))
+    cRacklet::error("ModalConvolutionEngine: a mirror image needs the same modes and kernels");
+
+  // On the threads, in the ranges in which the constructor zeroed the modes
+  forEachModeEvenly(
+      {this}, std::accumulate(history_length.begin(), history_length.end(), Idx(0)),
+      [&other](ModalConvolutionEngine * e, UInt, UInt mode) {
+        // History entries and block buffer: {u1, u2, u3}, real and imaginary parts
+        auto mirrorEntries = [](const Real * from, Real * to, Idx nb_entries) {
+          for (Idx i = 0; i < nb_entries * entry_size; ++i)
+            to[i] = ((i % entry_size) / 2 == 1) ? from[i] : mirroredAlongInterface(from[i]);
+        };
+        mirrorEntries(other.historyOf(mode), e->historyOf(mode), e->history_length[mode]);
+        mirrorEntries(other.blockOf(mode), e->blockOf(mode), B);
+        // Partial sums: the convolutions of u2 are the same, those of uL and uT mirrored
+        for (UInt l = 0; l < B; ++l) {
+          const Real * from = other.laneOf(mode, l);
+          Real * to = e->laneOf(mode, l);
+          for (UInt c = 0; c < nb_convolutions; ++c) {
+            const bool of_u2 = (c == _h12_u2) || (c == _h22_u2);
+            for (UInt part = 0; part < 2; ++part)
+              to[2 * c + part] = of_u2 ? from[2 * c + part] : mirroredAlongInterface(from[2 * c + part]);
+          }
+        }
+      });
+  // The inputs found zero are the same on both sides (the test does not see
+  // the sign of a zero)
+  for (UInt k = 0; k < nb_inputs; ++k) {
+    input_zero[k] = other.input_zero[k];
+    input_nonzero[k].store(false, std::memory_order_relaxed);
+  }
+  nb_pushes = other.nb_pushes;
 }

@@ -591,3 +591,123 @@ TEST(ModalConvolutionEngine, ZeroInputsRestartBitwise) {
   }
   std::remove(file.c_str());
 }
+
+/* -------------------------------------------------------------------------- */
+namespace {
+// The mirror image of a spectrum laid out [component][mode][re|im]: u1 and u3
+// with the opposite sign or the same zero, u2 the same
+std::vector<Real> mirrorImage(const std::vector<Real> & spectrum) {
+  std::vector<Real> mirrored(spectrum);
+  const Idx n = spectrum.size() / 3;
+  for (Idx i = 0; i < n; ++i) {
+    mirrored[i] = Engine::mirroredAlongInterface(spectrum[i]);
+    mirrored[2 * n + i] = Engine::mirroredAlongInterface(spectrum[2 * n + i]);
+  }
+  return mirrored;
+}
+
+// The mirror image of the outputs of allOutputs: the convolutions of uL and
+// uT mirrored, those of u2 the same
+std::vector<Real> mirrorImageOfOutputs(const std::vector<Real> & outputs) {
+  std::vector<Real> mirrored(outputs);
+  for (Idx i = 0; i < (Idx)outputs.size(); ++i) {
+    const UInt conv = (i / 2) % Engine::nb_convolutions;
+    if (conv != Engine::_h12_u2 && conv != Engine::_h22_u2)
+      mirrored[i] = Engine::mirroredAlongInterface(outputs[i]);
+  }
+  return mirrored;
+}
+
+// Random spectra with exact zeros of both signs in every component, and u2
+// exactly zero for the first pushes, as with the rate and state law
+std::vector<Real> spectrumWithZeros(std::mt19937_64 & generator, UInt nb_modes, UInt push) {
+  std::vector<Real> spectrum = randomSpectrum(generator, nb_modes);
+  for (Idx i = 0; i < (Idx)spectrum.size(); ++i)
+    if (i % 7 == push % 7)
+      spectrum[i] = (i % 2) ? -0. : 0.;
+  if (push < 3 * B)
+    for (UInt i = 0; i < 2 * nb_modes; ++i)
+      spectrum[2 * nb_modes + i] = 0.;
+  return spectrum;
+}
+
+// The mirror image of a spectrum in which, every third push, one zero of
+// each component has the other sign, as the FFT sometimes gives
+std::vector<Real> mirrorImageWithZerosOfOtherSign(const std::vector<Real> & spectrum, UInt push) {
+  std::vector<Real> mirrored = mirrorImage(spectrum);
+  if (push % 3 != 1)
+    return mirrored;
+  const Idx n = spectrum.size() / 3;
+  for (UInt component = 0; component < 3; ++component)
+    for (Idx i = 0; i < n; ++i)
+      if (mirrored[component * n + i] == 0) {
+        mirrored[component * n + i] = -mirrored[component * n + i];
+        break;
+      }
+  return mirrored;
+}
+
+// The same restart file up to the signs of exact zeros: every other value
+// bit for bit, and the same number of pushes
+bool sameUpToSignsOfZeros(const std::string & a, const std::string & b) {
+  const RestartFile x = readFile(a), y = readFile(b);
+  if (x.step != y.step || x.values.size() != y.values.size())
+    return false;
+  for (Idx i = 0; i < (Idx)x.values.size(); ++i) {
+    const bool both_zero = (x.values[i] == 0) && (y.values[i] == 0);
+    if (!both_zero && std::memcmp(&x.values[i], &y.values[i], sizeof(Real)) != 0)
+      return false;
+  }
+  return true;
+}
+} // namespace
+
+/* -------------------------------------------------------------------------- */
+// An engine fed with the mirror image of every sample of another, some zeros
+// with the other sign, computes the mirror image of its outputs, bit for bit;
+// setToMirrorImageOf at any push gives an engine that continues as the one
+// fed from the start, whose restart file differs only in signs of zeros
+/* -------------------------------------------------------------------------- */
+TEST(ModalConvolutionEngine, MirrorImageBitwise) {
+  const ModeSet modes = standardModes();
+  auto kernels = makeKernels(modes);
+  Engine top(kernels, modes.lengths, modes.c, modes.s);
+  Engine bottom(kernels, modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(5);
+  std::vector<std::vector<Real>> spectra;
+  const UInt nb_pushes = modes.maxLength() + 3 * B;
+  for (UInt p = 0; p < nb_pushes; ++p)
+    spectra.push_back(spectrumWithZeros(generator, modes.size(), p));
+
+  const UInt nb_continued = B + 3;
+  for (UInt p = 0; p < nb_pushes; ++p) {
+    // An engine created now as the mirror image of the top one
+    Engine copy(kernels, modes.lengths, modes.c, modes.s);
+    copy.setToMirrorImageOf(top);
+    ASSERT_EQ(copy.getNbPushes(), bottom.getNbPushes());
+    if (p % 5 == 0 || p < 2 * B) {
+      copy.writeRestart("engine_mirror_copy.cra");
+      bottom.writeRestart("engine_mirror_bottom.cra");
+      ASSERT_TRUE(sameUpToSignsOfZeros("engine_mirror_copy.cra", "engine_mirror_bottom.cra"))
+        << "copy made after push " << p;
+      // continue the copy and a scratch replay of the bottom engine side by side
+      Engine replay(kernels, modes.lengths, modes.c, modes.s);
+      for (UInt q = 0; q < p; ++q)
+        push(replay, mirrorImageWithZerosOfOtherSign(spectra[q], q));
+      for (UInt q = p; q < std::min(nb_pushes, p + nb_continued); ++q) {
+        const std::vector<Real> mirrored = mirrorImageWithZerosOfOtherSign(spectra[q], q);
+        push(copy, mirrored);
+        push(replay, mirrored);
+        ASSERT_TRUE(bitwiseEqual(allOutputs(copy), allOutputs(replay)))
+          << "copy made after push " << p << ", push " << q + 1;
+      }
+    }
+
+    push(top, spectra[p]);
+    push(bottom, mirrorImageWithZerosOfOtherSign(spectra[p], p));
+    ASSERT_TRUE(bitwiseEqual(allOutputs(bottom), mirrorImageOfOutputs(allOutputs(top))))
+      << "push " << p + 1;
+  }
+  std::remove("engine_mirror_copy.cra");
+  std::remove("engine_mirror_bottom.cra");
+}

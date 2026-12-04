@@ -242,12 +242,36 @@ public:
   // Convolution of a mode after the last push, equation (1)
   inline std::complex<Real> convolution(UInt mode, Convolution which) const;
 
-  // Write the history in the layout of SpectralConvolutionManager::restart
-  void writeRestart(const std::string & filename) const;
+  // Write the history in the layout of SpectralConvolutionManager::restart, or
+  // with mirror_image its mirror image (see below)
+  void writeRestart(const std::string & filename, bool mirror_image = false) const;
   // Read such a file, of this model or of a 2D model with nb_2d_modes modes
   // scaled by scaling_2d (as SpectralConvolutionManager::restart), and rebuild
   // the partial sums. Returns the number of pushes.
   UInt readRestart(const std::string & filename, UInt nb_2d_modes = 0, Real scaling_2d = 1.);
+
+  /* The mirror image: u1 and u3 negated, u2 the same. An engine fed the mirror
+     image of every sample of another, with the same kernel rows, computes the
+     mirror image of every convolution bit for bit (rounding is odd, sums start
+     at +0), unless a product overflows (NaN) or underflows (a fused multiply-add
+     can then leave -0 against +0). mirrored_sample_bounds rules this out, given
+     kernel entries within 2^-300 and 2^300 and c and s 0 or at least 2^-30.
+     SpectralModel keeps one engine for both sides while this holds. */
+
+  // A displacement along the interface, or a convolution of uL or uT, of the mirror image
+  static Real mirroredAlongInterface(Real value) { return (value == 0) ? value : -value; }
+  // Smallest and largest magnitude of a nonzero sample that may be mirrored
+  static constexpr Real mirrored_sample_bounds[2] = {0x1p-500, 0x1p500};
+  // Whether mirror_spectrum is the mirror image of spectrum (laid out as in push)
+  // as the engine stores them, +0 and -0 counted equal, samples within bounds
+  static bool isMirrorImage(const Real * spectrum, const Real * mirror_spectrum, UInt nb_modes);
+  // Make this engine hold the mirror image of other, built with the same kernels and modes
+  void setToMirrorImageOf(const ModalConvolutionEngine & other);
+  // Whether a restart file holds the mirror image of this engine and its
+  // number of pushes, read as readRestart would (false for a wrong size).
+  // Only right after readRestart, while the rings hold what the file held.
+  bool restartFileIsMirrorImage(const std::string & filename, UInt nb_2d_modes,
+                                Real scaling_2d) const;
 
 private:
   // Pointers to the kernel rows of a mode, indexed by Kernel
@@ -300,8 +324,8 @@ private:
   // batch that starts at first (modes before end only) and its number of values.
   UInt restartBatchEnd(UInt first, UInt end, Idx & nb_values) const;
   // Read the history values of a restart file, calling visit(mode, index in
-  // the ring, value) for each, then the number of pushes
-  enum class RestartFileOutcome { read, too_short, too_long };
+  // the ring, value) for each until it returns false, then the number of pushes
+  enum class RestartFileOutcome { read, too_short, too_long, different };
   template <class Visit>
   RestartFileOutcome readRestartValues(std::ifstream & file, UInt nb_2d_modes,
                                        Real scaling_2d, Visit visit, UInt & step) const;
@@ -324,6 +348,8 @@ private:
 public:
   UInt getNbModes() const { return history_length.size(); }
   UInt getNbPushes() const { return nb_pushes; }
+  const std::vector<UInt> & getHistoryLengths() const { return history_length; }
+  const std::shared_ptr<PreintegratedKernels> & getKernels() const { return kernels; }
 
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */
