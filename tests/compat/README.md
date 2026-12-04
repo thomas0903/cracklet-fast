@@ -3,8 +3,9 @@
 These tests fail when a change breaks compatibility with upstream cRacklet at
 commit 64520a3cec59c8c3db0bd5d5636395d969005c71. They run with the rest of the
 test suite (`ctest -R compat`), take a few seconds, and can be turned off with
-`-DCRACKLET_COMPATIBILITY_GUARDS=OFF`. `docs/compatibility.md`
-describes what is compatible today and what differs.
+`-DCRACKLET_COMPATIBILITY_GUARDS=OFF`. [`docs/changes.md`](../../docs/changes.md) and
+[`docs/appendix/compatibility-details.md`](../../docs/appendix/compatibility-details.md)
+describe what is compatible today and what differs.
 
 | test | checks |
 |---|---|
@@ -13,7 +14,7 @@ describes what is compatible today and what differs.
 | `compat_downstream_user_compiles` | Builds `downstream_user.cc`, a program written against the upstream API: a user `ContactLaw`, formulations that override the per-point method `updateStrengthAndIdCrack`, a user `KernelFunctor`, a user `Computer`, a `Dumper` and an `InterfaceLaw` subclass. |
 | `compat_downstream_user_runs` | Runs it and checks that cRacklet calls each overridden method. |
 | `compat_python_surface` | Imports the built Python module and compares every class, method signature (argument names, types and defaults as pybind11 prints them), property and enum value with `upstream_python_api.txt`. Registered with `CRACKLET_PYTHON_INTERFACE=ON`. |
-| `compat_openmp_flags_reach_user_code` | Records the one known incompatibility (see `docs/compatibility.md`): code that links cRacklet is compiled with OpenMP, which upstream's code was not, and upstream's unchanged `examples/003_3d_asperity/single_asp_3d.cc` no longer compiles because of it. The test compiles `openmp_flags_reach_user_code.cc`, which stops with `#error` when `_OPENMP` is not defined, so it fails once the difference is gone and the documentation needs updating. Registered with `CRACKLET_MULTI_THREADED=ON`. |
+| `compat_openmp_flags_reach_user_code` | Records the one known incompatibility (see [`docs/appendix/compatibility-details.md`](../../docs/appendix/compatibility-details.md#openmp-flags-reach-user-code)): code that links cRacklet is compiled with OpenMP, which upstream's code was not, and upstream's unchanged `examples/003_3d_asperity/single_asp_3d.cc` no longer compiles because of it. The test compiles `openmp_flags_reach_user_code.cc`, which stops with `#error` when `_OPENMP` is not defined, so it fails once the difference is gone and the documentation needs updating. Registered with `CRACKLET_MULTI_THREADED=ON`. |
 
 Additions to the API never fail these tests. Spelling differences do not
 either: the probe compares types as the compiler sees them, the dump compares
@@ -27,7 +28,7 @@ upstream declaration in a comment, and the other tests print the upstream
 entry next to what the current tree offers. Then either restore the upstream
 signature (add an overload or keep a forwarding function), or, if the break is
 intended and agreed with the upstream maintainers, record it in
-`docs/compatibility.md`. Do not regenerate the snapshots from the current tree:
+[`docs/appendix/compatibility-details.md`](../../docs/appendix/compatibility-details.md). Do not regenerate the snapshots from the current tree:
 they describe upstream.
 
 ## How the snapshots were made

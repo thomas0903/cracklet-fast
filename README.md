@@ -3,21 +3,14 @@ cRacklet: a spectral boundary integral method library for interfacial rupture si
 
 ## About this fork
 
-This repository is cracklet-fast, a performance-focused fork of [cRacklet](https://gitlab.com/cracklet/cracklet). On the maintainers' production cases it is 10x to 22x faster than upstream at 1 to 16 threads, with the same results up to roundoff and the same API, Python module, output files and restart files.
+This repository is cracklet-fast, a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) at commit `64520a3`. It gives the same results within roundoff and keeps the API, the Python module, the output files and the restart files, and it is {{SPEEDUP_PROD_MIN}}x to {{SPEEDUP_PROD_MAX}}x faster on the maintainers' production cases from 1 to 16 threads.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/speedup-production-3d-dark.svg">
-  <img alt="Speedup over upstream against OpenMP threads for the three production 3D cases at 256x256: every point lies above the 10x target line, from about 11x at one thread to about 22x at 16" src="docs/figures/speedup-production-3d-light.svg">
+  <img alt="Speedup over upstream against the number of OpenMP threads for the three production 3D cases: every point lies between {{SPEEDUP_PROD_MIN}}x and {{SPEEDUP_PROD_MAX}}x" src="docs/figures/speedup-production-3d-light.svg">
 </picture>
 
-Some other cases stay below 10x, most of them 2D cases from four threads up, and a two-socket node and the 4096x4096 grid the maintainers run have not been measured.
-
-- New to the code? [docs/how-it-got-faster.md](docs/how-it-got-faster.md) explains in plain words what made it faster and why the results stay the same.
-- The fork's documentation starts at [docs/README.md](docs/README.md), in reading order for a maintainer: how the code is organised, the design notes, every difference from upstream, the benchmarks, the upstream bugs found and the open questions.
-- What could still be gained, and at what cost: [docs/further-improvements.md](docs/further-improvements.md).
-- Before changing the code, read [CONTRIBUTING.md](CONTRIBUTING.md): how to test a change, show that it gives the same bits, and time it.
-
-`doc/` is upstream's Sphinx and Doxygen tree, which does not describe the classes this fork added; `docs/` is this fork's documentation.
+Start at [docs/README.md](docs/README.md). What changes for users: [docs/changes.md](docs/changes.md). Changing the code: [CONTRIBUTING.md](CONTRIBUTING.md). `doc/` is upstream's documentation, `docs/` the fork's.
 
 cRacklet is a C++ boundary integral library based on a spectral formulation of the dynamic wave
 equations in two semi-infinite linearly elastic solids. Its implementation is specially tailored
@@ -55,47 +48,14 @@ You can compile cRacklet using cMake:
     ccmake .. or cmake ..
     make
 
-A new build directory configured without `CMAKE_BUILD_TYPE` builds in
-release mode (with Make or Ninja; `-DCMAKE_BUILD_TYPE=Debug` for a debug
-build). For simulations, also turn on OpenMP with
-`-DCRACKLET_MULTI_THREADED=ON`. The release flags are
-`-O3 -DNDEBUG -DAKANTU_NDEBUG`, plus `-fno-math-errno` with GCC and Clang:
-cRacklet never reads `errno`, and without this flag the compiler has to keep
-`std::sqrt`, `std::exp` and the other math functions able to set it, which
-prevents the vectorization of loops that call them. The flag changes no
-result. Release flags given in `CMAKE_CXX_FLAGS_RELEASE` are used instead of
-cRacklet's, with `-fno-math-errno` added.
+A new build directory configured without `CMAKE_BUILD_TYPE` builds Release; for simulations, turn on OpenMP with `-DCRACKLET_MULTI_THREADED=ON`. The build options this fork adds to the library:
 
-With OpenMP, the FFTs of 3D grids of at least 2^16 points (512x128), of any
-size, run on all threads as 1D transforms over fixed blocks of rows and of
-columns; smaller grids and 2D models use FFTW's plan for the whole grid on one
-thread. The number of threads never changes the results
-([docs/design/fft.md](docs/design/fft.md)).
+| Option | Default | Effect |
+|---|---|---|
+| `CRACKLET_SINGLE_PRECISION_HISTORY` | `OFF` | Stores the convolution history in single precision: less memory, results within about 1e-6 of the default build |
+| `CRACKLET_HAVE_TARGET_CLONES` | set by a configure check | `OFF` builds the convolution sweep for baseline x86-64 only (needed for ThreadSanitizer) |
 
-The option `CRACKLET_SINGLE_PRECISION_HISTORY` (default `OFF`) stores the
-displacement history of the convolutions in single precision. The history is
-most of the memory of a large run: a 3D run needs about 0.58 of the memory
-of the default build, about 164 GB instead of 283 GB at 4096x4096. Each
-stored value keeps about seven significant digits: slip, slip rate and
-stresses differ from the default build by up to about 1e-6 of their largest
-value (rate and state: below 1e-8), where the default build agrees with
-upstream to about 1e-12. Restart files keep their format and load in both
-directions.
-
-The option is not for homogeneous slip-weakening runs that use the crack
-state or the crack tip, unless their normal load is exactly zero. With
-identical materials and a slip-weakening (cohesive) law, broken points can
-be flagged "in contact" (crack state 3) instead of open (state 2). That
-changes `getCrackTipPosition`, `getNbBrokenNodes`, the tip window of the
-energy integrator and `SimulationDriver::launchCrack`, so that the 2D
-example `mode_II_slip_weakening.cc` arrests its crack; interface tractions
-at such points are tiny instead of exactly zero. A load set with an exactly
-zero normal component keeps the flags of the default build. Rate-and-state
-runs are not affected. Turn the option on with
-`-DCRACKLET_SINGLE_PRECISION_HISTORY=ON`; the configure step and
-`Simulation_Summary.cra` say when it is on.
-[docs/design/convolution-engine.md](docs/design/convolution-engine.md#single-precision-history)
-has the measurements.
+[docs/changes.md](docs/changes.md#build) says when to use them.
 
 ## Tests
 
@@ -106,9 +66,7 @@ You need to activate the test options with cMake (`CRACKLET_TESTS`). Go inside `
 ## Documentation
 
 Online documentation is available at https://cracklet.gitlab.io/cracklet/ .
-It describes upstream cRacklet, as does the `doc/` directory, and not the
-classes this fork added; the fork's documentation is in `docs/`, starting at
-[docs/README.md](docs/README.md).
+It describes upstream cRacklet; this fork's documentation starts at [docs/README.md](docs/README.md).
 
 You can generate the documentation locally using sphinx and doxygen. You first have to activate the option `CRACKLET_DOCUMENTATION` with cmake. Then go inside `build/` and run
 
