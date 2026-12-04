@@ -353,7 +353,7 @@ UInt DataRegister::getCrackTipPosition(UInt x_start, UInt x_end, UInt z_pos) {
 
   const std::vector<UInt> * ind_crack = readData(_id_crack);
 
-  while (((*ind_crack)[x_tip+z_pos*nb_x]==2)&&(x_tip<x_end))
+  while ((x_tip<x_end)&&((*ind_crack)[x_tip+z_pos*nb_x]==2))
     ++x_tip;
   
   return x_tip;
@@ -368,7 +368,7 @@ UInt DataRegister::getCohesiveTipPosition(UInt x_start, UInt x_end, UInt z_pos) 
 
   const std::vector<UInt> * ind_crack = readData(_id_crack);
 
-  while (((*ind_crack)[x_tip+z_pos*nb_x]==1)&&(x_tip<x_end))
+  while ((x_tip<x_end)&&((*ind_crack)[x_tip+z_pos*nb_x]==1))
     ++x_tip;
   
   return x_tip;
