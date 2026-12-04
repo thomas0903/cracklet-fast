@@ -99,8 +99,9 @@ public:
       break;
     }
   }
-  // Print a backspace in the output file
-  void endl(){if(output_format==_text){file << std::endl;}}
+  // Print a newline in the output file (and flush a binary file, so that
+  // every output file holds complete dumps between calls)
+  void endl(){if(output_format==_text){file << std::endl;} else {file.flush();}}
   // Accessor to Dumper's ofstream
   std::ofstream & getFile(){return file;}
   // Output current state of registered data
@@ -118,6 +119,11 @@ private:
   // Dumping methods for OutputFormat _binary
   template<class Bed>
   inline void dump_binary(Bed & data, UInt size);
+  // Write size values read from values with the stride of the dumper
+  void writeText(const Real * values, UInt size);
+  void writeText(const UInt * values, UInt size);
+  void writeBinary(const Real * values, UInt size);
+  void writeBinary(const UInt * values, UInt size);
   
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */

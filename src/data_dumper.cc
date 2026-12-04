@@ -31,6 +31,137 @@
 /* -------------------------------------------------------------------------- */
 #include "data_dumper.hh"
 #include <time.h>
+#include <charconv>
+#include <clocale>
+#include <cstdio>
+#include <cstring>
+#include <locale>
+/* -------------------------------------------------------------------------- */
+#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
+#define CRACKLET_HAS_FLOAT_TO_CHARS
+#endif
+
+/* -------------------------------------------------------------------------- */
+// Text and binary dumps collect their bytes in a buffer and write it in a few
+// calls: inserting each value into the stream is slow.
+namespace {
+
+const std::size_t buffer_size = 1 << 16;
+// Upper bound on the number of characters formatValue writes for one value
+const std::size_t max_value_chars = 32;
+
+// Writes value as a stream in std::scientific mode with precision 9 prints it
+// in the classic locale, which is snprintf("%.9e") in the "C" locale; for
+// finite values std::to_chars gives the same characters
+char * formatValue(char * out, Real value) {
+
+#if defined(CRACKLET_HAS_FLOAT_TO_CHARS)
+  if (std::isfinite(value))
+    return std::to_chars(out, out + max_value_chars, value,
+			 std::chars_format::scientific, 9).ptr;
+#endif
+  // Infinities and NaN, whose spelling is up to the C library, or no
+  // floating-point std::to_chars
+  return out + std::snprintf(out, max_value_chars, "%.9e", value);
+}
+
+// Writes value as a stream prints an unsigned integer
+char * formatValue(char * out, UInt value) {
+
+  char reversed_digits[16];
+  UInt nb_digits = 0;
+  do {
+    reversed_digits[nb_digits++] = (char)('0' + value % 10);
+    value /= 10;
+  } while (value != 0);
+  while (nb_digits > 0)
+    *out++ = reversed_digits[--nb_digits];
+  return out;
+}
+
+// True if stream, set to std::scientific and precision 9, prints numbers as
+// formatValue does: no other flag, no width, the classic locale
+bool streamMatchesFormatValue(const std::ostream & stream) {
+
+  const std::ios::fmtflags default_flags = std::ios::skipws | std::ios::dec;
+  bool same_format = (stream.flags() == (default_flags | std::ios::scientific))
+    && (stream.precision() == 9)
+    && (stream.width() == 0)
+    && (stream.getloc() == std::locale::classic());
+#if !defined(CRACKLET_HAS_FLOAT_TO_CHARS)
+  // snprintf uses the decimal point of the C library locale, the streams
+  // always use the one of the "C" locale
+  same_format = same_format && (std::strcmp(std::localeconv()->decimal_point, ".") == 0);
+#endif
+  return same_format;
+}
+
+// Writes the values as `file << value << " "` does after file has been set
+// to std::scientific and precision 9
+template<class Value>
+void writeValues(std::ofstream & file, const Value * values, UInt size, UInt stride) {
+
+  file << std::scientific << std::setprecision(9);
+  if (!streamMatchesFormatValue(file)) {
+    for (UInt i = 0; i < size; ++i)
+      file << values[i*stride] << " ";
+    return;
+  }
+  char buffer[buffer_size];
+  char * end = buffer;
+  for (UInt i = 0; i < size; ++i) {
+    if ((std::size_t)(buffer + buffer_size - end) < max_value_chars + 1) {
+      file.write(buffer, end - buffer);
+      end = buffer;
+    }
+    end = formatValue(end, values[i*stride]);
+    *end++ = ' ';
+  }
+  file.write(buffer, end - buffer);
+}
+
+template<class Value>
+void writeBytes(std::ofstream & file, const Value * values, UInt size, UInt stride) {
+
+  if (stride == 1) {
+    file.write((const char*)values, (std::size_t)size*sizeof(Value));
+    return;
+  }
+  const UInt buffer_length = buffer_size/sizeof(Value);
+  Value buffer[buffer_length];
+  UInt nb_buffered = 0;
+  for (UInt i = 0; i < size; ++i) {
+    buffer[nb_buffered++] = values[i*stride];
+    if (nb_buffered == buffer_length) {
+      file.write((const char*)buffer, sizeof(buffer));
+      nb_buffered = 0;
+    }
+  }
+  file.write((const char*)buffer, nb_buffered*sizeof(Value));
+}
+
+}
+
+/* -------------------------------------------------------------------------- */
+void Dumper::writeText(const Real * values, UInt size) {
+  writeValues(file, values, size, stride);
+}
+
+/* -------------------------------------------------------------------------- */
+void Dumper::writeText(const UInt * values, UInt size) {
+  writeValues(file, values, size, stride);
+}
+
+/* -------------------------------------------------------------------------- */
+void Dumper::writeBinary(const Real * values, UInt size) {
+  writeBytes(file, values, size, stride);
+}
+
+/* -------------------------------------------------------------------------- */
+void Dumper::writeBinary(const UInt * values, UInt size) {
+  writeBytes(file, values, size, stride);
+}
+
 /* -------------------------------------------------------------------------- */
 void PointsDumper::dump() {
 

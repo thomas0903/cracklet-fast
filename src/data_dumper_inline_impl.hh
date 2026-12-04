@@ -78,20 +78,17 @@ inline void Dumper::dump() {
 template<class Bed>
 inline void Dumper::dump_binary(Bed & data, UInt size) {
 
-  std::streamsize bed_size = sizeof(data[0]);
-  
-  for (UInt i = 0; i < size; ++i) {
-    file.write((char*)(&(data[i*stride+start])),bed_size);
-  }
+  // Every field stores its values contiguously
+  if (size > 0)
+    writeBinary(&(data[start]), size);
 }
 
 /* -------------------------------------------------------------------------- */
 template<class Bed>
 inline void Dumper::dump_text(Bed & data, UInt size) {
 
-  for (UInt i = 0; i < size; ++i) {
-    file << std::scientific << std::setprecision(9) << data[i*stride+start] << " ";
-  }
+  if (size > 0)
+    writeText(&(data[start]), size);
 }
 
 /* -------------------------------------------------------------------------- */
