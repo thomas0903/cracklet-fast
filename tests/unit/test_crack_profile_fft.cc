@@ -1,8 +1,10 @@
-// The FFT set-up of CrackProfile: its plans and spectrum buffer belong to the
-// profile. Finalizing the FFTs of one profile leaves the plans of the others
-// usable, setting up a profile twice and copying or moving a profile are
-// safe, every set-up is released exactly once, and a transform without a
-// set-up stops with a message.
+// The FFTs of CrackProfile. Their results do not depend on the number of
+// threads, and on large planes the blocked transforms agree with FFTW's plan
+// for the whole grid. The FFT set-up belongs to the profile: finalizing the
+// FFTs of one profile leaves the plans of the others usable, setting up a
+// profile twice and copying or moving a profile are safe, every set-up is
+// released exactly once, and a transform without a set-up stops with a
+// message.
 #include "crack_profile.hh"
 
 #include <gtest/gtest.h>
@@ -18,6 +20,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 
 namespace {
 
@@ -26,6 +31,14 @@ const UInt dim = 3;
 struct Grid {
   UInt nex, nez;
 };
+
+// Grids on both sides of the size from which the transforms run as blocks of
+// rows and columns (2^16 points): powers of two, odd, prime and mixed sides,
+// where FFTW's multi-threaded plans give bits that depend on the number of
+// threads, and lines
+const std::vector<Grid> grids_for_thread_counts = {
+    {128, 32}, {256, 256}, {512, 512}, {1000, 1000}, {1023, 257}, {1021, 1031},
+    {2, 40000}, {40000, 2}, {512, 1}, {96000, 1}};
 
 UInt nbPoints(const Grid &g) { return g.nex * g.nez; }
 UInt nbModes(const Grid &g) { return g.nez * (g.nex / 2 + 1); }
@@ -77,6 +90,94 @@ bool sameBits(const std::vector<Real> &a, const std::vector<Real> &b) {
 const Grid grid = {256, 64};
 
 /* -------------------------------------------------------------------------- */
+TEST(CrackProfileFFT, ResultsDoNotDependOnTheNumberOfThreads) {
+#if defined(_OPENMP)
+  const int max_threads = omp_get_max_threads();
+  for (const Grid &g : grids_for_thread_counts) {
+    SCOPED_TRACE(::testing::Message() << g.nex << "x" << g.nez);
+    const std::vector<Real> input = randomValues(nbPoints(g) * dim, 2);
+
+    std::vector<Real> reference_spectrum, reference_output;
+    for (int threads : {1, 2, 3, 4, 7, 16}) {
+      // the plans are made, and run, with this number of threads
+      omp_set_num_threads(threads);
+      FFTProfile displacements(g, true);
+      FFTProfile tractions(g, false);
+      const std::vector<Real> spectrum = forward(displacements.profile, g, input);
+      const std::vector<Real> output = backward(tractions.profile, g, spectrum);
+      omp_set_num_threads(max_threads);
+      if (threads == 1) {
+        reference_spectrum = spectrum;
+        reference_output = output;
+      } else {
+        EXPECT_TRUE(sameBits(spectrum, reference_spectrum)) << "forward, " << threads << " threads";
+        EXPECT_TRUE(sameBits(output, reference_output)) << "backward, " << threads << " threads";
+      }
+    }
+  }
+#else
+  GTEST_SKIP() << "built without OpenMP";
+#endif
+}
+
+// On large grids the transforms are computed as 1D transforms over blocks of
+// rows and of columns instead of with FFTW's plan for the whole grid (see
+// crack_profile.cc). Both compute the same transform; the results may differ
+// at roundoff level.
+/* -------------------------------------------------------------------------- */
+TEST(CrackProfileFFT, AgreesWithFFTWPlanForTheWholeGrid) {
+  for (const Grid &g : grids_for_thread_counts) {
+    SCOPED_TRACE(::testing::Message() << g.nex << "x" << g.nez);
+    const UInt n_points = nbPoints(g), n_modes = nbModes(g);
+    const std::vector<Real> input = randomValues(n_points * dim, 8);
+
+    // reference: FFTW's plan for the whole grid
+    std::vector<Real> values = input;
+    std::vector<Real> spectrum(2 * n_modes * dim);
+    int N[2] = {int(g.nez), int(g.nex)};
+    fftw_complex *modes = reinterpret_cast<fftw_complex *>(spectrum.data());
+    fftw_plan plan = fftw_plan_many_dft_r2c(2, N, dim, values.data(), NULL, dim, 1, modes, NULL, 1,
+                                            n_modes, FFTW_ESTIMATE);
+    fftw_execute(plan);
+    fftw_destroy_plan(plan);
+
+    FFTProfile displacements(g, true);
+    displacements.profile.getValues() = input;
+    std::vector<Real> without_mean(2 * dim * (n_modes - 1));
+    displacements.profile.stridedFFT(without_mean.data(), dim);
+    const Real *computed = displacements.profile.getSpectrum();
+
+    Real max_value = 0., max_difference = 0.;
+    for (UInt i = 0; i < spectrum.size(); ++i) {
+      max_value = std::max(max_value, std::abs(spectrum[i]));
+      max_difference = std::max(max_difference, std::abs(computed[i] - spectrum[i]));
+    }
+    EXPECT_LE(max_difference, 1e-14 * max_value);
+
+    // backward: from the reference spectrum, against FFTW's backward plan for the whole grid
+    std::vector<Real> reference_values(n_points * dim);
+    std::vector<Real> reference_spectrum = spectrum;
+    fftw_complex *reference_modes = reinterpret_cast<fftw_complex *>(reference_spectrum.data());
+    plan = fftw_plan_many_dft_c2r(2, N, dim, reference_modes, NULL, 1, n_modes, reference_values.data(),
+                                  NULL, dim, 1, FFTW_ESTIMATE);
+    fftw_execute(plan);
+    fftw_destroy_plan(plan);
+
+    FFTProfile tractions(g, false);
+    std::copy(spectrum.begin(), spectrum.end(), tractions.profile.getSpectrum());
+    tractions.profile.backwardFFT();
+    max_value = 0.;
+    max_difference = 0.;
+    for (UInt i = 0; i < reference_values.size(); ++i) {
+      max_value = std::max(max_value, std::abs(reference_values[i]));
+      max_difference = std::max(max_difference, std::abs(tractions.profile[i] - reference_values[i]));
+    }
+    EXPECT_LE(max_difference, 1e-14 * max_value);
+  }
+}
+
+
+/* -------------------------------------------------------------------------- */
 // Destroying a model called fftw_cleanup, which invalidates the plans of
 // every profile still alive, such as those of another model.
 TEST(CrackProfileFFT, FinalizingOneProfileKeepsTheOthersUsable) {
@@ -120,33 +221,37 @@ TEST(CrackProfileFFT, InitFFTTwiceReplacesTheSetUp) {
 
 /* -------------------------------------------------------------------------- */
 // A copy has the values and the shape of the original and no FFT set-up of
-// its own; a move takes the set-up along. The copies shared the plan and the
+// its own; a move takes the set-up along, whichever method it uses. The copies shared the plan and the
 // spectrum buffer, which were then freed twice.
 TEST(CrackProfileFFT, CopiesDoNotShareTheFFTSetUp) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
-  const std::vector<Real> input = randomValues(nbPoints(grid) * dim, 7);
-  std::vector<Real> spectrum(2 * dim * (nbModes(grid) - 1));
+  // the plan for the whole grid, and the plans for blocks of rows and columns
+  for (const Grid &g : {grid, Grid{512, 512}}) {
+    SCOPED_TRACE(::testing::Message() << g.nex << "x" << g.nez);
+    const std::vector<Real> input = randomValues(nbPoints(g) * dim, 7);
+    std::vector<Real> spectrum(2 * dim * (nbModes(g) - 1));
 
-  FFTProfile original(grid, true);
-  const std::vector<Real> reference = forward(original.profile, grid, input);
+    FFTProfile original(g, true);
+    const std::vector<Real> reference = forward(original.profile, g, input);
 
-  CrackProfile copy(original.profile);
-  EXPECT_EQ(copy.shape(), original.profile.shape());
-  EXPECT_TRUE(sameBits(copy.getValues(), input));
-  EXPECT_DEATH(copy.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
+    CrackProfile copy(original.profile);
+    EXPECT_EQ(copy.shape(), original.profile.shape());
+    EXPECT_TRUE(sameBits(copy.getValues(), input));
+    EXPECT_DEATH(copy.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
 
-  CrackProfile assigned;
-  assigned = original.profile;
-  EXPECT_TRUE(sameBits(assigned.getValues(), input));
-  EXPECT_DEATH(assigned.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
+    CrackProfile assigned;
+    assigned = original.profile;
+    EXPECT_TRUE(sameBits(assigned.getValues(), input));
+    EXPECT_DEATH(assigned.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
 
-  copy.finalizeFFT();
-  assigned.finalizeFFT();
-  EXPECT_TRUE(sameBits(forward(original.profile, grid, input), reference));
+    copy.finalizeFFT();
+    assigned.finalizeFFT();
+    EXPECT_TRUE(sameBits(forward(original.profile, g, input), reference));
 
-  CrackProfile moved(std::move(original.profile));
-  EXPECT_DEATH(original.profile.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
-  EXPECT_TRUE(sameBits(forward(moved, grid, input), reference));
+    CrackProfile moved(std::move(original.profile));
+    EXPECT_DEATH(original.profile.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
+    EXPECT_TRUE(sameBits(forward(moved, g, input), reference));
+  }
 }
 
 /* -------------------------------------------------------------------------- */

@@ -98,6 +98,9 @@ public:
   // three components of n[1]*(n[0]/2+1) modes, each starting with its mean,
   // as {re,im} pairs. NULL without initFFT. The backward FFT overwrites it.
   Real * getSpectrum() {return reinterpret_cast<Real *>(data_fft);}
+  // true when the FFTs run as blocks of rows and columns on all the threads
+  // (planes of 2^16 points or more), false for one fftw plan on one thread
+  bool usesBlockedFFT() const {return !component_plans.empty();}
   // return the array of values
   std::vector<Real> & getValues(){return heights;}
   const std::vector<Real> & getValues() const {return heights;}
@@ -128,6 +131,20 @@ private:
   fftw_complex * data_fft;
   // fftw library object handling the transformations
   fftw_plan plan;
+  // Instead of plan, on large planes (see crack_profile.cc): the plans of
+  // one component for a full block of rows or columns and for the last,
+  // partial block (NULL when a block does not exist). Empty otherwise.
+  struct ComponentPlans {
+    fftw_plan full_rows = NULL;
+    fftw_plan partial_rows = NULL;
+    fftw_plan full_columns = NULL;
+    fftw_plan partial_columns = NULL;
+  };
+  std::vector<ComponentPlans> component_plans;
+  void planRowsThenColumns(bool forward_fft, UInt dim);
+  // a forward transform with spectrum_out also does the copy of stridedFFT
+  void transformRowsThenColumns(bool forward_fft, Real * spectrum_out = NULL,
+                                UInt n_components = 0);
   void takeFFTSetUp(CrackProfile & other) noexcept;
   // destroy the plans and free the spectrum, without fftw_cleanup
   void releaseFFTSetUp();
@@ -192,9 +209,11 @@ inline void CrackProfile::takeFFTSetUp(CrackProfile & other) noexcept {
 
   data_fft = other.data_fft;
   plan = other.plan;
+  component_plans = std::move(other.component_plans);
 
   other.data_fft = NULL;
   other.plan = NULL;
+  other.component_plans.clear();
 }
 
 /* -------------------------------------------------------------------------- */
