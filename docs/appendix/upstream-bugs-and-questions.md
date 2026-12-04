@@ -106,7 +106,7 @@ Needed: the peak memory of one short run on one of your nodes, for example `/usr
 
 `benchmarks/cluster/bench_node.sh` is written for your cluster from its public documentation. It builds both codes on the node, runs the two 3D production cases at 16, 32 and 64 threads with several thread and memory placements, and writes one report. It has never run under SLURM. The [cluster README](../../benchmarks/cluster/README.md) downloads it from the tag `cluster-run-1`, which pins the commit it measures.
 
-Needed: `bash bench_node.sh submit-check` (debug QOS, free) and, if it passes, `bash bench_node.sh submit` (a whole node for about 7 hours, about 500 core-hours by the script's estimate), then the archive that `bash bench_node.sh pack` writes. The 4096x4096 runs are one job per case, about 1000 core-hours each by an uncalibrated estimate, to run only after the default job has calibrated it ([cost table](../../benchmarks/cluster/README.md#run-time-memory-and-cost)).
+Needed: `bash bench_node.sh submit-check` (debug QOS, free) and, if it passes, `bash bench_node.sh submit` (a whole node for about 6.8 hours, about 490 core-hours by the script's estimate), then the archive that `bash bench_node.sh pack` writes. The 4096x4096 runs are one job per case, about 1000 core-hours each by an uncalibrated estimate, to run only after the default job has calibrated it ([cost table](../../benchmarks/cluster/README.md#run-time-memory-and-cost)).
 
 It would give the speedup on your hardware, whether interleaving memory over the two sockets helps, whether the huge-page default suits your nodes, and whether memory placement needs work on two sockets ([further work](further-work.md#memory-on-the-socket-that-uses-it)).
 

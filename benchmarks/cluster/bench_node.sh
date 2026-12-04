@@ -395,15 +395,30 @@ oom_kills_new() {
   [ -n "$now" ] && [ -n "$OOM_SEEN" ] && echo $((now - OOM_SEEN))
 }
 
+# Whether the job may be sized for one convolution engine where a run takes
+# two: rate and state without upstream runs (which, when present, need more
+# than two engines and size the job), with the estimate's 8.9 KiB per grid
+# point or a FORK_KIB_PER_POINT below the 16.5 of two engines.
+sized_for_one_engine() {
+  [ "$UPSTREAM_VARIANTS" = none ] || return 1
+  case " $CASES " in *" mode2_rate_state_3d "*) ;; *) return 1 ;; esac
+  [ -z "$FORK_KIB_PER_POINT" ] || awk -v v="$FORK_KIB_PER_POINT" 'BEGIN { exit !(v < 16.5) }'
+}
+
 # memory_cause KILLS: what a failed run or a stop may owe to the memory limit,
 # for its failure line, with KILLS from oom_kills_new. When the kernel does
-# not tell (KILLS empty) and FORK_KIB_PER_POINT is set, the memory limit is
-# named as a possible cause.
+# not tell (KILLS empty) and the memory estimate may be too low
+# (FORK_KIB_PER_POINT set, or a job sized for one engine), the memory limit
+# is named as a possible cause.
 memory_cause() {
+  local advice="more cores in THREADS or a smaller grid"
+  sized_for_one_engine && advice="more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT=16.5 if the run took a second convolution engine"
   if [ "${1:-0}" -gt 0 ]; then
-    echo "; the kernel killed $1 process(es) of this job for lack of memory: the runs need more memory than the job has (more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT empty), and a resubmission with the same settings fails again"
+    echo "; the kernel killed $1 process(es) of this job for lack of memory: the runs need more memory than the job has ($advice), and a resubmission with the same settings fails again"
   elif [ -z "$1" ] && [ -n "$FORK_KIB_PER_POINT" ]; then
-    echo "; with FORK_KIB_PER_POINT=$FORK_KIB_PER_POINT the cause may also be the memory limit (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure"
+    echo "; with FORK_KIB_PER_POINT=$FORK_KIB_PER_POINT the cause may also be the memory limit (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure ($advice)"
+  elif [ -z "$1" ] && sized_for_one_engine; then
+    echo "; the job is sized for rate and state with one convolution engine (8.9 KiB per grid point), so the cause may also be the memory limit, reached if the run took a second engine (sacct then shows OUT_OF_MEMORY), which a resubmission does not cure (more cores in THREADS, a smaller grid, or FORK_KIB_PER_POINT=16.5)"
   fi
 }
 
