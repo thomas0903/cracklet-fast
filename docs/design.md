@@ -104,7 +104,7 @@ Restart files keep upstream's format and load in both directions. Nothing about 
 - The engine against upstream's `SpectralConvolutionManager`, kept as the reference, for many history lengths, every block phase and ring wrap.
 - The traction against upstream's eight-product formula, 2D and 3D, homogeneous and bimaterial.
 - Every upstream test passes against its unchanged reference output.
-- Whole benchmark runs match upstream within {{MAX_DIFF}} of each field's largest value, with the same crack states.
+- Whole benchmark runs match upstream within about 4e-12 of each field's largest value, with the same crack states.
 - Results are bitwise the same at every thread count tested; a paused run continues with the bits of the uninterrupted one.
 
 ## Where things are in the code

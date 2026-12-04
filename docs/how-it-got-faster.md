@@ -1,6 +1,6 @@
 # How cracklet-fast got faster
 
-This page explains where the speed of cracklet-fast comes from, for readers new to this code and to high-performance computing. It calls the original cRacklet "upstream" and this repository "the fork". On the maintainers' production cases the fork is {{SPEEDUP_PROD_MIN}} to {{SPEEDUP_PROD_MAX}} times faster with the same results, because two gains multiply: each step needs far less work, and many threads stay busy.
+This page explains where the speed of cracklet-fast comes from, for readers new to this code and to high-performance computing. It calls the original cRacklet "upstream" and this repository "the fork". On the maintainers' production cases at 256x256 the fork is 12 to 27 times faster with the same results, because two gains multiply: each step needs far less work, and many threads stay busy.
 
 ## What does the program compute?
 
@@ -48,7 +48,7 @@ The rate-and-state law never lets the fault open, so two of the five sums add on
 
 ## Why share one table of kernel weights?
 
-The weights of a wave depend only on its wavelength and history length, which many waves share, as do the two sides when the rock is the same. Upstream kept a copy per wave and side; the fork keeps one row per distinct set, like one price list on the wall for all cashiers. The program needs about {{MEM_SAVING_PROD}} less memory than upstream on the production cases ([details](design.md#the-shared-kernel-table)).
+The weights of a wave depend only on its wavelength and history length, which many waves share, as do the two sides when the rock is the same. Upstream kept a copy per wave and side; the fork keeps one row per distinct set, like one price list on the wall for all cashiers. The program needs about a quarter less memory than upstream on the production cases ([details](design.md#the-shared-kernel-table)).
 
 ## Why can one engine serve both sides?
 
@@ -73,7 +73,7 @@ Output files are written from a large buffer, with the same bytes; no throwaway 
 
 ## How do the gains multiply?
 
-On the slip-weakening production case at 256x256, the fork is {{SPEEDUP_1T}} times faster on one thread. From 1 to 16 threads upstream gets {{UP_SCALING_16}} times faster and the fork {{FORK_SCALING_16}} times, so at 16 threads the fork is {{SPEEDUP_1T}} × {{FORK_SCALING_16}} ÷ {{UP_SCALING_16}}, about {{SPEEDUP_16}} times faster.
+On the slip-weakening production case at 256x256, the fork is 12.3 times faster on one thread. From 1 to 16 threads upstream gets 4.6 times faster and the fork 9.3 times, so at 16 threads the fork is 12.3 × 9.3 ÷ 4.6, about 24.9 times faster.
 
 ![How the gain on one thread and the gains from threads multiply](diagrams/gains-multiply.svg)
 
@@ -85,5 +85,5 @@ On the slip-weakening production case at 256x256, the fork is {{SPEEDUP_1T}} tim
 ## Where do the gains run out?
 
 - 2D models on four threads or more: a 2D step is too short to share.
-- Larger grids: the speedup is lower at 512x512 than at 256x256.
+- Larger grids: the speedup falls as the grid grows.
 - Not measured: the maintainers' 4096x4096 grid, and two-socket nodes ([results](results.md#larger-grids)).

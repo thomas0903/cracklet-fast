@@ -63,7 +63,7 @@ The build option `CRACKLET_SINGLE_PRECISION_HISTORY`, off by default, stores the
 
 - Slip, slip rate and stresses differ by 1e-11 to 1e-9 of the field's largest value with rate and state and 1e-8 to 1e-6 with the cohesive laws, against about 1e-12 between the default build and upstream.
 - In homogeneous slip weakening, broken points can read crack state 3 (in contact) instead of 2 (open), because of the contact test of bug 55. Everything that looks for state 2 then changes (`getCrackTipPosition`, `getNbBrokenNodes`, the energy integrator's tip window, `launchCrack`), and the 2D example `mode_II_slip_weakening.cc` arrests its crack. With an exactly zero normal load (question 8) the flags are those of the default build.
-- A run needs about 0.58 of the memory: at 4096x4096 about 164 GB instead of about 283 GB (extrapolated from 1024x1024), which fits the 235 GB of a 32-core request for both production laws. Speed was the same at 1 and 4 threads and 10 to 20% higher at 16 threads on a 16-core machine (measured before the code was reduced).
+- A run needs about 0.58 of the memory: at 4096x4096 about 163 GB instead of about 283 GB (extrapolated from 1024x1024), which fits the 235 GB of a 32-core request for both production laws. Speed was the same at 1 and 4 threads and 10 to 20% higher at 16 threads on a 16-core machine (measured before the code was reduced).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../figures/single-precision-history-dark.svg">
@@ -88,7 +88,7 @@ Needed: a tolerance in metres, or the test as it is?
 
 ### 56. Do your rate-and-state runs ever treat the two sides differently?
 
-A model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, which the rate and state law always does. The rate-and-state production case then needs about 0.54 of the memory, about 152 GB at 4096x4096, inside a 32-core request, and a 3D step takes 0.72 to 0.89 of the time on a 16-core machine. Results are unchanged.
+A model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, which the rate and state law always does. The rate-and-state production case then needs about 0.54 of the memory, about 153 GB at 4096x4096, inside a 32-core request, and a 3D step takes 0.72 to 0.89 of the time on a 16-core machine. Results are unchanged.
 
 A program that treats the two sides differently (`setVelocities` or `setDisplacements` on one side, a load written into the bottom load field, restart files whose two histories are not mirror images) gets the second engine at the first step where the bottom side is no longer the mirror image. Its results are the same; its memory is that of two engines from then on, added at that step. Nothing is printed when it happens, so a job should be sized for two engines unless the program is known to keep the mirror.
 

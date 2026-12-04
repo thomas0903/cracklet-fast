@@ -1,9 +1,11 @@
-# Peak memory (RSS, MiB) of two builds of the fork that final-run.csv does not hold, each measured in one
-# session against the default build with two convolution engines, on the same case and grid, on the
-# 16-core benchmark machine on 3 December 2026. The figure memory-4096 scales the two-engine peak of
-# final-run.csv by variant_rss_mib / default_rss_mib.
-# one engine: what a rate-and-state run with the same material on both sides keeps for the whole run.
-# single precision: the build option CRACKLET_SINGLE_PRECISION_HISTORY, two engines.
+# Peak memory (RSS, MiB) of two builds of the fork set against the default build with two convolution
+# engines at the same grid, on the 16-core benchmark machine. The figure memory-4096 scales the two-engine
+# peak of final-run.csv by variant_rss_mib / default_rss_mib.
+# one engine: what a rate-and-state run with the same material on both sides keeps for the whole run. From
+# the final run of 4 December 2026 (xlarge tier, 16 threads, one session): mode2_rate_state_3d, which keeps
+# one engine, against mode2_slip_weakening_3d, which keeps two, both at 1024x1024 for 400 steps.
+# single precision: the build option CRACKLET_SINGLE_PRECISION_HISTORY, two engines, measured in one
+# session against the default build on the same case on 3 December 2026 (not run again on 4 December).
 variant,case,grid,steps,threads,default_rss_mib,variant_rss_mib
-one engine,mode2_rate_state_3d,1024x1024,60,4,16863.3,9078.6
+one engine,mode2_rate_state_3d,1024x1024,400,16,16843,9090.32
 single precision,mode2_slip_weakening_3d,1024x1024,40,,16835,9732

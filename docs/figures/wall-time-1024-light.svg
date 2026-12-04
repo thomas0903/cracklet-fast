@@ -2,7 +2,7 @@
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
 <svg xmlns:xlink="http://www.w3.org/1999/xlink" width="360pt" height="259.2pt" viewBox="0 0 360 259.2" xmlns="http://www.w3.org/2000/svg" version="1.1">
- <title>At 1024x1024 on 16 threads, a run that took upstream 404 s takes the fork 24 s</title>
+ <title>At 1024x1024 on 16 threads, a run that took upstream 404 s takes the fork 22 s</title>
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -157,8 +157,8 @@ z
    </g>
    <g id="patch_4">
     <path d="M 154.8 114.659037 
-L 158.899168 114.659037 
-L 158.899168 127.58631 
+L 158.582083 114.659037 
+L 158.582083 127.58631 
 L 154.8 127.58631 
 z
 " clip-path="url(#p393d0ee846)" style="fill: #257de0"/>
@@ -173,8 +173,8 @@ z
    </g>
    <g id="patch_6">
     <path d="M 154.8 152.680428 
-L 159.768043 152.680428 
-L 159.768043 165.607701 
+L 158.531046 152.680428 
+L 158.531046 165.607701 
 L 154.8 165.607701 
 z
 " clip-path="url(#p393d0ee846)" style="fill: #257de0"/>
@@ -189,8 +189,8 @@ z
    </g>
    <g id="patch_8">
     <path d="M 154.8 190.701818 
-L 165.909853 190.701818 
-L 165.909853 203.629091 
+L 165.212595 190.701818 
+L 165.212595 203.629091 
 L 154.8 203.629091 
 z
 " clip-path="url(#p393d0ee846)" style="fill: #257de0"/>
@@ -204,24 +204,24 @@ L 324 208.8
     <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="228.233498" y="109.142319" transform="rotate(-0 228.233498 109.142319)">404 s</text>
    </g>
    <g id="text_11">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="162.899168" y="123.590447" transform="rotate(-0 162.899168 123.590447)">24 s</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="162.582083" y="123.590447" transform="rotate(-0 162.582083 123.590447)">22 s</text>
    </g>
    <g id="text_12">
     <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="234.746845" y="147.163709" transform="rotate(-0 234.746845 147.163709)">442 s</text>
    </g>
    <g id="text_13">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="163.768043" y="161.611838" transform="rotate(-0 163.768043 161.611838)">29 s</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="162.531046" y="161.611838" transform="rotate(-0 162.531046 161.611838)">22 s</text>
    </g>
    <g id="text_14">
     <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="319.942857" y="185.1851" transform="rotate(-0 319.942857 185.1851)">938 s</text>
    </g>
    <g id="text_15">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="169.909853" y="199.633228" transform="rotate(-0 169.909853 199.633228)">65 s</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="169.212595" y="199.633228" transform="rotate(-0 169.212595 199.633228)">61 s</text>
    </g>
   </g>
   <g id="text_16">
    <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 21.753828)">At 1024x1024 on 16 threads, a run that took</text>
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 36.966719)">upstream 404 s takes the fork 24 s</text>
+   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 36.966719)">upstream 404 s takes the fork 22 s</text>
   </g>
   <g id="text_17">
    <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #59636e" x="7.2" y="57.749375" transform="rotate(-0 7.2 57.749375)">Whole run, xlarge tier, 16-core AMD EPYC Milan.</text>

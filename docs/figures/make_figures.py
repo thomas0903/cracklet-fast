@@ -269,6 +269,10 @@ def thread_axis(ax, counts, label=True):
 
 
 def speedup_axis(ax, theme, top=25, bottom=5):
+    """Speedup from bottom to top, raised in steps of 5x so that every point of the figure shows."""
+    lines = [line for panel in ax.figure.axes for line in panel.get_lines()]
+    highest = max((max(line.get_ydata(), default=0) for line in lines), default=0)
+    top = max(top, 5 * math.ceil(highest * 1.04 / 5))
     ax.set_ylim(bottom, top)
     ax.yaxis.set_major_locator(FixedLocator(range(bottom, top + 1, 5)))
     ax.set_yticklabels([f"{v}x" for v in range(bottom, top + 1, 5)])
@@ -475,6 +479,8 @@ def fig_speedup_grid_size(data, theme):
         trend = "The speedup holds as the grid grows"
     elif len(moves) >= 2 and moves[0] != "holds" and all(m == "holds" for m in moves[1:]):
         trend = f"The speedup {moves[0]} from {sides[0]}x{sides[0]} to {sides[1]}x{sides[1]}, then holds"
+    elif "falls" in moves and "rises" not in moves:
+        trend = "The speedup falls as the grid grows"
     else:
         trend = "The speedup changes with the grid"
     title = f"{trend}; larger grids were not measured"
@@ -501,8 +507,8 @@ def fig_speedup_grid_size(data, theme):
     ticks = sides + unmeasured
     for ax, threads in zip(axes, [16, 4]):
         ax.axvspan(measured_max * 1.41, ticks[-1] * 1.3, color=theme.grid, alpha=0.6, linewidth=0, zorder=0)
-        ax.text(unmeasured[0] * 1.41, 23.5, "not measured", ha="center", va="top", fontsize=9.5,
-                color=theme.muted)
+        ax.text(unmeasured[0] * 1.41, 0.93, "not measured", ha="center", va="top", fontsize=9.5,
+                color=theme.muted, transform=ax.get_xaxis_transform())
         ax.set_title(f"{threads} threads", loc="left", fontsize=9.5, color=theme.muted, pad=4)
         target_line(ax, theme)
         ax.set_xscale("log", base=2)

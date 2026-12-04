@@ -167,24 +167,24 @@ z
    <g id="patch_4">
     <path d="M 131.637073 298.8 
 L 168.65561 298.8 
-L 168.65561 200.102241 
-L 131.637073 200.102241 
+L 168.65561 200.169765 
+L 131.637073 200.169765 
 z
 " clip-path="url(#pf79b9ad17e)" style="fill: #338ced"/>
    </g>
    <g id="patch_5">
     <path d="M 191.34439 298.8 
 L 228.362927 298.8 
-L 228.362927 245.664643 
-L 191.34439 245.664643 
+L 228.362927 245.568367 
+L 191.34439 245.568367 
 z
 " clip-path="url(#pf79b9ad17e)" style="fill: #338ced"/>
    </g>
    <g id="patch_6">
     <path d="M 251.051707 298.8 
 L 288.070244 298.8 
-L 288.070244 241.744664 
-L 251.051707 241.744664 
+L 288.070244 241.783698 
+L 251.051707 241.783698 
 z
 " clip-path="url(#pf79b9ad17e)" style="fill: #e76624"/>
    </g>
@@ -214,13 +214,13 @@ L 302.4 298.8
     <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #f0f6fc" x="90.439024" y="161.123701" transform="rotate(-0 90.439024 161.123701)">379 GB</text>
    </g>
    <g id="text_16">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #f0f6fc" x="150.146341" y="194.820015" transform="rotate(-0 150.146341 194.820015)">283 GB</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #f0f6fc" x="150.146341" y="194.887539" transform="rotate(-0 150.146341 194.887539)">283 GB</text>
    </g>
    <g id="text_17">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #f0f6fc" x="209.853659" y="240.382416" transform="rotate(-0 209.853659 240.382416)">152 GB</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #f0f6fc" x="209.853659" y="240.28614" transform="rotate(-0 209.853659 240.28614)">153 GB</text>
    </g>
    <g id="text_18">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #f0f6fc" x="269.560976" y="236.462437" transform="rotate(-0 269.560976 236.462437)">163 GB</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #f0f6fc" x="269.560976" y="236.501471" transform="rotate(-0 269.560976 236.501471)">163 GB</text>
    </g>
   </g>
   <g id="text_19">
