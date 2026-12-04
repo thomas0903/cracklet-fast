@@ -199,9 +199,14 @@ private:
   // they would need
   void initConvolutionEngines(bool blank);
   // Write the traction spectrum of one side for the modes [first_mode, end_mode)
-  // from its convolution integrals and its current displacement spectrum
-  template <UInt interface_dim>
+  // from its convolution integrals and its current displacement spectrum.
+  // mirror_of_top: the bottom side, which has no engine of its own and takes
+  // the mirror image of the top convolutions (see fftOnDisplacements)
+  template <UInt interface_dim, bool mirror_of_top>
   void assembleTractionSpectrum(Real *F_it, UInt side, UInt first_mode, UInt end_mode);
+  // Create the engine of the bottom side, when it has the kernels of the top
+  // side (see initConvolutionEngines), as an empty engine like the top one
+  void createBottomEngine();
 
 public:
   /** Initialization of the model. Specify a beta only to modify stable time
@@ -389,9 +394,12 @@ private:
   // Uniform loading condition per dimension applied along the interface
   std::vector<Real> uniform_loading;
   // Objects computing the convolution integrals of the top and bottom
-  // half-spaces
+  // half-spaces. The bottom one is NULL while the bottom side uses the mirror
+  // image of the top history (see fftOnDisplacements).
   ModalConvolutionEngine *convolutions_top = NULL;
   ModalConvolutionEngine *convolutions_bot = NULL;
+  // may see whether the bottom side has an engine, and create it
+  friend class SpectralModelTestAccess;
   // Cosine and sine of the angle between each mode's wavevector and the x axis
   // (k/q and m/q; 1 and 0 for a 2D interface)
   std::vector<Real> cos_angle;
