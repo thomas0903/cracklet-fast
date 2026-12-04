@@ -120,6 +120,10 @@ inline void Dumper::dump() {
   const Bed * data_ptr = DataRegister::readData(field_name);
   const Bed & data = *(data_ptr);
   UInt size = (UInt)(ratio*data.size());
+  // For a points dumper the product is the number of values per point, an
+  // integer that rounding can leave just below: round to the nearest
+  if(dynamic_cast<PointsDumper*>(this))
+    size = (UInt)(ratio*data.size() + 0.5);
  
   switch (output_format) {
 
