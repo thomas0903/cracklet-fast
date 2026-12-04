@@ -308,7 +308,7 @@ These were measured or analysed and left out, listed so that nobody measures the
 | Zero padding of the kernel rows | Every lane would run to the same length, but the replay would multiply overwritten entries by zero and could flip the sign of a zero. The tail it would save took 2.6% of a one-thread run. |
 | Block length 8 or 32 | 16 was the fastest or close everywhere. On a 512x512 run 8 took 7% longer than 16 at 16 threads and 32 took 21% longer, and 76% longer on one thread, where a long block crowds registers and caches. |
 | Storing the rotated components of the block samples | 5.7 against 5.35 ms per engine step: twice the buffer traffic, and lane completion is limited by memory. |
-| A `float` history by default | Moves results from about 1e-12 to about 1e-7 of upstream's. Kept as an option, off by default. |
+| A `float` history by default | Moves the difference from upstream from about 1e-12 to up to about 1e-6 of a field's largest value. Kept as an option, off by default. |
 | Fitting the kernels (sums of exponentials, a Chebyshev table for the Bessel kernel $H_{33}$) | Not bitwise. Not implemented. |
 | FFT-based convolution for the long tails of low modes | Modes with $N > 512$ carry about a quarter of the work in the production regime, so even free tails would gain at most about 25%. Not built. |
 | One fixed split of each side's modes in every phase (for two sockets) | 3 to 7% slower on the 2D cases on one socket; the benefit on two sockets could not be measured. |

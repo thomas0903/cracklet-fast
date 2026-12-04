@@ -65,6 +65,11 @@ The build option `CRACKLET_SINGLE_PRECISION_HISTORY`, off by default, stores the
 - In homogeneous slip weakening, broken points can read crack state 3 (in contact) instead of 2 (open), because of the contact test of bug 55. Everything that looks for state 2 then changes (`getCrackTipPosition`, `getNbBrokenNodes`, the energy integrator's tip window, `launchCrack`), and the 2D example `mode_II_slip_weakening.cc` arrests its crack. With an exactly zero normal load (question 8) the flags are those of the default build.
 - A run needs about 0.58 of the memory: at 4096x4096 about 164 GB instead of about 283 GB (extrapolated from 1024x1024), which fits the 235 GB of a 32-core request for both production laws. Speed was the same at 1 and 4 threads and 10 to 20% higher at 16 threads on a 16-core machine (measured before the code was reduced).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../figures/single-precision-history-dark.svg">
+  <img alt="Largest difference between the single-precision and the default build against the steps run, five cases: the rate-and-state cases between 3e-11 and 3e-9, the cohesive cases between about 1e-8 and 1e-6, all above the default build's difference from upstream" src="../figures/single-precision-history-light.svg">
+</picture>
+
 Fork: with the option off nothing is compiled differently.
 
 Needed: are differences of this size acceptable for your runs, and would you use the option for homogeneous slip weakening only with a zero normal load, or after question 55 is settled?

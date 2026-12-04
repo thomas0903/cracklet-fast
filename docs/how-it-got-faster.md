@@ -54,7 +54,7 @@ The weights of a wave depend only on its wavelength and history length, which ma
 
 The convolution engine keeps the histories and computes the sums, one per side in upstream. With the same rock on both sides, the bottom face often moves as the mirror image of the top: it slides as far the other way and follows the top across the fault. Its history is then the top one with the sliding parts' signs flipped, so one engine serves both, and flipping a sign is exact.
 
-The fork checks the mirror at every step; when it fails, the bottom gets its own engine, filled with the mirror of the top one, and results do not change. The rate-and-state law keeps the mirror for the whole run: about half the memory, and a 3D step in about three quarters of the time. Slip-weakening runs get the second engine at the first step ([details](design.md#one-engine-for-identical-materials)).
+The fork checks the mirror at every step; when it fails, the bottom gets its own engine, filled with the mirror of the top one, and results do not change. The rate-and-state law keeps the mirror for the whole run: about half the memory, and 3D steps up to about a quarter shorter. Slip-weakening runs get the second engine, usually at the first step ([details](design.md#one-engine-for-identical-materials)).
 
 ## Why does the speedup grow with the number of threads?
 
