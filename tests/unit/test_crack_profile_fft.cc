@@ -5,8 +5,8 @@
 // threads, that finalizing the FFTs of one profile
 // leaves the plans of the others usable, that setting up a profile twice and
 // copying a profile are safe, that every FFT set-up is released exactly once,
-// and that two profiles can run their transforms at the same time from two
-// threads.
+// that two profiles can run their transforms at the same time from two
+// threads, and that a transform without an FFT set-up stops with a message.
 #include "crack_profile.hh"
 
 #include <gtest/gtest.h>
@@ -249,13 +249,12 @@ TEST(CrackProfileFFT, FinalizingOneProfileKeepsTheOthersUsable) {
 
 /* -------------------------------------------------------------------------- */
 // initFFT on a profile that already has FFTs replaces them: the old plans
-// pointed to buffers that are freed or reallocated.
+// pointed to a spectrum buffer that is freed.
 TEST(CrackProfileFFT, InitFFTTwiceReplacesTheSetUp) {
-  const Grid small = {64, 16}, large = {128, 32};
+  const Grid large = {128, 32};
   CrackProfile tractions;
-  tractions.SetGridSize({small.nex, small.nez}, dim);
-  tractions.initFFT(false, dim);
   tractions.SetGridSize({large.nex, large.nez}, dim);
+  tractions.initFFT(true, dim);
   tractions.initFFT(false, dim);
 
   FFTProfile displacements(large, true);
@@ -266,6 +265,32 @@ TEST(CrackProfileFFT, InitFFTTwiceReplacesTheSetUp) {
   // compare with a profile set up once
   FFTProfile reference(large, false);
   EXPECT_TRUE(sameBits(output, backward(reference.profile, large, forward(displacements.profile, large, input))));
+}
+
+/* -------------------------------------------------------------------------- */
+// SetGridSize releases the FFT set-up, made for the old grid: a transform
+// stops with a message until initFFT is called again, and then gives what a
+// profile set up once on the new grid gives.
+TEST(CrackProfileFFT, SetGridSizeReleasesTheFFTSetUp) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  // the plan for the whole grid, and the plans for blocks of rows and columns
+  for (const auto &grids : {std::make_pair(Grid{64, 16}, Grid{128, 32}),
+                            std::make_pair(Grid{256, 256}, Grid{512, 512})}) {
+    const Grid small = grids.first, large = grids.second;
+    SCOPED_TRACE(::testing::Message() << large.nex << "x" << large.nez);
+    CrackProfile profile;
+    profile.SetGridSize({small.nex, small.nez}, dim);
+    profile.initFFT(true, dim);
+    profile.SetGridSize({large.nex, large.nez}, dim);
+    EXPECT_EQ(profile.getSpectrum(), nullptr);
+    std::vector<Real> spectrum(2 * dim * (nbModes(large) - 1));
+    EXPECT_DEATH(profile.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
+
+    profile.initFFT(true, dim);
+    FFTProfile reference(large, true);
+    const std::vector<Real> input = randomValues(nbPoints(large) * dim, 10);
+    EXPECT_TRUE(sameBits(forward(profile, large, input), forward(reference.profile, large, input)));
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -331,6 +356,19 @@ TEST(CrackProfileFFT, MovedFromProfileHasNoFFTs) {
     EXPECT_TRUE(sameBits(forward(moved, g, input), expected));
     moved.finalizeFFT();
   }
+}
+
+/* -------------------------------------------------------------------------- */
+// Every transform of a profile without an FFT set-up stops with a message,
+// before it touches the spectrum.
+TEST(CrackProfileFFT, TransformsBeforeInitFFTStopWithAMessage) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const Grid g = {64, 16};
+  CrackProfile profile({g.nex, g.nez}, nbPoints(g) * dim);
+  std::vector<Real> spectrum(2 * dim * nbModes(g));
+  EXPECT_DEATH(profile.stridedFFT(spectrum.data(), dim), "stridedFFT called before initFFT");
+  EXPECT_DEATH(profile.backwardFFT(), "backwardFFT called before initFFT");
+  EXPECT_DEATH(profile.backwardFFT(spectrum.data(), dim), "backwardFFT called before initFFT");
 }
 
 /* -------------------------------------------------------------------------- */

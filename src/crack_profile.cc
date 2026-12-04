@@ -121,8 +121,6 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
 /* -------------------------------------------------------------------------- */
 void CrackProfile::planRowsThenColumns(bool forward_fft, UInt dim) {
 
-  fft_method = FFTMethod::rows_then_columns;
-
   const UInt nex = n[0];
   const UInt nez = n[1];
   const UInt n_modes_x = nex/2+1;
@@ -155,6 +153,10 @@ void CrackProfile::planRowsThenColumns(bool forward_fft, UInt dim) {
                               forward_fft ? FFTW_FORWARD : FFTW_BACKWARD, FFTW_ESTIMATE);
   };
 
+  // Each component gets plans of its own. Its values start at &heights[d]
+  // and its modes d*n_fft_per_dim into the spectrum, at an alignment that
+  // differs from one component to the next, and FFTW runs a plan on other
+  // arrays only at the alignment of those it was made for.
   component_plans.resize(dim);
   for (UInt d = 0; d < dim; ++d) {
     ComponentPlans & component = component_plans[d];
@@ -193,7 +195,6 @@ void CrackProfile::releaseFFTSetUp() {
   component_plans.clear();
   delete[] data_fft;
   data_fft=NULL;
-  fft_method=FFTMethod::whole_grid;
 
   --fftw_profiles_alive;
 }
@@ -212,7 +213,7 @@ void CrackProfile::stridedFFT(Real * output, UInt dim){
   if(data_fft==NULL)
     cRacklet::error("CrackProfile::stridedFFT called before initFFT(true, dim)");
 
-  if (fft_method == FFTMethod::rows_then_columns) {
+  if (usesBlockedFFT()) {
     transformRowsThenColumns(true, output, dim);
     return;
   }
@@ -230,6 +231,9 @@ void CrackProfile::stridedFFT(Real * output, UInt dim){
 /* -------------------------------------------------------------------------- */
 void CrackProfile::backwardFFT(Real * input, UInt dim) {
 
+  if(data_fft==NULL)
+    cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
+
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
 
   memcpy(data_fft, input, sizeof(Real)*3*n_fft_per_dim*2);
@@ -243,7 +247,7 @@ void CrackProfile::backwardFFT() {
   if(data_fft==NULL)
     cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
 
-  if (fft_method == FFTMethod::rows_then_columns)
+  if (usesBlockedFFT())
     transformRowsThenColumns(false);
   else
     fftw_execute(this->plan);

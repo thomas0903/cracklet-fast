@@ -51,16 +51,24 @@ using cRacklet::internal::point_loop_min_points;
 using cRacklet::internal::pointBlockOfThisThread;
 using cRacklet::internal::useThreads;
 
-// Floating-point operations of assembleTractionSpectrum per mode and side,
-// compared with the threshold of the convolution engine for threads
-constexpr Idx traction_work_per_mode = 50;
-
-// True when the FFTs of the top and bottom profiles should run side by side,
-// one per thread: only when each runs on one thread (no blocked FFT)
-bool transformSidesConcurrently(const CrackProfile & top, const CrackProfile & bot,
-                                UInt n_points) {
-  return !top.usesBlockedFFT() && !bot.usesBlockedFFT() &&
-    useThreads(n_points, point_loop_min_points);
+// Run transform(side) for the FFTs of the top and bottom profiles: side by
+// side, one per thread, when each runs on one thread (no blocked FFT), else
+// one after the other outside a parallel region, so that a blocked FFT gets
+// the threads
+template <class Transform>
+void transformBothSides(const CrackProfile & top, const CrackProfile & bot, UInt n_points,
+                        Transform transform) {
+  if (!top.usesBlockedFFT() && !bot.usesBlockedFFT() && useThreads(n_points, point_loop_min_points)) {
+    // A full team although two threads work: GCC's runtime would end the
+    // threads a smaller team leaves out and start new ones for the next region
+#pragma omp parallel for schedule(static)
+    for (UInt side = 0; side < 2; ++side)
+      transform(side);
+  }
+  else {
+    for (UInt side = 0; side < 2; ++side)
+      transform(side);
+  }
 }
 
 // Run body(begin, end) on the block of points of each thread of a new
@@ -109,8 +117,8 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
     for (UInt d = 0; d < dim; ++d) {
       jump[p*dim+d] = top[p*dim+d] - bot[p*dim+d];
     }
-    // Separate statements keep upstream's rounding: clang fuses a*b+c into
-    // a multiply-add only within one expression.
+    // Separate statements keep the rounding of the CrackProfile operators:
+    // clang fuses a*b+c into a multiply-add only within one expression.
     const Real jump_x_squared = jump[p*dim]*jump[p*dim];
     const Real jump_z_squared = jump[p*dim+2]*jump[p*dim+2];
     shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
@@ -121,7 +129,7 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
 // Name of the file of the pre-computed kernel H11, H22 or K12 of a half-space
 // of Poisson ratio nu: nu_.35_h11.dat for nu = 0.35. The bottom side of a
 // model with two different materials reads the files with a "b" before the
-// extension (nu_.35_h11b.dat), as upstream.
+// extension (nu_.35_h11b.dat).
 std::string kernelFileName(Real nu, ModalConvolutionEngine::Kernel kernel, UInt side,
                            bool same_materials) {
 
@@ -367,7 +375,8 @@ void SpectralModel::initConvolutionEngines(bool blank) {
       kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
                                                              history_lengths[side], nb_kernels);
 
-    // Only a blank run prints the memory it would need
+    // Only a blank run prints the memory it would need, with an engine for
+    // each side: the bottom side of a homogeneous model may get one later
     if (blank) {
       if (!same_kernels_as_top)
         size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side],
@@ -376,8 +385,8 @@ void SpectralModel::initConvolutionEngines(bool blank) {
     }
 
     // The kernel files of each side are read also when the table of the top
-    // side is reused, and in a blank run (no table): the check of nu and the
-    // lines printed stay those of upstream
+    // side is reused, and in a blank run (no table): each side checks its nu
+    // and prints its lines
     loadKernelFunctors(nu[side], side, same_materials,
                        same_kernels_as_top ? nullptr : kernels[side].get());
 
@@ -396,8 +405,8 @@ void SpectralModel::initConvolutionEngines(bool blank) {
 
 /* -------------------------------------------------------------------------- */
 namespace {
-// Restart file of the convolution history of one side (same name as upstream's
-// SpectralConvolutionManager::restart)
+// Restart file of the convolution history of one side (the name
+// SpectralConvolutionManager::restart uses)
 std::string convolutionRestartFile(UInt side) {
 
   std::stringstream filename;
@@ -437,6 +446,8 @@ void SpectralModel::restartModel(bool from_2dto3d) {
     createBottomEngine();
   if (convolutions_bot)
     step_bot = convolutions_bot->readRestart(convolutionRestartFile(1), nb_2d_modes, scaling_2d);
+  else // the line readRestart prints, as with an engine on each side
+    std::cout << "Restarting convolution from step no " << step_bot << std::endl;
 
   if(step_top==step_bot)
     it = step_top+1;
@@ -497,8 +508,8 @@ void SpectralModel::setLoadingCase(Real load, Real psi, Real phi, bool write) {
 /* -------------------------------------------------------------------------- */
 namespace {
 // Stops with an error if the vector given to setter holds fewer than
-// nb_needed values. A longer vector is accepted, as upstream did: only its
-// first nb_needed values are read.
+// nb_needed values. A longer vector is accepted: only its first nb_needed
+// values are read.
 void checkVectorSize(const std::string & setter, const std::vector<Real> & values,
 		     UInt nb_needed, const std::string & content) {
   if (values.size() >= nb_needed)
@@ -679,31 +690,17 @@ void SpectralModel::computeInterfaceFields(){
 void SpectralModel::fftOnDisplacements() {
 
   Real * const spectra[2] = {U_top, U_bot};
-  if (transformSidesConcurrently(displacements[0], displacements[1], total_n_ele)) {
-    // A full team although two threads work: GCC's runtime would end the
-    // threads a smaller team leaves out and start new ones for the next region
-#pragma omp parallel for schedule(static)
-    for (UInt side = 0; side < 2; ++side)
-      displacements[side].stridedFFT(spectra[side], dim);
-  }
-  else {
-    for (UInt side = 0; side < 2; ++side)
-      displacements[side].stridedFFT(spectra[side], dim);
-  }
+  transformBothSides(displacements[0], displacements[1], total_n_ele, [&](UInt side) {
+    displacements[side].stridedFFT(spectra[side], dim);
+  });
   // The first bottom spectrum that is not the mirror image of the top one
   // gives the bottom side an engine of its own, holding the mirror image of
   // the top history (see ModalConvolutionEngine)
   using Engine = ModalConvolutionEngine;
   if (!convolutions_bot && !Engine::isMirrorImage(U_top, U_bot, total_nele_fft-1)) {
     createBottomEngine();
-    // After the first block of steps the memory it adds is reported: a job
-    // sized for one engine could end here.
-    if (convolutions_top->getNbPushes() > 0) {
+    if (convolutions_top->getNbPushes() > 0)
       convolutions_bot->setToMirrorImageOf(*convolutions_top);
-      if (convolutions_top->getNbPushes() > Engine::block_length)
-        std::cerr << "The bottom side gets a convolution engine of its own at step " << it
-                  << ": " << convolutions_bot->memoryInBytes()*1e-6 << " MB more" << std::endl;
-    }
   }
   // Store the new spectra in the convolution histories of both sides
   if (convolutions_bot)
@@ -735,8 +732,8 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
        F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
        F1 = c*FL - s*FT,   F3 = s*FL + c*FT
 
-     which expands to upstream's eight convolutions. A 2D interface is c = 1,
-     s = 0. F_it is laid out as [component][mode][re|im], mean first. */
+     which expands to the eight convolutions of the Cartesian form. A 2D
+     interface is c = 1, s = 0. */
 
   using Engine = ModalConvolutionEngine;
   // With mirror_of_top, the bottom side has no engine: its convolutions of uL
@@ -758,6 +755,9 @@ void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
   const Real D = 2 - eta[side];
   const UInt nb_modes = total_nele_fft-1;
 
+  // Both spectra are laid out as [component][mode][re|im]. U, written by
+  // stridedFFT, has no mean mode; F_it, the input of the backward FFT, starts
+  // each component with it, so that mode is entry mode+1 there.
   auto displacement = [&](UInt component, UInt mode) {
     const Real * value = U + 2*(component*nb_modes + mode);
     return std::complex<Real>(value[0], value[1]);
@@ -836,13 +836,6 @@ void SpectralModel::computeStress() {
     }
   };
 
-  // An equal share of the modes for each thread of the regions opened below
-  auto computeSpectraOfThisThread = [&]() {
-    const Idx thread = cRacklet::internal::threadNumber();
-    const Idx nb_threads = cRacklet::internal::teamSize();
-    computeSpectra(nb_modes*thread/nb_threads, nb_modes*(thread+1)/nb_threads);
-  };
-
   // Stress of one side in space, without the load
   auto transformSide = [&](UInt side) {
     Real * F_it = stresses[side].getSpectrum();
@@ -869,48 +862,19 @@ void SpectralModel::computeStress() {
     }
   };
 
-  const bool parallel_points = useThreads(total_n_ele, point_loop_min_points);
-  const bool sides_concurrently =
-    transformSidesConcurrently(stresses[0], stresses[1], total_n_ele);
-
-  if (sides_concurrently) {
-    // Small planes: the whole stage in one parallel region, since on them
-    // two more regions per step cost a few percent of the step
+  // An equal share of the modes for each thread
+  if (useThreads(total_n_ele, point_loop_min_points)) {
 #pragma omp parallel
     {
-      computeSpectraOfThisThread();
-      // each transform reads the modes of all threads
-#pragma omp barrier
-#pragma omp for schedule(static)
-      for (UInt side = 0; side < 2; ++side)
-        transformSide(side);
-      // (implicit barrier at the end of the for)
-      if (parallel_points) {
-        UInt begin, end;
-        pointBlockOfThisThread(total_n_ele, begin, end);
-        addLoadsOfPoints(begin, end);
-      }
+      const Idx thread = cRacklet::internal::threadNumber();
+      const Idx nb_threads = cRacklet::internal::teamSize();
+      computeSpectra(nb_modes*thread/nb_threads, nb_modes*(thread+1)/nb_threads);
     }
-    if (!parallel_points)
-      addLoadsOfPoints(0, total_n_ele);
-    return;
-  }
-
-  // Threads on the modes if the spectra are as much work as a threaded
-  // phase of the convolution engine
-  const bool parallel_spectra =
-    2*nb_modes*traction_work_per_mode >= ModalConvolutionEngine::parallel_work_threshold
-    && cRacklet::internal::maxTeamSize() > 1;
-  if (parallel_spectra) {
-#pragma omp parallel
-    computeSpectraOfThisThread();
   }
   else
     computeSpectra(0, nb_modes);
 
-  // outside a parallel region, so that a blocked transform gets the threads
-  for (UInt side = 0; side < 2; ++side)
-    transformSide(side);
+  transformBothSides(stresses[0], stresses[1], total_n_ele, transformSide);
 
   forEachPointBlock(total_n_ele, addLoadsOfPoints);
 }
