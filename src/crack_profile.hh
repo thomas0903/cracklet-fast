@@ -75,7 +75,7 @@ public:
   // first set-up.
   void initFFT(bool forward_fft, UInt dim);
   // finalize and free fftw library objects. Finalizing the last profile with
-  // fftw objects cleans up FFTW. Calling it again does nothing.
+  // fftw objects calls fftw_cleanup. Calling it again does nothing.
   // SetGridSize, initFFT and finalizeFFT must not run on two threads at once.
   void finalizeFFT();
   // get the total number of data stored

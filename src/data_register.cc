@@ -89,12 +89,6 @@ void DataRegister::data_initialize(const std::string output_folder,
   
   out_parameters.open(output_folder+"Parameters.cra");
 
-#if defined (_OPENMP)
-  int nthreads = omp_get_max_threads();
-  fftw_init_threads();
-  fftw_plan_with_nthreads(nthreads);
-#endif
-
 }
 
 /* -------------------------------------------------------------------------- */

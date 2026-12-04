@@ -96,15 +96,8 @@ void CrackProfile::finalizeFFT() {
   
   if(data_fft) {
     releaseFFTSetUp();
-    if (fftw_profiles_alive==0) {
-      // With OpenMP, DataRegister::data_initialize sets FFTW up for threads
-      // again for the next model
-#if defined (_OPENMP)
-      fftw_cleanup_threads();
-#else
+    if (fftw_profiles_alive==0)
       fftw_cleanup();
-#endif
-    }
   }
 }
 
