@@ -399,13 +399,17 @@ void RateAndStateLaw::updateInterfaceConditions() {
     reset_flag = false;
 
     // Updates element_idx from phi[element_idx] and returns false if it fails.
-    // It writes only fields of element_idx: its outputs, phi_after_step and cf,
-    // which it writes before reading, so a failed pass leaves phi as it was and
-    // the next pass writes every output again. A failure is silent without
-    // report, so that elements can be updated on threads; with report it
-    // prints the warning and doubles nb_t_stp, or raises the error. report is
-    // std::true_type or std::false_type, so that each call gets its own copy,
-    // which the compiler inlines.
+    // Apart from nb_t_stp and the constants of the law, it reads only fields
+    // of element_idx, which the threads and the replay below rely on. It
+    // writes only its outputs, phi_after_step and cf, which it writes before
+    // reading, so a failed pass leaves phi as it was and the next pass writes
+    // every output again. A failure is silent without report, so that
+    // elements can be updated on threads; with report it prints the warning
+    // and doubles nb_t_stp, or raises the error. The replay of the lowest
+    // failed element runs the same code on the same inputs and so fails
+    // again; a replay that succeeded would end the step with phi not
+    // committed. report is std::true_type or std::false_type, so that each
+    // call gets its own copy, which the compiler inlines.
     auto updateElement = [&](UInt element_idx, auto report) {
       // Compute nodal velocity magnitude from 2D components
       Real nodal_velocity_magnitude =
@@ -427,9 +431,6 @@ void RateAndStateLaw::updateInterfaceConditions() {
           tau_z / shear_stress_magnitude};
 
       stress = shear_stress_magnitude;
-      // Constant over the Newton iterations
-      Real normalized_stress = stress / sigma_0;
-      Real impedance_jacobian = accoust / (2 * sigma_0);
       slip_rate = (*shear_velo_jump)[element_idx] + nodal_velocity_magnitude;
       long double updated_state_variable = phi[element_idx];
 
@@ -453,6 +454,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
                              v_star[element_idx], phi_star[element_idx]);
 
           // Compute normalized stress deficit and elastic coupling damping
+          Real normalized_stress = stress / sigma_0;
           Real impedance_damping =
               accoust * (slip_rate - nodal_velocity_magnitude) / (2 * sigma_0);
           friction_residual =
@@ -471,7 +473,7 @@ void RateAndStateLaw::updateInterfaceConditions() {
 
           // Compute friction law Jacobian (slope) for Newton linearization
           friction_jacobian =
-              impedance_jacobian +
+              accoust / (2 * sigma_0) +
               formulation->getTangent(
                   slip_rate, updated_state_variable, a[element_idx],
                   b[element_idx], D[element_idx], f_0[element_idx],
