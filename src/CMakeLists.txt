@@ -130,6 +130,10 @@ if(CRACKLET_MULTI_THREADED)
   target_link_libraries(cRacklet PUBLIC OpenMP::OpenMP_CXX)
 endif()
 
+if(CRACKLET_SINGLE_PRECISION_HISTORY)
+  target_compile_definitions(cRacklet PRIVATE CRACKLET_SINGLE_PRECISION_HISTORY)
+endif()
+
 #target_include_directories(cRacklet
 #  PUBLIC ${CRACKLET_INCLUDE_DIRS}
 #  )

@@ -103,6 +103,16 @@ std::vector<Real> randomSpectrum(std::mt19937_64 & generator, UInt nb_modes) {
   return spectrum;
 }
 
+// A spectrum as the engine stores it: every value rounded to
+// Engine::HistoryValue, which leaves it unchanged in the default build. Given
+// these values, SpectralConvolutionManager (which stores doubles) holds exactly the
+// engine's history.
+std::vector<Real> asStored(std::vector<Real> spectrum) {
+  for (Real & value : spectrum)
+    value = Engine::HistoryValue(value);
+  return spectrum;
+}
+
 // All outputs of an engine after a push, [mode][convolution][re|im]
 std::vector<Real> allOutputs(const Engine & engine) {
   std::vector<Real> out;
@@ -202,7 +212,7 @@ TEST(ModalConvolutionEngine, MatchesSpectralConvolutionManager) {
   for (UInt p = 1; p <= nb_pushes; ++p) {
     std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
     push(engine, spectrum);
-    manager->storeFields(spectrum.data());
+    manager->storeFields(asStored(spectrum).data());
     ASSERT_EQ(engine.getNbPushes(), p);
     // Checking every step of the long run would be slow: check densely at the
     // start, around the ring wraps of the short modes and near the end
@@ -380,7 +390,7 @@ TEST(ModalConvolutionEngine, RestartFilesCompatibleWithManager) {
     for (UInt p = 0; p < pause; ++p) {
       std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
       push(engine, spectrum);
-      manager->storeFields(spectrum.data());
+      manager->storeFields(asStored(spectrum).data());
     }
     for (UInt p = 0; p < 2 * B + 1; ++p)
       continuation.push_back(randomSpectrum(generator, modes.size()));
@@ -403,7 +413,7 @@ TEST(ModalConvolutionEngine, RestartFilesCompatibleWithManager) {
                           "restart at " + std::to_string(pause));
     for (UInt p = 0; p < continuation.size(); ++p) {
       push(engine_from_manager, continuation[p]);
-      manager_from_engine->storeFields(continuation[p].data());
+      manager_from_engine->storeFields(asStored(continuation[p]).data());
       expectMatchesManager(engine_from_manager, *manager_from_engine, modes, *engine_kernels,
                           pause + p + 1, "restart at " + std::to_string(pause) + ", push " + std::to_string(p));
     }
@@ -435,7 +445,7 @@ TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
   auto manager_2d = makeManager(modes_2d);
   for (UInt p = 0; p < pause; ++p) {
     std::vector<Real> spectrum = randomSpectrum(generator, modes_2d.size());
-    manager_2d->storeFields(spectrum.data());
+    manager_2d->storeFields(asStored(spectrum).data());
   }
   manager_2d->restart(0, true);
 
@@ -454,7 +464,7 @@ TEST(ModalConvolutionEngine, RestartFrom2dInto3d) {
   for (UInt p = 0; p < 2 * B + 1; ++p) {
     std::vector<Real> spectrum = randomSpectrum(generator, modes_3d.size());
     push(engine, spectrum);
-    manager_3d->storeFields(spectrum.data());
+    manager_3d->storeFields(asStored(spectrum).data());
     expectMatchesManager(engine, *manager_3d, modes_3d, *kernels, pause + p + 1,
                         "2D restart, push " + std::to_string(p));
   }
@@ -710,4 +720,73 @@ TEST(ModalConvolutionEngine, MirrorImageBitwise) {
   }
   std::remove("engine_mirror_copy.cra");
   std::remove("engine_mirror_bottom.cra");
+}
+/* -------------------------------------------------------------------------- */
+// The history in single precision (CRACKLET_SINGLE_PRECISION_HISTORY)
+TEST(ModalConvolutionEngine, StorageRoundingWithinItsBound) {
+  const Real storage_roundoff = std::numeric_limits<Engine::HistoryValue>::epsilon() / 2;
+  ModeSet modes = standardModes();
+  auto kernels = makeKernels(modes);
+  Engine engine(kernels, modes.lengths, modes.c, modes.s);
+  auto manager = makeManager(modes);
+  std::mt19937_64 generator(43);
+  const UInt nb_pushes = modes.maxLength() + 3 * B + 5;
+  for (UInt p = 1; p <= nb_pushes; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+    push(engine, spectrum);
+    manager->storeFields(spectrum.data());
+    if (p <= 2 * B + 3 || p % 11 == 0 || p == nb_pushes)
+      expectMatchesManager(engine, *manager, modes, *kernels, p, "push " + std::to_string(p),
+                          1e-13 + storage_roundoff);
+    if (::testing::Test::HasFailure())
+      return;
+  }
+}
+
+TEST(ModalConvolutionEngine, PushRoundsEachSampleOnce) {
+  RestartDirectory directory("engine_push_rounding");
+  ModeSet modes = standardModes();
+  Engine from_raw(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  Engine from_rounded(makeKernels(modes), modes.lengths, modes.c, modes.s);
+  std::mt19937_64 generator(21);
+  // Ends inside a block, so that the file also takes samples from the block buffer
+  const UInt nb_pushes = modes.maxLength() + B + 3;
+  for (UInt p = 1; p <= nb_pushes; ++p) {
+    std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+    push(from_raw, spectrum);
+    push(from_rounded, asStored(spectrum));
+    ASSERT_TRUE(bitwiseEqual(allOutputs(from_raw), allOutputs(from_rounded))) << "push " << p;
+  }
+  from_raw.writeRestart(directory.managerFile(0));
+  from_rounded.writeRestart(directory.managerFile(1));
+  EXPECT_EQ(fileBytes(directory.managerFile(0)), fileBytes(directory.managerFile(1)));
+  const RestartFile content = readFile(directory.managerFile(0));
+  for (Real value : content.values)
+    ASSERT_EQ(Real(Engine::HistoryValue(value)), value);
+}
+
+TEST(ModalConvolutionEngine, RestartFromDoubleFileRoundsOnRead) {
+  RestartDirectory directory("engine_restart_double_file");
+  ModeSet modes = standardModes();
+  for (UInt pause : {B + 3, 2 * B, modes.maxLength() + 5}) {
+    std::mt19937_64 generator(31);
+    auto manager = makeManager(modes);
+    Engine reference(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    for (UInt p = 0; p < pause; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      manager->storeFields(spectrum.data());
+      push(reference, asStored(spectrum));
+    }
+    manager->restart(0, true);
+    Engine restarted(makeKernels(modes), modes.lengths, modes.c, modes.s);
+    EXPECT_EQ(restarted.readRestart(directory.managerFile(0)), pause);
+    ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference))) << "pause " << pause;
+    for (UInt p = 0; p < 2 * B + 1; ++p) {
+      std::vector<Real> spectrum = randomSpectrum(generator, modes.size());
+      push(restarted, spectrum);
+      push(reference, spectrum);
+      ASSERT_TRUE(bitwiseEqual(allOutputs(restarted), allOutputs(reference)))
+        << "pause " << pause << ", push " << p;
+    }
+  }
 }

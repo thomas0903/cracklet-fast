@@ -112,6 +112,16 @@ include(cRackletSimulationMacros)
 include(cRackletTools)
 
 #===============================================================================
+# Storage of the convolution history
+#===============================================================================
+option(CRACKLET_SINGLE_PRECISION_HISTORY
+  "Store the convolution history in single precision (less memory, results within about 1e-6)"
+  OFF)
+if(CRACKLET_SINGLE_PRECISION_HISTORY)
+  message(STATUS "cRacklet: convolution history in single precision; with identical materials and a cohesive law, crack states can differ unless the normal load is exactly zero")
+endif()
+
+#===============================================================================
 # Python interface
 #===============================================================================
 option(CRACKLET_PYTHON_INTERFACE "Activate python binding" OFF)

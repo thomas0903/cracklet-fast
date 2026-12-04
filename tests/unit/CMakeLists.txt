@@ -75,6 +75,12 @@ target_link_libraries(unit_tests PRIVATE
     GTest::gtest_main
 )
 
+# Some tests include the engine's private header, whose storage type follows
+# this definition of the library
+if(CRACKLET_SINGLE_PRECISION_HISTORY)
+  target_compile_definitions(unit_tests PRIVATE CRACKLET_SINGLE_PRECISION_HISTORY)
+endif()
+
 # std::filesystem lives in a separate libstdc++fs only before GCC 9. Newer
 # toolchains, and Apple's libc++, have no such library and fail to link it.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)

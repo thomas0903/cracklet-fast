@@ -202,6 +202,14 @@ public:
   static constexpr UInt lag_tile = 256;
   // A history entry: one sample (u1, u2, u3), real and imaginary parts
   static constexpr UInt entry_size = 6;
+  // Type of the stored samples: double, or float with the CMake option
+  // CRACKLET_SINGLE_PRECISION_HISTORY. A sample is rounded once, when pushed
+  // or read from a restart file; sums, kernels and outputs stay double.
+#if defined(CRACKLET_SINGLE_PRECISION_HISTORY)
+  using HistoryValue = float;
+#else
+  using HistoryValue = double;
+#endif
   // Switches the library reads but never sets.
   // Below this amount of work (roughly in multiply-adds) a phase runs serially
   static Idx parallel_work_threshold;
@@ -279,8 +287,8 @@ private:
     const Real * k[nb_kernels];
   };
   // History ring of a mode: sample j (counted from 1) in entry (j-1) mod N
-  inline Real * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
-  inline const Real * historyOf(UInt mode) const {
+  inline HistoryValue * historyOf(UInt mode) { return history.get() + history_offset[mode]; }
+  inline const HistoryValue * historyOf(UInt mode) const {
     return history.get() + history_offset[mode];
   }
   // Partial sums of lane l of a mode
@@ -291,10 +299,10 @@ private:
     return pending.get() + ((Idx)l * history_length.size() + mode) * values_per_lane;
   }
   // Block buffer of a mode: sample block_start+1+i in entry i
-  inline Real * blockOf(UInt mode) {
+  inline HistoryValue * blockOf(UInt mode) {
     return block.get() + (Idx)entry_size * block_length * mode;
   }
-  inline const Real * blockOf(UInt mode) const {
+  inline const HistoryValue * blockOf(UInt mode) const {
     return block.get() + (Idx)entry_size * block_length * mode;
   }
 
@@ -371,12 +379,12 @@ private:
   // Position of the history of each mode in history
   std::vector<Idx> history_offset;
   // History rings, mode after mode
-  std::unique_ptr<Real[]> history;
+  std::unique_ptr<HistoryValue[]> history;
   // Partial sums [lane][mode][value]: a push reads and writes one lane of every mode
   std::unique_ptr<Real[]> pending;
   // Samples of the current block, B entries per mode, moved into the rings at
   // the next block start, so that pushes and lane completion read memory in order
-  std::unique_ptr<Real[]> block;
+  std::unique_ptr<HistoryValue[]> block;
   // Inputs that have been exactly zero in every sample so far (after a
   // restart: in every sample of the rings). Their convolutions are sums of +0
   // terms, which the sweep skips; the tail of the sweep and lane completion

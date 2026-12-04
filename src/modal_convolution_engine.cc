@@ -277,6 +277,8 @@ namespace {
 
 constexpr UInt B = ModalConvolutionEngine::block_length;
 constexpr UInt entry_size = ModalConvolutionEngine::entry_size;
+// Type of the stored samples, double or float (see the header)
+using HistoryValue = ModalConvolutionEngine::HistoryValue;
 // Values of a lane: real and imaginary parts of the five convolutions
 constexpr UInt values_per_lane = 2 * ModalConvolutionEngine::nb_convolutions;
 
@@ -327,7 +329,7 @@ inline UInt kernelEntriesForBlock(UInt block_start) {
 struct RotatedEntry {
   Real L_re, L_im, n_re, n_im, T_re, T_im;
 };
-inline RotatedEntry rotate(const Real * entry, Real c, Real s) {
+inline RotatedEntry rotate(const HistoryValue * entry, Real c, Real s) {
   RotatedEntry u;
   u.L_re = c * entry[0] + s * entry[4]; // uL = c*u1 + s*u3
   u.L_im = c * entry[1] + s * entry[5];
@@ -363,12 +365,12 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
 // finite). Two nonzero terms that cancel do not count, as with a multiply-add
 // they need not.
 inline bool termIsZero(Real w, Real u) { return (u == 0.) || ((w == 0.) && std::isfinite(u)); }
-inline bool uLIsZero(const Real * entry, Real c, Real s) {
+inline bool uLIsZero(const HistoryValue * entry, Real c, Real s) {
   return termIsZero(c, entry[0]) && termIsZero(c, entry[1]) && termIsZero(s, entry[4]) &&
          termIsZero(s, entry[5]);
 }
-inline bool u2IsZero(const Real * entry) { return (entry[2] == 0.) && (entry[3] == 0.); }
-inline bool uTIsZero(const Real * entry, Real c, Real s) {
+inline bool u2IsZero(const HistoryValue * entry) { return (entry[2] == 0.) && (entry[3] == 0.); }
+inline bool uTIsZero(const HistoryValue * entry, Real c, Real s) {
   return termIsZero(-s, entry[0]) && termIsZero(-s, entry[1]) && termIsZero(c, entry[4]) &&
          termIsZero(c, entry[5]);
 }
@@ -376,7 +378,7 @@ inline bool uTIsZero(const Real * entry, Real c, Real s) {
 // For each input still flagged that is not zero in entry, set nonzero[k]
 // (shared by the threads) and, if clear_found, clear flagged[k]
 inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool> * nonzero,
-                              const Real * entry, Real c, Real s) {
+                              const HistoryValue * entry, Real c, Real s) {
   using Engine = ModalConvolutionEngine;
   auto note = [&](Engine::Input k) {
     if (clear_found)
@@ -404,7 +406,7 @@ inline void noteNonzeroInputs(bool * flagged, bool clear_found, std::atomic<bool
 // apart and could alias the history and the kernels, which would keep the
 // compiler from holding them in registers across the samples.
 CRACKLET_SWEEP_ATTRIBUTES
-void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
+void modalConvolutionSweep(const HistoryValue * history, UInt N, UInt newest, UInt nb_past,
                            const Real * const * kernel_rows, Real c, Real s,
                            const bool * input_zero, Real * sums) {
 
@@ -430,7 +432,7 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
     if (nb > Engine::lag_tile)
       nb = Engine::lag_tile;
     // The sample back+e entries before the newest one is e entries below the first
-    const Real * first = history + (Idx)entry_size * first_entry;
+    const HistoryValue * first = history + (Idx)entry_size * first_entry;
 
     for (UInt group = 0; group < B; group += G) {
       // Lane group+l weights the sample back+e entries before the newest with
@@ -449,7 +451,7 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
           b_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h12_uL + 1];
         }
         for (UInt e = 0; e < nb; ++e) {
-          const Real * entry = first - (Idx)entry_size * e;
+          const HistoryValue * entry = first - (Idx)entry_size * e;
           const Real uL_re = c * entry[0] + s * entry[4];
           const Real uL_im = c * entry[1] + s * entry[5];
           const Real * k11 = K11 + k0 + e;
@@ -480,7 +482,7 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
           b_im[l] = sums[(group + l) * values_per_lane + 2 * Engine::_h22_u2 + 1];
         }
         for (UInt e = 0; e < nb; ++e) {
-          const Real * entry = first - (Idx)entry_size * e;
+          const HistoryValue * entry = first - (Idx)entry_size * e;
           const Real u2_re = entry[2];
           const Real u2_im = entry[3];
           const Real * k12 = K12 + k0 + e;
@@ -511,7 +513,7 @@ void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_pa
         a_im[l] = sums[l * values_per_lane + 2 * Engine::_h33_uT + 1];
       }
       for (UInt e = 0; e < nb; ++e) {
-        const Real * entry = first - (Idx)entry_size * e;
+        const HistoryValue * entry = first - (Idx)entry_size * e;
         const Real uT_re = minus_s * entry[0] + c * entry[4];
         const Real uT_im = minus_s * entry[1] + c * entry[5];
         const Real * k33 = K33 + back + 1 + e;
@@ -625,10 +627,10 @@ ModalConvolutionEngine::ModalConvolutionEngine(std::shared_ptr<PreintegratedKern
   // The modes are zeroed below on the threads, one range of equally many
   // modes per thread, so that the pages of each range are first touched, and
   // placed, by the thread of that range
-  history.reset(new Real[size]);
+  history.reset(new HistoryValue[size]);
   pending.reset(new Real[(Idx)nb_modes * pending_values_per_mode]);
   const Idx block_size = (Idx)entry_size * B * nb_modes;
-  block.reset(new Real[block_size]);
+  block.reset(new HistoryValue[block_size]);
   adviseHugePages(history.get(), size);
   adviseHugePages(pending.get(), (Idx)nb_modes * pending_values_per_mode);
   adviseHugePages(block.get(), block_size);
@@ -688,7 +690,7 @@ Idx ModalConvolutionEngine::memoryInBytes(const std::vector<UInt> & history_leng
   Idx nb_entries = 0;
   for (UInt N : history_lengths)
     nb_entries += N;
-  return sizeof(Real) * entry_size * (nb_entries + B * nb_modes) // history, block
+  return sizeof(HistoryValue) * entry_size * (nb_entries + B * nb_modes) // history, block
          + sizeof(Real) * pending_values_per_mode * nb_modes             // partial sums
          + nb_modes * (sizeof(UInt) + 2 * sizeof(Real) + sizeof(Idx)     // per-mode data
                        + sizeof(KernelRows));
@@ -756,11 +758,12 @@ void ModalConvolutionEngine::pushMode(UInt mode, const Real * spectrum) {
     sweepPastSamples(mode, block_start, 0);
   }
 
-  Real * entry = blockOf(mode) + (Idx)entry_size * h;
+  // The sample is rounded to HistoryValue here, once (a no-op for double)
+  HistoryValue * entry = blockOf(mode) + (Idx)entry_size * h;
   const Idx nb_modes = getNbModes();
   for (UInt component = 0; component < 3; ++component) {
-    entry[2 * component] = spectrum[2 * (component * nb_modes + mode)];
-    entry[2 * component + 1] = spectrum[2 * (component * nb_modes + mode) + 1];
+    entry[2 * component] = HistoryValue(spectrum[2 * (component * nb_modes + mode)]);
+    entry[2 * component + 1] = HistoryValue(spectrum[2 * (component * nb_modes + mode) + 1]);
   }
   if (input_zero[_uL] || input_zero[_u2] || input_zero[_uT])
     noteNonzeroInputs(input_zero, false, input_nonzero, entry, cos_angle[mode], sin_angle[mode]);
@@ -776,8 +779,8 @@ void ModalConvolutionEngine::moveBlockToHistory(UInt mode, UInt block_start) {
   // Sample block_start-B+1+i, in entry i of the block, goes to ring entry
   // (block_start-B+i) mod N. A ring shorter than a block keeps only the last N.
   const UInt N = history_length[mode];
-  Real * ring = historyOf(mode);
-  const Real * samples = blockOf(mode);
+  HistoryValue * ring = historyOf(mode);
+  const HistoryValue * samples = blockOf(mode);
   const UInt first = (N < B) ? B - N : 0;
   UInt slot = (block_start - B + first) % N;
   for (UInt i = first; i < B; ++i) {
@@ -798,7 +801,7 @@ void ModalConvolutionEngine::sweepPastSamples(UInt mode, UInt block_start, UInt 
   }
 
   const UInt N = history_length[mode];
-  const Real * ring = historyOf(mode);
+  const HistoryValue * ring = historyOf(mode);
   const UInt newest = (block_start - 1) % N; // entry of sample block_start
   const Real c = cos_angle[mode];
   const Real s = sin_angle[mode];
@@ -845,7 +848,7 @@ void ModalConvolutionEngine::completeLane(UInt mode, UInt /* block_start */, UIn
   // from 0: GCC then pairs real and imaginary parts in vector instructions,
   // which it does not for a loop starting at first.
   const UInt first = (h + 1 > N) ? h + 1 - N : 0;
-  const Real * oldest = blockOf(mode) + (Idx)entry_size * first;
+  const HistoryValue * oldest = blockOf(mode) + (Idx)entry_size * first;
   for (UInt k = 0; k <= h - first; ++k)
     addTerms(rotate(oldest + (Idx)entry_size * k, c, s), rows.k, h - first - k, sums);
   std::copy_n(sums, values_per_lane, lane);
@@ -926,7 +929,7 @@ void ModalConvolutionEngine::updateZeroInputsFromHistory() {
     bool flagged[nb_inputs];
     for (UInt k = 0; k < nb_inputs; ++k)
       flagged[k] = !e->input_nonzero[k].load(std::memory_order_relaxed);
-    const Real * ring = e->historyOf(mode);
+    const HistoryValue * ring = e->historyOf(mode);
     const Real c = e->cos_angle[mode];
     const Real s = e->sin_angle[mode];
     for (UInt slot = 0; slot < e->history_length[mode]; ++slot) {
@@ -971,7 +974,7 @@ void ModalConvolutionEngine::writeRestart(const std::string & filename, bool mir
       Real * values = batch.data();
       for (UInt mode = first; mode < end; ++mode) {
         const UInt N = history_length[mode];
-        const Real * ring = historyOf(mode);
+        const HistoryValue * ring = historyOf(mode);
         for (UInt part = 0; part < 2; ++part, values += N) {
           for (UInt slot = 0; slot < N; ++slot)
             values[slot] = ring[(Idx)entry_size * slot + 2 * component + part];
@@ -1061,7 +1064,8 @@ UInt ModalConvolutionEngine::readRestart(const std::string & filename, UInt nb_2
   const RestartFileOutcome outcome = readRestartValues(
       file, nb_2d_modes, scaling_2d,
       [this](UInt mode, Idx index, Real value) {
-        historyOf(mode)[index] = value;
+        // Rounded to HistoryValue as in pushMode (a no-op for double)
+        historyOf(mode)[index] = HistoryValue(value);
         return true;
       },
       step);
@@ -1110,9 +1114,11 @@ bool ModalConvolutionEngine::restartFileIsMirrorImage(const std::string & filena
   const RestartFileOutcome outcome = readRestartValues(
       file, nb_2d_modes, scaling_2d,
       [this](UInt mode, Idx index, Real value) {
-        // index % entry_size is 2*component + part: u2 is component 1
+        // index % entry_size is 2*component + part: u2 is component 1. The
+        // value is compared as an engine reading the file would store it.
         const bool normal = (index % entry_size) / 2 == 1;
-        return mirrorsSample(historyOf(mode)[index], value, normal, mirrored_sample_bounds);
+        return mirrorsSample(historyOf(mode)[index], HistoryValue(value), normal,
+                             mirrored_sample_bounds);
       },
       step);
   return (outcome == RestartFileOutcome::read) && (step == nb_pushes);
@@ -1133,8 +1139,8 @@ bool ModalConvolutionEngine::isMirrorImage(const Real * spectrum, const Real * m
 #endif
   for (Idx i = 0; i < n; ++i)
     for (UInt component = 0; component < 3; ++component) // u2 is component 1
-      mirrored = mirrored && mirrorsSample(spectrum[component * n + i],
-                                           mirror_spectrum[component * n + i],
+      mirrored = mirrored && mirrorsSample(HistoryValue(spectrum[component * n + i]),
+                                           HistoryValue(mirror_spectrum[component * n + i]),
                                            component == 1, mirrored_sample_bounds);
   return mirrored;
 }
@@ -1151,7 +1157,7 @@ void ModalConvolutionEngine::setToMirrorImageOf(const ModalConvolutionEngine & o
       {this}, std::accumulate(history_length.begin(), history_length.end(), Idx(0)),
       [&other](ModalConvolutionEngine * e, UInt, UInt mode) {
         // History entries and block buffer: {u1, u2, u3}, real and imaginary parts
-        auto mirrorEntries = [](const Real * from, Real * to, Idx nb_entries) {
+        auto mirrorEntries = [](const HistoryValue * from, HistoryValue * to, Idx nb_entries) {
           for (Idx i = 0; i < nb_entries * entry_size; ++i)
             to[i] = ((i % entry_size) / 2 == 1) ? from[i] : mirroredAlongInterface(from[i]);
         };

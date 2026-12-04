@@ -85,6 +85,10 @@ void DataRegister::data_initialize(const std::string output_folder,
 #endif
   out_summary << " * Date and Time:  " << getCurrentDaytime() << std::endl;
   out_summary << " * Sources information: " << std::endl;
+#if defined(CRACKLET_SINGLE_PRECISION_HISTORY)
+  out_summary << " Built with CRACKLET_SINGLE_PRECISION_HISTORY: the convolution history "
+              << "is stored in single precision." << std::endl;
+#endif
   out_summary << cR_release_info << std::endl;
   
   out_parameters.open(output_folder+"Parameters.cra");
