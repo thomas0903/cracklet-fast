@@ -29,59 +29,6 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 /* -------------------------------------------------------------------------- */
-#if defined(__cpp_lib_to_chars) && (__cpp_lib_to_chars >= 201611L)
-#define CRACKLET_HAS_FLOAT_TO_CHARS
-#endif
-
-/* -------------------------------------------------------------------------- */
-inline char * cRacklet::text_output::formatValue(char * out, Real value) {
-
-#if defined(CRACKLET_HAS_FLOAT_TO_CHARS)
-  if (std::isfinite(value))
-    return std::to_chars(out, out + max_value_chars, value,
-			 std::chars_format::scientific, 9).ptr;
-#endif
-  // Infinities and NaN (whose spelling is up to the C library), or no
-  // floating-point std::to_chars: the same call the standard streams make
-  int nb_chars = std::snprintf(out, max_value_chars, "%.9e", value);
-  return out + nb_chars;
-}
-
-/* -------------------------------------------------------------------------- */
-inline char * cRacklet::text_output::formatValue(char * out, UInt value) {
-
-  // a 32-bit unsigned integer has at most 10 decimal digits
-  static_assert(sizeof(UInt) <= 4, "reversed_digits is sized for a 32-bit UInt");
-  char reversed_digits[16];
-  UInt nb_digits = 0;
-  do {
-    reversed_digits[nb_digits++] = (char)('0' + value % 10);
-    value /= 10;
-  } while (value != 0);
-  while (nb_digits > 0)
-    *out++ = reversed_digits[--nb_digits];
-  return out;
-}
-
-/* -------------------------------------------------------------------------- */
-inline bool cRacklet::text_output::streamMatchesFormatValue(const std::ostream & stream) {
-
-  const std::ios::fmtflags default_flags = std::ios::skipws | std::ios::dec;
-  bool same_format = (stream.flags() == (default_flags | std::ios::scientific))
-    && (stream.precision() == 9)
-    && (stream.width() == 0)
-    && (stream.getloc() == std::locale::classic());
-#if !defined(CRACKLET_HAS_FLOAT_TO_CHARS)
-  // snprintf uses the decimal point of the C library locale, the streams
-  // always use the one of the "C" locale
-  same_format = same_format && (std::strcmp(std::localeconv()->decimal_point, ".") == 0);
-#endif
-  return same_format;
-}
-
-#undef CRACKLET_HAS_FLOAT_TO_CHARS
-
-/* -------------------------------------------------------------------------- */
 inline void Dumper::dump() {
   
   switch (field_name) {
@@ -128,79 +75,20 @@ inline void Dumper::dump() {
 }
 
 /* -------------------------------------------------------------------------- */
-inline Dumper::ChunkWriter::ChunkWriter(Dumper & dumper) : file(dumper.file) {
-
-  if (dumper.output_buffer.size() < output_chunk_size)
-    dumper.output_buffer.resize(output_chunk_size);
-  buffer_begin = dumper.output_buffer.data();
-  buffer_end = buffer_begin + dumper.output_buffer.size();
-  pending_end = buffer_begin;
-}
-
-/* -------------------------------------------------------------------------- */
-inline char * Dumper::ChunkWriter::reserve(std::size_t nb_bytes) {
-
-  if ((std::size_t)(buffer_end - pending_end) < nb_bytes)
-    finish();
-  return pending_end;
-}
-
-/* -------------------------------------------------------------------------- */
-inline void Dumper::ChunkWriter::finish() {
-
-  if (pending_end != buffer_begin)
-    file.write(buffer_begin, pending_end - buffer_begin);
-  pending_end = buffer_begin;
-}
-
-/* -------------------------------------------------------------------------- */
 template<class Bed>
 inline void Dumper::dump_binary(Bed & data, UInt size) {
 
-  if (size == 0)
-    return;
-
-  const std::size_t bed_size = sizeof(data[0]);
-
-  if (stride == 1) {
-    // Contiguous values are written straight from the field
-    file.write((const char*)(&(data[start])), size*bed_size);
-    return;
-  }
-
-  ChunkWriter writer(*this);
-  for (UInt i = 0; i < size; ++i) {
-    char * position = writer.reserve(bed_size);
-    std::memcpy(position, &(data[i*stride+start]), bed_size);
-    writer.commit(position + bed_size);
-  }
-  writer.finish();
+  // Every field stores its values contiguously
+  if (size > 0)
+    writeBinary(&(data[start]), size);
 }
 
 /* -------------------------------------------------------------------------- */
 template<class Bed>
 inline void Dumper::dump_text(Bed & data, UInt size) {
 
-  if (size == 0)
-    return;
-
-  file << std::scientific << std::setprecision(9);
-
-  if (!cRacklet::text_output::streamMatchesFormatValue(file)) {
-    for (UInt i = 0; i < size; ++i) {
-      file << data[i*stride+start] << " ";
-    }
-    return;
-  }
-
-  ChunkWriter writer(*this);
-  for (UInt i = 0; i < size; ++i) {
-    char * position = writer.reserve(cRacklet::text_output::max_value_chars + 1);
-    position = cRacklet::text_output::formatValue(position, data[i*stride+start]);
-    *position++ = ' ';
-    writer.commit(position);
-  }
-  writer.finish();
+  if (size > 0)
+    writeText(&(data[start]), size);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -229,10 +117,10 @@ inline void Dumper::dump() {
   const Bed * data_ptr = DataRegister::readData(field_name);
   const Bed & data = *(data_ptr);
   UInt size = (UInt)(ratio*data.size());
-  // A points dumper counts the values per point in integers: the product
-  // above is one less on some grid sizes (49 points for one)
-  if(PointsDumper * ptr = dynamic_cast<PointsDumper*>(this))
-    size = data.size()/ptr->nb_elements;
+  // For a points dumper the product is the number of values per point, an
+  // integer that rounding can leave just below: round to the nearest
+  if(dynamic_cast<PointsDumper*>(this))
+    size = (UInt)(ratio*data.size() + 0.5);
  
   switch (output_format) {
 

@@ -43,7 +43,7 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clan
   string(APPEND CMAKE_CXX_FLAGS_RELWITHDEBINFO " -ggdb3")
 endif()
 
-# The flags cRacklet's targets use, for benchmarks/run.py, which reads the cache
+# Fork-only: the flags of cRacklet's targets, kept in the cache for benchmarks/run.py
 foreach(_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
   set(CRACKLET_CXX_FLAGS_${_config} "${CMAKE_CXX_FLAGS_${_config}}" CACHE INTERNAL
     "C++ flags of cRacklet's targets in the ${_config} configuration")

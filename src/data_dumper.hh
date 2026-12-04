@@ -42,13 +42,6 @@
 #include <typeinfo>
 #include <vector>
 #include <map>
-#include <clocale>
-#include <cstdio>
-#include <cstring>
-#include <locale>
-#if __has_include(<charconv>)
-#include <charconv>
-#endif
 
 /* -------------------------------------------------------------------------- */
 // Format of generated output files: text or binary files
@@ -68,28 +61,6 @@ static std::vector<IntegratorTypes> standard_energy_integrators =
 
 static std::vector<std::string> standard_energy_names =
   {"Normal fracture energy", "Shear fracture energy", "Frictional energy", "Radiated energy"};
-
-/* -------------------------------------------------------------------------- */
-// Formatting of numbers in text output files. Inserting each value into the
-// stream is slow, so dumpers format values into a buffer with these functions.
-// The characters are the same: the standard streams print a double in this
-// mode with snprintf("%.9e") in the "C" locale, and std::to_chars gives the
-// same result for finite values.
-namespace cRacklet {
-namespace text_output {
-  // Upper bound on the number of characters formatValue writes for one value
-  static const UInt max_value_chars = 32;
-  // Write value as a stream in std::scientific mode with precision 9 prints it
-  // in the classic locale; returns a pointer past the last character written
-  inline char * formatValue(char * out, Real value);
-  // Write value as a stream prints an unsigned integer
-  inline char * formatValue(char * out, UInt value);
-  // True if stream, set to std::scientific and precision 9, prints numbers as
-  // formatValue does (no other flag, no width, the classic locale). Otherwise
-  // dumpers insert each value into the stream.
-  inline bool streamMatchesFormatValue(const std::ostream & stream);
-}
-}
 
 /* -------------------------------------------------------------------------- */
 /* -------------------------------------------------------------------------- */
@@ -142,33 +113,17 @@ protected:
   inline void dump();
 
 private:
-  // Collects the bytes of a dump in output_buffer and writes them to file in
-  // pieces of output_chunk_size bytes: a few write calls per dump instead of
-  // one stream operation per value, in memory that does not grow with the field
-  class ChunkWriter {
-  public:
-    inline ChunkWriter(Dumper & dumper);
-    // Position where nb_bytes can be written, writing out the pending bytes
-    // first if the buffer is too full
-    inline char * reserve(std::size_t nb_bytes);
-    // Mark the bytes up to end as pending
-    inline void commit(char * end) { pending_end = end; }
-    // Write out the pending bytes
-    inline void finish();
-  private:
-    std::ofstream & file;
-    char * buffer_begin;
-    char * buffer_end;
-    char * pending_end;
-  };
-  static constexpr std::size_t output_chunk_size = 1 << 16;
-
   // Dumping methods for OutputFormat _text
   template<class Bed>
   inline void dump_text(Bed & data, UInt size);
   // Dumping methods for OutputFormat _binary
   template<class Bed>
   inline void dump_binary(Bed & data, UInt size);
+  // Write size values read from values with the stride of the dumper
+  void writeText(const Real * values, UInt size);
+  void writeText(const UInt * values, UInt size);
+  void writeBinary(const Real * values, UInt size);
+  void writeBinary(const UInt * values, UInt size);
   
   /* ------------------------------------------------------------------------ */
   /* Class Members                                                            */
@@ -186,9 +141,6 @@ protected:
   UInt start;
   //Stride to move within data while dumping
   UInt stride;
-private:
-  //Storage of the ChunkWriter, allocated by the first one
-  std::vector<char> output_buffer;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -203,7 +155,7 @@ public:
   //where to output fields value 
   PointsDumper(std::vector<DataFields> data_fields,
 	       std::vector<UInt> points_to_dump, UInt total_nb_elem) : 
-    points(points_to_dump), fields(data_fields), nb_elements(total_nb_elem) {
+    points(points_to_dump), fields(data_fields) {
     this->ratio = 1.0/(Real)(total_nb_elem);
     this->stride=1;
   }
@@ -227,9 +179,6 @@ private:
   std::vector<UInt> points;
   //Fields of interest to dump
   std::vector<DataFields> fields;
-  //Number of interface points, which divides the size of every field
-  UInt nb_elements;
-  friend class Dumper;
 };
 
 /* -------------------------------------------------------------------------- */
