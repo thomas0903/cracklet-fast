@@ -149,22 +149,25 @@ void CohesiveLaw::restart(bool pausing, UInt nele_2d) {
 }
 
 /* -------------------------------------------------------------------------- */
-// updateInterfaceConditions takes one of two paths.
+// updateInterfaceConditions answers two questions.
 //
-// On threads, when canUpdatePointsConcurrently() is true and the interface has
-// at least pointLoopThreshold() points: each thread runs updateStrengthOfPoints
-// and then computeVelocitiesOfPoints on its block of points. This code reads
-// and writes only the fields of its own point (and the per-point history of
-// the contact law), so the order of the points does not matter.
-// canUpdatePointsConcurrently() compares exact types: a new built-in
-// formulation or contact law must be added to its list, or the laws that use
-// it run on one thread.
+// May strength and velocity be updated block by block on threads? Yes when
+// canUpdatePointsConcurrently() is true and the interface has at least
+// pointLoopThreshold() points: each thread then runs updateStrengthOfPoints
+// and computeVelocitiesOfPoints on its block. This code reads and writes only
+// the fields of its own point (and the per-point history of the contact law),
+// so the order of the points does not matter. canUpdatePointsConcurrently()
+// compares exact types: a new built-in law, formulation or contact law must be
+// added to its list, or the laws that use it run on one thread. A point that
+// fails calls cRacklet::error, which ends the process and does not throw past
+// the parallel region.
 //
-// Serial, in every other case: updateCohesiveLaw and then computeVelocities on
-// the calling thread. A law, formulation or contact law of a user type (a
-// derived class included) always takes this path, and with a contact law of a
-// user type computeVelocities is upstream's code, so that the contact law sees
-// the other points as it did there.
+// Otherwise updateCohesiveLaw and computeVelocities run on the calling thread,
+// as they always do for a law, formulation or contact law of a user type (a
+// derived class included). computeVelocities then asks the second question:
+// may the velocities be computed in one pass over the points
+// (hasBuiltInContactLaw())? With a contact law of a user type it makes two
+// passes, so that the contact law sees every point after the first one.
 void CohesiveLaw::updateInterfaceConditions() {
 
   UInt n_points = n_ele[0]*n_ele[1];
@@ -185,7 +188,7 @@ void CohesiveLaw::updateInterfaceConditions() {
   {
     UInt begin, end;
     cRacklet::internal::pointBlockOfThisThread(n_points, begin, end);
-    updateStrengthOfPoints(begin, end, *nor_opening, *shr_opening);
+    updateStrengthOfPoints(begin, end, nor_opening, shr_opening);
     computeVelocitiesOfPoints(begin, end);
   }
 }
@@ -208,6 +211,10 @@ bool CohesiveLaw::hasBuiltInContactLaw() const {
 /* -------------------------------------------------------------------------- */
 bool CohesiveLaw::canUpdatePointsConcurrently() const {
 
+  // The viscoelastic formulation is always a built-in one: it can only be set
+  // by the init*Formulation methods
+  if (typeid(*this) == typeid(CohesiveLawViscoelastic))
+    return hasBuiltInContactLaw();
   if (typeid(*this) != typeid(CohesiveLaw) || formulation == nullptr)
     return false;
   const CohesiveFormulation & form = *formulation;
@@ -246,7 +253,7 @@ void CohesiveLaw::updateCohesiveLaw() {
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
   
-  updateStrengthOfPoints(0, max_nor_strength.size(), *nor_opening, *shr_opening);
+  updateStrengthOfPoints(0, max_nor_strength.size(), nor_opening, shr_opening);
   
   
   /*
@@ -296,11 +303,8 @@ void CohesiveLaw::updateCohesiveLaw() {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
-					 const CrackProfile & nor_opening_profile,
-					 const CrackProfile & shr_opening_profile) {
-
-  const CrackProfile * nor_opening = &nor_opening_profile;
-  const CrackProfile * shr_opening = &shr_opening_profile;
+					 const CrackProfile * nor_opening,
+					 const CrackProfile * shr_opening) {
 
   for (UInt i = begin; i < end; ++i) {
     
@@ -324,9 +328,9 @@ void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocities(){
 
-  // Without a contact law or with a built-in one, a point needs only its own
-  // fields. A contact law of a user type may read other points: it gets
-  // upstream's two passes below.
+  // One pass without a contact law or with a built-in one: a point needs only
+  // its own fields. A contact law of a user type may read other points: it
+  // gets the two passes below.
   if (hasBuiltInContactLaw()) {
     velocityLoop<CohesiveLaw>(0, n_ele[0]*n_ele[1]);
     return;
@@ -416,6 +420,8 @@ void CohesiveLaw::velocityLoop(UInt begin, UInt end){
   }
 }
 
+// The template is defined in this file: the viscoelastic law calls it with its
+// own type, so that its own per-point methods are inlined
 template void CohesiveLaw::velocityLoop<CohesiveLawViscoelastic>(UInt begin, UInt end);
 
 /* -------------------------------------------------------------------------- */

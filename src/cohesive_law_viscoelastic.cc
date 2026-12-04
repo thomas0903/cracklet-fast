@@ -33,7 +33,6 @@
 #include <fstream>
 #include <algorithm>
 #include <math.h> 
-#include <typeinfo>
 
 /* -------------------------------------------------------------------------- */
 CohesiveLawViscoelastic::CohesiveLawViscoelastic()
@@ -90,13 +89,6 @@ void CohesiveLawViscoelastic::initInterfaceConditions() {
 }
 
 /* -------------------------------------------------------------------------- */
-bool CohesiveLawViscoelastic::canUpdatePointsConcurrently() const {
-  // The viscoelastic formulation is always a built-in one: it can only be set
-  // by the init*Formulation methods.
-  return typeid(*this) == typeid(CohesiveLawViscoelastic) && hasBuiltInContactLaw();
-}
-
-/* -------------------------------------------------------------------------- */
 UInt CohesiveLawViscoelastic::pointLoopThreshold() const {
   return 512;
 }
@@ -107,16 +99,13 @@ void CohesiveLawViscoelastic::updateCohesiveLaw() {
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
   
-  updateStrengthOfPoints(0, max_nor_strength.size(), *nor_opening, *shr_opening);
+  updateStrengthOfPoints(0, max_nor_strength.size(), nor_opening, shr_opening);
 }
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::updateStrengthOfPoints(UInt begin, UInt end,
-                                                     const CrackProfile & nor_opening_profile,
-                                                     const CrackProfile & shr_opening_profile) {
-
-  const CrackProfile * nor_opening = &nor_opening_profile;
-  const CrackProfile * shr_opening = &shr_opening_profile;
+                                                     const CrackProfile * nor_opening,
+                                                     const CrackProfile * shr_opening) {
 
   for (UInt i = begin; i < end; ++i) {     
     

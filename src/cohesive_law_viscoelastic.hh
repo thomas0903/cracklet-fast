@@ -73,14 +73,11 @@ protected:
   void computeVelocities() override;
   /** Update the strength of the points [begin, end) */
   void updateStrengthOfPoints(UInt begin, UInt end,
-                              const CrackProfile & nor_opening,
-                              const CrackProfile & shr_opening) override;
+                              const CrackProfile * nor_opening,
+                              const CrackProfile * shr_opening) override;
   /** Compute the velocities of the points [begin, end) */
   void computeVelocitiesOfPoints(UInt begin, UInt end) override;
-  /** True when the object is exactly a CohesiveLawViscoelastic and its contact
-      law, if any, is a built-in one */
-  bool canUpdatePointsConcurrently() const override;
-  /** A point of this law costs about 20 times a point of CohesiveLaw (Newton
+  /** A point of this law costs much more than a point of CohesiveLaw (Newton
       iterations), so threads pay off on smaller interfaces */
   UInt pointLoopThreshold() const override;
   /** Compute normal velocities in case of relative slip */
