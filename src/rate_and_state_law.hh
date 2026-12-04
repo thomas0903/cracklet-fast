@@ -149,6 +149,7 @@ public:
    */ 
   void setVelocityPredictor(std::vector<Real> v_0_pred);
   /** Set the initial steady state velocity, if know a priori, for example in case of a restart. 
+      @param v_0 : its shear components x and z in its first two values, the same for every element
    */
   void setV0(std::vector<Real> v_0);
   /** Save the initial V0 profile
