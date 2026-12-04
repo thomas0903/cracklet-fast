@@ -29,4 +29,6 @@ upstream and this fork, the examples of two builds side by side, and a check
 of the installed CMake package. Run them after a change to a public header,
 the Python bindings, the restart files or the output formats.
 [`tests/compat/README.md`](../tests/compat/README.md) says what each one
-checks and how to run it, and `docs/compatibility.md` gives the results.
+checks and how to run it, and
+[`docs/appendix/compatibility-details.md`](../docs/appendix/compatibility-details.md)
+gives the results.
