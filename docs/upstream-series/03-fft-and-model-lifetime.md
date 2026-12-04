@@ -4,6 +4,8 @@ Each `CrackProfile` owns its FFTW plan and spectrum buffer: a copy gets no set-u
 
 Why: destroying any model called `fftw_cleanup`, which invalidated the plans of every other profile in the process, as when a Python script replaces a model.
 
+Speed (production cases, 256x256, 16 cores, against the branch below): No measurable change (timed on 16 threads, where the machine drifts by about 10%).
+
 What a user sees:
 - Scripts that replace a model, or delete one never initialised, no longer crash.
 - FFTW's state for the whole process is cleaned up when the last profile with a set-up goes (`fftw_cleanup_threads` with OpenMP). A program that uses FFTW itself must not keep plans of its own across that moment, as it could not across the destruction of a model.

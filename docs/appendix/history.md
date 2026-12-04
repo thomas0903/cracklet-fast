@@ -19,7 +19,7 @@ The second phase looked for bugs, made the code easier to read, made CI faster a
 
 ## 4 December: the reduction
 
-The owner then asked for the smallest difference from upstream that keeps every gain, so that the maintainers can review each change. Every piece was weighed against what it gives on the production cases: a piece that gave less than about 2% there and cost real code was dropped, and each drop was reported with its cost. The library's difference from upstream (`git diff --shortstat 64520a3 -- src`) went from 31 files, 5270 lines added and 1053 removed, to 26 files, 3104 added and 416 removed. Each step was shown to give the same bits as before on Linux x86-64 (test outputs, field dumps and restart files), and three independent reviews read the reduced diff as a maintainer would. The documentation was condensed into the pages it has now.
+The owner then asked for the smallest difference from upstream that keeps every gain, so that the maintainers can review each change. Every piece was weighed against what it gives on the production cases: a piece that gave less than about 2% there and cost real code was dropped, and each drop was reported with its cost. The library's difference from upstream (`git diff --shortstat 64520a3 -- src`) went from 31 files, 5270 lines added and 1053 removed, to 26 files, 3104 added and 416 removed (3097 and 417 after the leftovers the review of the upstream series removed). Each step was shown to give the same bits as before on Linux x86-64 (test outputs, field dumps and restart files), and three independent reviews read the reduced diff as a maintainer would. The documentation was condensed into the pages it has now.
 
 ## The full record
 

@@ -12,6 +12,8 @@ Thirteen fixes in eleven commits (two commits carry two related fixes: the two h
 - a closed crack without a contact law used an uninitialised strength;
 - a missing include guard and a non-inline specialisation; a `memcpy` onto itself.
 
+Speed (production cases, 256x256, 16 cores, against the branch below): No measurable change (not timed alone; it changes no code of the time step).
+
 What a user sees: an error with a message instead of a crash or a silent read out of bounds.
 
 Results: the test programs write the same bytes as with the branch before, at 1 and 4 threads.

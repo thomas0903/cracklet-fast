@@ -99,7 +99,7 @@ THEMES = (LIGHT, DARK)
 
 # Columns that hold names; every other cell is a number (or empty).
 TEXT_COLUMNS = {"case", "dim", "group", "tier", "grid", "binding", "run", "variant", "stage", "fork_commit",
-                "label", "effort", "exact", "law", "kind", "projected", "key"}
+                "label", "effort", "exact", "law", "kind", "projected", "key", "branch"}
 
 
 def read_csv(name):
@@ -1017,6 +1017,58 @@ def fig_memory_options_4096(data, theme):
     return fig
 
 
+def fig_series_speed(data, theme):
+    """Speedup over upstream after each branch of the upstream series, at 1 and 16 threads."""
+    rows = data["series-speed"]
+    branches = [f"{n:02d}" for n in range(1, 15)]
+    gains = {"06", "07", "09", "10", "11", "12"}  # the branches the page names as carrying a gain
+    title = "Speedup over upstream after each branch: 06 on one thread, 09 to 12 on 16 threads"
+    subtitle = ("Three production cases at 256x256, one session on a 16-core AMD EPYC Milan. Markers: "
+                "timed; 01 and 02 were not timed alone, 03, 05 and 14 at 16 threads only. The 16-thread "
+                "values carry about 10% from the timing of upstream.")
+    fig, axes = new_figure(theme, title, subtitle, height=6.4, nrows=2, legend_rows=2, hspace=0.42)
+    handles = []
+    for i, case in enumerate(PRODUCTION_3D):
+        color, marker = theme.series[i], MARKERS[i]
+        handles.append(series_handle(case, color, marker, theme))
+        for ax, threads in zip(axes, [1, 16]):
+            base = rows_of(rows, branch="upstream", case=case, threads=threads)[0]["median_s"]
+            timed = {r["branch"]: base / r["median_s"] for r in rows
+                     if r["case"] == case and r["threads"] == threads and r["branch"] != "upstream"}
+            # a step from upstream (x = 0, 1x) through every timed branch; a branch not timed
+            # keeps the value of the one below
+            x, y, value = [0], [1.0], 1.0
+            for n, b in enumerate(branches, start=1):
+                value = timed.get(b, value)
+                x.append(n)
+                y.append(value)
+            ax.step(x, y, where="post", color=color, linewidth=2, zorder=2)
+            # markers side by side where the cases nearly coincide
+            ax.plot([n + 0.18 * (i - 1) for n, b in enumerate(branches, start=1) if b in timed],
+                    [timed[b] for b in branches if b in timed], linestyle="none", marker=marker,
+                    markersize=6, color=color, markeredgecolor=theme.surface, markeredgewidth=1.2,
+                    zorder=3)
+    add_legend(fig, handles, ncol=2)
+    for ax, threads in zip(axes, [1, 16]):
+        top = 5 * math.ceil(max(max(line.get_ydata()) for line in ax.get_lines()) * 1.04 / 5)
+        ax.set_ylim(0, top)
+        ax.yaxis.set_major_locator(FixedLocator(range(0, top + 1, 5 if top <= 20 else 10)))
+        ax.set_yticklabels([f"{v}x" for v in ax.get_yticks().astype(int)])
+        horizontal_grid(ax, theme)
+        ax.set_xlim(-0.4, len(branches) + 0.4)
+        ax.xaxis.set_major_locator(FixedLocator(range(0, len(branches) + 1)))
+        ax.set_xticklabels(["up"] + branches)
+        for label, name in zip(ax.get_xticklabels(), ["up"] + branches):
+            if name in gains:
+                label.set_color(theme.ink)
+                label.set_fontweight("bold")
+        ax.set_title(f"{threads} thread{'s' if threads > 1 else ''}", loc="left", fontsize=9.5,
+                     color=theme.muted, pad=4)
+        ax.set_ylabel("Speedup over upstream")
+    axes[-1].set_xlabel("After branch (bold: branches with a gain)")
+    return fig
+
+
 FIGURES = {
     "speedup-production-3d": fig_speedup_production_3d,
     "speedup-all-cases": fig_speedup_all_cases,
@@ -1034,6 +1086,7 @@ FIGURES = {
     "improvements-effort": fig_improvements_effort,
     "memory-options-4096": fig_memory_options_4096,
     "single-precision-history": fig_single_precision_history,
+    "series-speed": fig_series_speed,
 }
 
 

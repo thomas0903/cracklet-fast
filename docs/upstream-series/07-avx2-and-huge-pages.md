@@ -2,7 +2,7 @@
 
 Two changes to the engine of 06, one commit each. Where the compiler and the linker accept `target_clones` (x86-64 ELF), the sweep is built for baseline x86-64 and for x86-64-v3 (AVX2, FMA), and the loader picks one. On Linux the engine asks for transparent huge pages for its large arrays before it touches them.
 
-Why: {{speed-07}}
+Speed (production cases, 256x256, 16 cores, against the branch below): 1.26 to 1.37 times faster on one thread; on 16 threads 1.08 times on the rough surface and no measurable change on the other two.
 
 What a user sees: `-DCRACKLET_HAVE_TARGET_CLONES=OFF` builds the baseline only (ThreadSanitizer builds need it). `CRACKLET_HUGE_PAGES=0`, read when the first engine is built, turns the hint off for machines with fragmented memory, where it costs set-up time.
 

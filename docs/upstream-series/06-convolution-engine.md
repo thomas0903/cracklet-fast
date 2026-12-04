@@ -6,7 +6,7 @@ Take a block of two, pushes 9 and 10, whose outputs are lanes 0 and 1. At push 9
 
 Restart files keep the layout of the managers, `[component][mode][real, imaginary][ring slot]` in doubles followed by the number of pushes, in both directions. A restart replays the pass for the lanes still to come, so the run continues bitwise.
 
-Why: {{speed-06}}
+Speed (production cases, 256x256, 16 cores, against the branch below): On one thread 9.0 times faster for slip weakening and the rough surface and 7.2 times for rate and state, on 16 threads 3.4 to 6.1 times, with 0.75 of the peak memory.
 
 What a user sees: the same API, output and restart files; a cut-off that keeps no history or an unbounded one stops with a message. The managers stay, unused by the model.
 

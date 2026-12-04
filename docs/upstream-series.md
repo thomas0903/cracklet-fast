@@ -2,16 +2,23 @@
 
 The library changes of this fork are cut into fourteen branches, `upstream/01-...` to `upstream/14-...`, one topic each, the first on cRacklet `64520a3` and each on the one before. Stacked, they give the library of `main`. Nothing has been opened on the upstream project.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/series-speed-dark.svg">
+  <img alt="Speedup over upstream after each branch, three production cases: on one thread 7x to 9x after 06 and 9x to 16x at the top, on 16 threads 23x to 30x after 11" src="figures/series-speed-light.svg">
+</picture>
+
+Most of the one-thread gain comes from 06 and the gain on 16 threads from 09, 10 and 11; 12 cuts the memory and the time of rate and state. One session at 256x256, with about 10% of uncertainty on the 16-thread values from the timing of upstream ([full table](appendix/measurements.md#speed-after-each-branch)).
+
 ## Taking them
 
-Review a branch against the one below it (for 01, against `64520a3`); checking out a branch brings every branch below it:
+Review a branch against the one below (01 against `64520a3`); a branch contains every branch below it:
 
 ```sh
 git fetch https://github.com/thomas0903/cracklet-fast.git 'refs/heads/upstream/*:refs/remotes/fork/upstream/*'
 git log --reverse -p fork/upstream/08-zero-inputs..fork/upstream/09-blocked-ffts
 ```
 
-Take one topic without the branches between, on a base where it was checked (cherry-picked, built and tested): 03 on 01, 09 on 04, 12 on 10, 13 on 02, 14 on 12. For example the dumpers on the bug fixes:
+Take one topic alone on a base where it was cherry-picked, built and tested: 03 on 01, 09 on 04, 12 on 10, 13 on 02, 14 on 12. For example:
 
 ```sh
 git switch -c dumpers fork/upstream/02-bug-fixes
@@ -20,7 +27,7 @@ git cherry-pick fork/upstream/12-one-engine..fork/upstream/13-buffered-dumpers
 
 ## The branches
 
-Lines added and removed against the branch below, tests included; each link leads to the text of the pull request, which gives the library's share.
+Lines against the branch below, tests included; each link leads to the text of the pull request.
 
 | Branch | Topic | Lines | Stack base | Can be taken after |
 |---|---|---|---|---|
@@ -39,11 +46,11 @@ Lines added and removed against the branch below, tests included; each link lead
 | [13](upstream-series/13-buffered-dumpers.md) | Buffered dumpers | +274 -11 | 12 | 02 |
 | [14](upstream-series/14-single-precision.md) | Single-precision history | +162 -40 | 13 | 12 |
 
-05 adds a class that nothing calls until 06: review and merge the two together. 04 writes its loops for a block of points through a helper that runs them as one block, so that 10 only adds threads. FFTW's own threads stay until 09, so that 03 changes no result.
+Review and merge 05 with 06, which first calls it. 04 writes its loops for a block of points, so that 10 only adds threads; FFTW's own threads stay until 09, so that 03 changes no result.
 
-Every commit of every branch builds with GCC and OpenMP and passes upstream's test programs, against their unchanged `.verified` files, and the unit tests it carries; the last commit of every branch does the same with clang without OpenMP. Between consecutive branches every test program writes the same bytes at one and four threads, except after 06 (summation order) and 07 (AVX2 multiply-adds): 27 restart files change, by at most 3.8e-13 and 3.2e-13 of their largest value, and no printed output changes.
+Every commit builds with GCC and OpenMP and passes upstream's test programs, against their unchanged `.verified` files, and its unit tests; every branch also does with clang without OpenMP. Consecutive branches write the same bytes at one and four threads, except after 06 (summation order) and 07 (AVX2 multiply-adds): 27 restart files change, by at most 3.8e-13 and 3.2e-13 of their largest value, and no printed output.
 
-Two blocks of the library stay in the fork: the option `CRACKLET_BENCHMARKS` with its `add_subdirectory(benchmarks)`, and the `CRACKLET_CXX_FLAGS_<CONFIG>` cache entries that `benchmarks/run.py` reads. So do the benchmark harness, the compatibility guards, CI, `tools/`, these pages and most unit tests: the branches carry trimmed copies of the tests of their topics.
+Two library blocks stay in the fork, the option `CRACKLET_BENCHMARKS` and the `CRACKLET_CXX_FLAGS_<CONFIG>` cache entries that `benchmarks/run.py` reads, with the harness, the compatibility guards, CI, `tools/`, these pages and most unit tests.
 
 ## Checking the series
 
@@ -51,8 +58,4 @@ Two blocks of the library stay in the fork: the option `CRACKLET_BENCHMARKS` wit
 tools/series/check_series.sh main
 ```
 
-It fetches the branches from `origin`, checks that each contains the one before and touches none of the fork's tooling, and that the last holds the library of `main` apart from the two fork-only blocks. Results are compared separately, with [`tools/compare_test_outputs.sh`](../tools/compare_test_outputs.sh) on the build trees of two branches.
-
-## Description template
-
-One screen of 120 to 180 words: what it does, why, what a user sees, results against the branch before, how to check it, size, what it needs. No fork pull request or bug numbers, no tables.
+It checks, on the branches of `origin`, that each contains the one before and touches none of the fork's tooling, and that the last holds the library of `main` apart from the two fork-only blocks. Results are compared with [`tools/compare_test_outputs.sh`](../tools/compare_test_outputs.sh).

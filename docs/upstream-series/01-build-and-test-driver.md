@@ -4,6 +4,8 @@ The test driver now fails a test when its program exits with an error, and runs 
 
 Why: a test that printed the right output and then crashed passed, and the Python test scripts always exited with 0.
 
+Speed (production cases, 256x256, 16 cores, against the branch below): No measurable change (not timed alone; it changes no code of the time step).
+
 What a user sees:
 - A configure without `CMAKE_BUILD_TYPE` builds Release; given flags are kept.
 - In a multi-threaded build, programs built on cRacklet get OpenMP (`OpenMP::OpenMP_CXX` is linked publicly).

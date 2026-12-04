@@ -4,6 +4,8 @@
 
 Why: the managers keep the kernels of every mode and side, while in 3D the modes (k, m) and (k, nz-m) share a wavenumber and both sides of one material share every row. A cut-off beyond the kernel files, which were read past their end, now stops.
 
+Speed (production cases, 256x256, 16 cores, against the branch below): No measurable change; nothing uses the table before 06.
+
 What a user sees: nothing yet: no caller until 06. Review and merge it with 06.
 
 Results: no change (no caller).
