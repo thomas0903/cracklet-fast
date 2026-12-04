@@ -66,7 +66,8 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
 
-  // resize the profile
+  // resize the profile. It releases the FFT set-up, made for the old grid:
+  // call initFFT again before a transform.
   void SetGridSize(std::vector<UInt> a, UInt dim);
   // initialize fftw library objects (only needed if fft transforms are wanted)
   // crack_profile in initialized to perform eihter forward (forward_fft=true)
@@ -75,6 +76,7 @@ public:
   void initFFT(bool forward_fft, UInt dim);
   // finalize and free fftw library objects. Finalizing the last profile with
   // fftw objects calls fftw_cleanup. Calling it again does nothing.
+  // SetGridSize, initFFT and finalizeFFT must not run on two threads at once.
   void finalizeFFT();
   // get the total number of data stored
   UInt size() const {return heights.size();}
@@ -94,11 +96,11 @@ public:
   void backwardFFT();
   // the spectrum, output of the forward FFT and input of the backward FFT:
   // three components of n[1]*(n[0]/2+1) modes, each starting with its mean,
-  // as {re,im} pairs. NULL without initFFT.
+  // as {re,im} pairs. NULL without initFFT. The backward FFT overwrites it.
   Real * getSpectrum() {return reinterpret_cast<Real *>(data_fft);}
   // true when the FFTs run as blocks of rows and columns on all the threads
   // (planes of 2^16 points or more), false for one fftw plan on one thread
-  bool usesBlockedFFT() const {return fft_method == FFTMethod::rows_then_columns;}
+  bool usesBlockedFFT() const {return !component_plans.empty();}
   // return the array of values
   std::vector<Real> & getValues(){return heights;}
   const std::vector<Real> & getValues() const {return heights;}
@@ -127,14 +129,11 @@ private:
   std::vector<UInt> n; //{nex,nez}
   // fftw library complex data (output of forward fft or input of backward fft)
   fftw_complex * data_fft;
-  // one plan for the whole grid, or plans for blocks of rows and columns
-  // (see crack_profile.cc)
-  enum class FFTMethod { whole_grid, rows_then_columns };
-  FFTMethod fft_method;
-  // fftw library object handling the transformations (whole_grid)
+  // fftw library object handling the transformations
   fftw_plan plan;
-  // rows_then_columns: the plans of one component for a full block and for
-  // the last, partial block (NULL when a block does not exist)
+  // Instead of plan, on large planes (see crack_profile.cc): the plans of
+  // one component for a full block of rows or columns and for the last,
+  // partial block (NULL when a block does not exist). Empty otherwise.
   struct ComponentPlans {
     fftw_plan full_rows = NULL;
     fftw_plan partial_rows = NULL;
@@ -158,7 +157,6 @@ private:
 inline CrackProfile::CrackProfile(){
 
   data_fft=NULL;
-  fft_method=FFTMethod::whole_grid;
   plan=NULL;
 }
 
@@ -210,12 +208,10 @@ inline CrackProfile & CrackProfile::operator=(CrackProfile && other) {
 inline void CrackProfile::takeFFTSetUp(CrackProfile & other) noexcept {
 
   data_fft = other.data_fft;
-  fft_method = other.fft_method;
   plan = other.plan;
   component_plans = std::move(other.component_plans);
 
   other.data_fft = NULL;
-  other.fft_method = FFTMethod::whole_grid;
   other.plan = NULL;
   other.component_plans.clear();
 }
@@ -223,6 +219,7 @@ inline void CrackProfile::takeFFTSetUp(CrackProfile & other) noexcept {
 /* -------------------------------------------------------------------------- */
 inline void CrackProfile::SetGridSize(std::vector<UInt> a, UInt dim){
   
+  finalizeFFT();
   UInt total_n_ele=1;
 
   for (UInt i = 0; i < a.size(); ++i) {
