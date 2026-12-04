@@ -216,7 +216,6 @@ void SpectralModel::resetStableTimeStep(Real new_beta) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::initConvolutionManagers(bool blank){
 
-  std::stringstream nuk;
   UInt nu_int;
   std::string name1 = "nu_.";
   std::vector<std::string> name3((nb_kernels-1)*2);;
@@ -254,7 +253,9 @@ void SpectralModel::initConvolutionManagers(bool blank){
 
     for (UInt i = 0; i < (nb_kernels-1); ++i) {
       
-      nuk.seekp(std::ios_base::beg);
+      // A new stream for each name: one rewound with seekp kept the end of a
+      // longer name written before
+      std::stringstream nuk;
       nu_int = (UInt)(nu[side]*1000);
       nu_int = 0.1*(nu_int+1);
       nuk << nu_int;
