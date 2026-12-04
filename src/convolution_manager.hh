@@ -55,6 +55,8 @@ public:
     virtual Real operator()(Real tau);
     // Load pre-computed values from a file
     Real loadKernelFromFile(std::string filename);
+    // True if the default operator() can interpolate the loaded file at tau >= 0
+    bool coversTau(Real tau) const;
   private:
     // Templated binary reader use to read pre-computed kernel files
     template<class Bed>
