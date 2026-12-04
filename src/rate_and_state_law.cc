@@ -586,18 +586,33 @@ void RateAndStateLaw::updateInterfaceConditions() {
     };
 
     // The failed element of lowest index. In the block of a thread, an
-    // element after a failed one cannot change it and is skipped.
+    // element after a failed one cannot change it and is skipped. A thread
+    // writes the shared minimum only if its block failed, so that a pass
+    // without failure writes no variable that other threads read.
     UInt first_failed_element = n_ele;
 #if defined (_OPENMP)
-#pragma omp parallel if (cRacklet::internal::useThreads(n_ele, element_loop_threshold))
+#pragma omp parallel \
+    if (cRacklet::internal::useThreads(n_ele, element_loop_threshold))
 #endif
     {
+      UInt first_failed_in_block = n_ele;
 #if defined (_OPENMP)
-#pragma omp for schedule(static) reduction(min : first_failed_element)
+#pragma omp for schedule(static) nowait
 #endif
       for (UInt element_idx = 0; element_idx < n_ele; ++element_idx)
-        if (element_idx < first_failed_element && !updateElement(element_idx, std::false_type()))
-          first_failed_element = element_idx;
+        if (element_idx < first_failed_in_block &&
+            !updateElement(element_idx, std::false_type()))
+          first_failed_in_block = element_idx;
+      if (first_failed_in_block < n_ele) {
+#if defined (_OPENMP)
+#pragma omp critical
+#endif
+        first_failed_element =
+            std::min(first_failed_element, first_failed_in_block);
+      }
+#if defined (_OPENMP)
+#pragma omp barrier
+#endif
 
       // After a successful pass, each thread copies the elements it updated
       if (first_failed_element == n_ele) {
