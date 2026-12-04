@@ -74,8 +74,6 @@ void CohesiveLawViscoelastic::initQuadraticFormulation() {
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::initPowerLawFormulation() {
   visco_formulation = std::make_shared<ViscoelasticPowerLawFormulation>();
-  
-  memcpy(&this->lim_velocity[0],&this->lim_velocity[0],this->lim_velocity.size()*sizeof(Real));
 }
 
 /* -------------------------------------------------------------------------- */
