@@ -253,6 +253,16 @@ void PreintegratedKernels::fillRow(UInt r, UInt from, UInt to) {
 }
 
 /* -------------------------------------------------------------------------- */
+// The sweep below is compiled for baseline x86-64 and for x86-64-v3 (AVX2
+// with FMA), and the loader picks one for the machine, where src/CMakeLists.txt
+// found that the compiler and the linker accept target_clones (x86-64 ELF
+// only). Elsewhere it is compiled for the baseline only.
+#if defined(__x86_64__) && defined(__ELF__) && defined(CRACKLET_SWEEP_TARGET_CLONES)
+#define CRACKLET_SWEEP_ATTRIBUTES __attribute__((target_clones("default", "arch=x86-64-v3")))
+#else
+#define CRACKLET_SWEEP_ATTRIBUTES
+#endif
+
 // Below this amount of work, starting threads costs more than it saves
 Idx ModalConvolutionEngine::parallel_work_threshold = 200000;
 
@@ -316,10 +326,13 @@ inline void addTerms(const RotatedEntry & u, const Real * const * kernel_rows, U
 // nb_past-1 entries before entry newest of the ring (sample block_start), the
 // sample `back` entries before it with kernel index l+1+back in lane l. The
 // caller keeps nb_past <= N-B, so that every index is at most N-1.
-// This function takes most of the run time. Each pass copies its sums into
-// local arrays and back: in sums they are 10 values apart and could alias the
-// history and the kernels, which would keep the compiler from holding them in
-// registers across the samples.
+// This function takes most of the run time. It calls no other function on
+// purpose: GCC does not inline a baseline function into a clone compiled for
+// another instruction set, so the three passes are written out in full. Each
+// pass copies its sums into local arrays and back: in sums they are 10 values
+// apart and could alias the history and the kernels, which would keep the
+// compiler from holding them in registers across the samples.
+CRACKLET_SWEEP_ATTRIBUTES
 void modalConvolutionSweep(const Real * history, UInt N, UInt newest, UInt nb_past,
                            const Real * const * kernel_rows, Real c, Real s, Real * sums) {
 
