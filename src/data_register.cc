@@ -111,11 +111,6 @@ void DataRegister::data_finalize() {
   datas.clear();
   computers.clear();
   variables.clear();
-
-#if defined (_OPENMP)
-  fftw_cleanup_threads();
-#endif
-  fftw_cleanup();
 }
 
 /* -------------------------------------------------------------------------- */

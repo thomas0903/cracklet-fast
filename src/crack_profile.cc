@@ -40,6 +40,14 @@
 #include <omp.h>
 #endif
 /* -------------------------------------------------------------------------- */
+namespace {
+
+// Profiles with an FFT set-up: releasing the last one cleans up FFTW
+UInt fftw_profiles_alive = 0;
+
+} // namespace
+
+/* -------------------------------------------------------------------------- */
 CrackProfile CrackProfile::getStridedPart(UInt stride, UInt start) const {
 
   UInt total_lgth = heights.size()/stride;
@@ -59,6 +67,9 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
 
   if(heights.size()==0)
     cRacklet::error("CrackProfile with size 0 cannot be initialized");
+
+  if(data_fft)
+    releaseFFTSetUp();
   
   int * N;
   N = new int[2];
@@ -69,6 +80,7 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
   
   data_fft = new fftw_complex[n_fft_per_dim*3];
+  ++fftw_profiles_alive;
  
   if (forward_fft)
     plan = fftw_plan_many_dft_r2c(2, N, dim, &heights[0], NULL, dim, 1, data_fft, NULL, 1, n_fft_per_dim, FFTW_ESTIMATE);
@@ -83,9 +95,29 @@ void CrackProfile::initFFT(bool forward_fft, UInt dim) {
 void CrackProfile::finalizeFFT() {
   
   if(data_fft) {
-    fftw_destroy_plan(plan);
-    delete[] data_fft;
+    releaseFFTSetUp();
+    if (fftw_profiles_alive==0) {
+      // With OpenMP, DataRegister::data_initialize sets FFTW up for threads
+      // again for the next model
+#if defined (_OPENMP)
+      fftw_cleanup_threads();
+#else
+      fftw_cleanup();
+#endif
+    }
   }
+}
+
+/* -------------------------------------------------------------------------- */
+void CrackProfile::releaseFFTSetUp() {
+
+  if (plan)
+    fftw_destroy_plan(plan);
+  plan = NULL;
+  delete[] data_fft;
+  data_fft=NULL;
+
+  --fftw_profiles_alive;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -99,6 +131,9 @@ void CrackProfile::squareRoot() {
 /* -------------------------------------------------------------------------- */
 void CrackProfile::stridedFFT(Real * output, UInt dim){
   
+  if(data_fft==NULL)
+    cRacklet::error("CrackProfile::stridedFFT called before initFFT(true, dim)");
+
   fftw_execute(this->plan);
    
   Real *it(output);
@@ -116,6 +151,9 @@ void CrackProfile::stridedFFT(Real * output, UInt dim){
 
 /* -------------------------------------------------------------------------- */
 void CrackProfile::backwardFFT(Real * input, UInt dim) {
+
+  if(data_fft==NULL)
+    cRacklet::error("CrackProfile::backwardFFT called before initFFT(false, dim)");
 
   UInt n_fft_per_dim = n[1]*(n[0]/2+1);
 
