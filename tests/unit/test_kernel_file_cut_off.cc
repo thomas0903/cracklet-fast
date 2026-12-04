@@ -15,10 +15,13 @@
 /* -------------------------------------------------------------------------- */
 #include <gtest/gtest.h>
 #include "modal_convolution_engine.hh"
+#include "spectral_model.hh"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 /* -------------------------------------------------------------------------- */
 namespace {
@@ -100,4 +103,18 @@ TEST(KernelFileCutOffDeathTest, CutOffOneBeyondTheFileIsRejected) {
   PreintegratedKernels table(rows.dx, rows.modal_numbers, rows.cuts, 1);
   EXPECT_DEATH(table.setFunctor(0, fileKernel()),
                "needs the kernel up to tau = 10.*Use a shorter cut-off time");
+}
+
+TEST(KernelFileCutOffDeathTest, SpectralModelStopsAtSetUp) {
+  // A 2D model with tcut = 150, beyond the end of the kernel files
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const std::string dir = "kernel_file_cut_off/";
+  std::filesystem::create_directories(dir);
+  const Real nu = 0.33, E = 5.3e9, cs = 1263;
+  EXPECT_DEATH(
+      {
+        SpectralModel model(64, 400, 1., nu, E, cs, 150, "Kernel file cut-off test", dir);
+        model.initModel();
+      },
+      "kernel cut-off time is longer than the kernel file covers");
 }

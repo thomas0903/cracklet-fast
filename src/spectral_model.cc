@@ -31,6 +31,7 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "spectral_model.hh"
+#include "modal_convolution_engine.hh"
 #include <vector>
 #include <fstream>
 #include <iostream>
@@ -90,6 +91,53 @@ void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
     shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
     normal_jump[p] = jump[p*dim+1];
   }
+}
+
+// Name of the file of the pre-computed kernel H11, H22 or K12 of a half-space
+// of Poisson ratio nu: nu_.35_h11.dat for nu = 0.35. The bottom side of a
+// model with two different materials reads the files with a "b" before the
+// extension (nu_.35_h11b.dat).
+std::string kernelFileName(Real nu, ModalConvolutionEngine::Kernel kernel, UInt side,
+                           bool same_materials) {
+
+  const char * kernel_name = (kernel == ModalConvolutionEngine::_h11) ? "h11"
+    : (kernel == ModalConvolutionEngine::_h22) ? "h22" : "k12";
+  // Hundredths of nu. The +1 keeps a ratio that roundoff put just below a
+  // hundredth on that hundredth: 0.3499999999 gives 349 thousandths, still 35.
+  UInt nu_digits = (UInt)(nu*1000);
+  nu_digits = 0.1*(nu_digits+1);
+
+  std::ostringstream name;
+  name << "nu_." << nu_digits << "_" << kernel_name;
+  if (side == 1 && !same_materials)
+    name << "b";
+  name << ".dat";
+  return name.str();
+}
+
+// Reads the kernel files of one side and checks that they are those of its
+// Poisson ratio nu. If table is not null, gives it their kernels and H33.
+void loadKernelFunctors(Real nu, UInt side, bool same_materials, PreintegratedKernels * table) {
+
+  using Engine = ModalConvolutionEngine;
+  for (Engine::Kernel kernel : {Engine::_h11, Engine::_h22, Engine::_h12}) {
+    const std::string file_name = kernelFileName(nu, kernel, side, same_materials);
+    auto functor = std::make_unique<ConvolutionManager::KernelFunctor>();
+    const Real nu_of_file = functor->loadKernelFromFile(file_name);
+
+    if (fabs(nu_of_file - nu) > 1e-4) {
+      std::stringstream err;
+      err << "WARNING !!! nu read from " << file_name
+          << " is not consistent with the input parameters"
+          << std::endl;
+      cRacklet::error(err);
+    }
+    std::cout << "Convolution kernel correctly loaded from " << file_name << std::endl;
+    if (table)
+      table->setFunctor(kernel, std::move(functor));
+  }
+  if (table)
+    table->setFunctor(Engine::_h33, std::make_unique<ConvolutionManager::H_33>());
 }
 
 } // namespace
@@ -200,21 +248,13 @@ void SpectralModel::initModel(Real reset_beta, bool blank) {
     initFrequency<1>();
 
   if(!blank) {
-    h11u1 = new Real[2*(total_nele_fft-1)];
-    h22u2 = new Real[2*(total_nele_fft-1)];
-    h33u3 = new Real[2*(total_nele_fft-1)];
-    h12u1 = new Real[2*(total_nele_fft-1)];
-    h12u2 = new Real[2*(total_nele_fft-1)];
-
     U_top = new Real[2*(total_nele_fft-1)*dim]();
     U_bot = new Real[2*(total_nele_fft-1)*dim]();
   }
-  else
-    h11u1 = NULL;
   
   this->nb_kernels = 4;
 
-  initConvolutionManagers(blank);
+  initConvolutionEngines(blank);
 
   if(!blank) {
     registerModelFields();
@@ -262,84 +302,99 @@ void SpectralModel::resetStableTimeStep(Real new_beta) {
 }
 
 /* -------------------------------------------------------------------------- */
-void SpectralModel::initConvolutionManagers(bool blank){
+void SpectralModel::initConvolutionEngines(bool blank) {
 
-  UInt nu_int;
-  std::string name1 = "nu_.";
-  std::vector<std::string> name3((nb_kernels-1)*2);;
-  name3 = {"_h11.dat","_h11b.dat","_h22.dat","_h22b.dat","_k12.dat","_k12b.dat",};
+  const UInt nb_modes = total_nele_fft-1;
+  const bool same_materials = (nu[0] == nu[1]) && (mu[0] == mu[1]);
+  // Modal number of a mode of wavenumber q on each side: q, then q/ksi
+  const std::vector<Real> kside = {1, ksi};
+  std::vector<Real> mod_numb[2];
+  std::vector<UInt> history_lengths[2];
+  std::shared_ptr<PreintegratedKernels> kernels[2];
+  Idx size = 0; // memory in bytes
 
-  // Check if the materials are the same on top and bottom, and if so only one occurence of the kernel is required
-  
-  if((nu[0] == nu[1])&&(mu[0]==mu[1])){
-      name3 = {"_h11.dat","_h11.dat","_h22.dat","_h22.dat","_k12.dat","_k12.dat",};
+  // Direction of the wavevector of each mode (see ModalConvolutionEngine)
+  cos_angle.assign(nb_modes, 1.);
+  sin_angle.assign(nb_modes, 0.);
+  if (interface_dim==2) {
+    for (UInt m = 0; m < nb_modes; ++m) {
+      cos_angle[m] = kk[m]/q00[m];
+      sin_angle[m] = mm[m]/q00[m];
     }
-
-  std::string name2;
- 
-  std::vector<Real> kside = {1, ksi};
-  std::vector<Real> mod_numb;
-  Real nu_f;
-
-  SpectralConvolutionManager ** convo_manager;
-  Idx size = 0;
- 
-  for (UInt side = 0; side < 2; ++side) {
-    mod_numb.resize(total_nele_fft-1);
-    
-    for (UInt m = 0; m < total_nele_fft-1; ++m) {
-      mod_numb[m] = q00[m]/kside[side];
-    }
-
-    if (side==0)
-      convo_manager = &convo_manager_top;
-    else
-      convo_manager = &convo_manager_bot;
-
-    (*convo_manager) = new SpectralConvolutionManager(beta*dxmin, mod_numb, dim, nb_kernels);
-    size += (*convo_manager)->init(t_cut[side],ntim,blank);
-
-    for (UInt i = 0; i < (nb_kernels-1); ++i) {
-      
-      // A new stream for each name: one rewound with seekp kept the end of a
-      // longer name written before
-      std::stringstream nuk;
-      nu_int = (UInt)(nu[side]*1000);
-      nu_int = 0.1*(nu_int+1);
-      nuk << nu_int;
-      name2 = nuk.str();
-      std::string f90file = name1+name2+name3[2*i+side];
-      nu_f = (*convo_manager)->loadKernel(f90file,i);
-      
-      if (fabs(nu_f - nu[side]) > 1e-4) { 
-	std::stringstream err;
-	err << "WARNING !!! nu read from " << f90file
-	    << " is not consistent with the input parameters"
-	    << std::endl;
-	cRacklet::error(err);
-      }
-      std::cout << "Convolution kernel correctly loaded from " << f90file << std::endl;
-    }
-    ConvolutionManager::KernelFunctor ** funct = (*convo_manager)->getKernelFunctor(3);
-    (*funct) = new ConvolutionManager::H_33();
   }
-  
+
+  for (UInt side = 0; side < 2; ++side) {
+    mod_numb[side].resize(nb_modes);
+    for (UInt m = 0; m < nb_modes; ++m) {
+      mod_numb[side][m] = q00[m]/kside[side];
+    }
+
+    history_lengths[side] = ModalConvolutionEngine::historyLengths(t_cut[side], ntim, beta*dxmin,
+                                                                    mod_numb[side]);
+
+    // A homogeneous model has the same kernel rows on both sides: one table is enough
+    bool same_kernels_as_top = (side == 1) && same_materials
+      && (mod_numb[1] == mod_numb[0]) && (history_lengths[1] == history_lengths[0]);
+
+    if (same_kernels_as_top)
+      kernels[side] = kernels[0];
+    else if (!blank)
+      kernels[side] = std::make_shared<PreintegratedKernels>(beta*dxmin, mod_numb[side],
+                                                             history_lengths[side], nb_kernels);
+
+    // Only a blank run prints the memory it would need
+    if (blank) {
+      if (!same_kernels_as_top)
+        size += PreintegratedKernels::memoryInBytes(mod_numb[side], history_lengths[side],
+                                                    nb_kernels);
+      size += ModalConvolutionEngine::memoryInBytes(history_lengths[side]);
+    }
+
+    // The kernel files of each side are read also when the table of the top
+    // side is reused, and in a blank run (no table): each side checks its nu
+    // and prints its lines
+    loadKernelFunctors(nu[side], side, same_materials,
+                       same_kernels_as_top ? nullptr : kernels[side].get());
+
+    if (!blank) {
+      ModalConvolutionEngine *& convolutions = (side == 0) ? convolutions_top : convolutions_bot;
+      convolutions = new ModalConvolutionEngine(kernels[side], history_lengths[side],
+                                                cos_angle, sin_angle);
+    }
+  }
+
   if(blank)
-    std::cout << "Required memory size would be: " << size*sizeof(Real)*1e-6 << " MB " << std::endl;
+    std::cout << "Required memory size would be: " << size*1e-6 << " MB " << std::endl;
 }
+
+/* -------------------------------------------------------------------------- */
+namespace {
+// Restart file of the convolution history of one side (the name
+// SpectralConvolutionManager::restart uses)
+std::string convolutionRestartFile(UInt side) {
+
+  std::stringstream filename;
+  filename << DataRegister::output_dir << DataRegister::restart_dir << "restart_U_" << side << ".cra";
+  return filename.str();
+}
+} // namespace
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::restartModel(bool from_2dto3d) {
 
-  std::vector<UInt> nfft;
   UInt nx;
+  // The modes of a 2D model are the modes (k, 0) of the 3D one, scaled by nz
+  UInt nb_2d_modes;
+  Real scaling_2d;
   
   if(from_2dto3d) {
-    nfft = nele_fft;
     nx = n_ele[0];
+    nb_2d_modes = nele_fft[0]-1;
+    scaling_2d = nele_fft[1];
   } else {
-    nfft = {0,0};
     nx = 0;
+    nb_2d_modes = 0;
+    scaling_2d = 1.;
   } 
   
   this->restart(false,nx);
@@ -347,8 +402,8 @@ void SpectralModel::restartModel(bool from_2dto3d) {
   if(interface_law)
     interface_law->restart(false,nx);
   
-  UInt step_top = convo_manager_top->restart(0,false,nfft);
-  UInt step_bot = convo_manager_bot->restart(1,false,nfft);
+  UInt step_top = convolutions_top->readRestart(convolutionRestartFile(0), nb_2d_modes, scaling_2d);
+  UInt step_bot = convolutions_bot->readRestart(convolutionRestartFile(1), nb_2d_modes, scaling_2d);
 
   if(step_top==step_bot)
     it = step_top+1;
@@ -372,8 +427,8 @@ void SpectralModel::pauseModel() {
   if(interface_law)
     interface_law->restart(true);
   
-  convo_manager_top->restart(0,true);
-  convo_manager_bot->restart(1,true);
+  convolutions_top->writeRestart(convolutionRestartFile(0));
+  convolutions_bot->writeRestart(convolutionRestartFile(1));
 }
 /* -------------------------------------------------------------------------- */
 void SpectralModel::setLoadingCase(Real load, Real psi, Real phi, bool write) {
@@ -577,35 +632,119 @@ void SpectralModel::computeInterfaceFields(){
 /* -------------------------------------------------------------------------- */
 void SpectralModel::fftOnDisplacements() {
 
-  Real *it_U;
-  SpectralConvolutionManager * convo_manager;
-  std::vector<Real> U_t(2*(total_nele_fft-1)*dim);
-  for (UInt side = 0; side < 2; ++side){
-    if (side==0) {
-      it_U = U_top;
-      convo_manager = convo_manager_top;}
-    else {
-      it_U = U_bot;
-      convo_manager = convo_manager_bot;}
-    displacements[side].stridedFFT(it_U, dim);
-    convo_manager->storeFields(it_U);
+  Real * const spectra[2] = {U_top, U_bot};
+  for (UInt side = 0; side < 2; ++side)
+    displacements[side].stridedFFT(spectra[side], dim);
+  // Store the new spectra in the convolution histories of both sides
+  ModalConvolutionEngine::push({convolutions_top, convolutions_bot}, {U_top, U_bot});
+}
+
+/* -------------------------------------------------------------------------- */
+namespace {
+// Product of a complex number by i and by -i
+inline std::complex<Real> timesI(std::complex<Real> z) { return {-z.imag(), z.real()}; }
+inline std::complex<Real> timesMinusI(std::complex<Real> z) { return {z.imag(), -z.real()}; }
+} // namespace
+
+/* -------------------------------------------------------------------------- */
+template <UInt interface_dim>
+void SpectralModel::assembleTractionSpectrum(Real * F_it, UInt side,
+                                             UInt first_mode, UInt end_mode) {
+
+  /* Traction spectrum of each mode. With sigma = +1 on top and -1 at the
+     bottom, D = 2 - eta and Cab(u) the convolution of the history of u with
+     the kernel Hab, the in-plane displacement of a mode of wavevector (k, m),
+     q = |(k, m)|, c = k/q, s = m/q, is split into uL = c*u1 + s*u3 and
+     uT = -s*u1 + c*u3, and
+
+       FL = mu*q * ( -sigma*C11(uL) + i*(C12(u2) + D*U2) )
+       FT = mu*q * ( -sigma*C33(uT) )
+       F2 = mu*q * ( -sigma*C22(u2) - i*(C12(uL) + D*UL) )
+       F1 = c*FL - s*FT,   F3 = s*FL + c*FT
+
+     which expands to the eight convolutions of the Cartesian form. A 2D
+     interface is c = 1, s = 0. */
+
+  using Engine = ModalConvolutionEngine;
+  const Engine & convolutions = (side == 0) ? *convolutions_top : *convolutions_bot;
+  auto convolution = [&](UInt mode, Engine::Convolution which) {
+    return convolutions.convolution(mode, which);
+  };
+  const Real * U = (side == 0) ? U_top : U_bot;
+  const Real sigma = (side == 0) ? 1. : -1.;
+  const Real D = 2 - eta[side];
+  const UInt nb_modes = total_nele_fft-1;
+
+  // Both spectra are laid out as [component][mode][re|im]. U, written by
+  // stridedFFT, has no mean mode; F_it, the input of the backward FFT, starts
+  // each component with it, so that mode is entry mode+1 there.
+  auto displacement = [&](UInt component, UInt mode) {
+    const Real * value = U + 2*(component*nb_modes + mode);
+    return std::complex<Real>(value[0], value[1]);
+  };
+  auto setTraction = [&](UInt component, UInt mode, std::complex<Real> value) {
+    Real * traction = F_it + 2*(component*total_nele_fft + mode + 1);
+    traction[0] = value.real();
+    traction[1] = value.imag();
+  };
+
+  for (UInt mode = first_mode; mode < end_mode; ++mode) {
+    const Real mu_q = mu[side]*q00[mode];
+    const std::complex<Real> U2 = displacement(1, mode);
+    std::complex<Real> UL = displacement(0, mode);
+    if constexpr (interface_dim == 2)
+      UL = cos_angle[mode]*UL + sin_angle[mode]*displacement(2, mode);
+
+    const std::complex<Real> FL = mu_q * (-sigma*convolution(mode, Engine::_h11_uL)
+                                          + timesI(convolution(mode, Engine::_h12_u2) + D*U2));
+    const std::complex<Real> FT = mu_q * (-sigma*convolution(mode, Engine::_h33_uT));
+    const std::complex<Real> F2 = mu_q * (-sigma*convolution(mode, Engine::_h22_u2)
+                                          + timesMinusI(convolution(mode, Engine::_h12_uL) + D*UL));
+
+    if constexpr (interface_dim == 2) {
+      const Real c = cos_angle[mode];
+      const Real s = sin_angle[mode];
+      setTraction(0, mode, c*FL - s*FT);
+      setTraction(2, mode, s*FL + c*FT);
+    } else {
+      setTraction(0, mode, FL);
+      setTraction(2, mode, FT);
+    }
+    setTraction(1, mode, F2);
   }
 }
 
 /* -------------------------------------------------------------------------- */
+SpectralModel::~SpectralModel(){
+
+  // (the profiles finalize their FFTs when they are destroyed)
+  this->data_finalize();
+
+  delete displ_jump;
+  delete veloc_jump;
+
+  delete[] U_top;
+  delete[] U_bot;
+
+  delete convolutions_top;
+  delete convolutions_bot;
+
+};
+
+/* -------------------------------------------------------------------------- */
 void SpectralModel::computeStress() {
-  
+
   Real normalize = 1/(Real)total_n_ele; //manuel FFTW
 
   for (UInt side = 0; side < 2; ++side) {
-   
+
     // The traction spectrum goes into the input of the side's backward FFT
     Real * F_it = stresses[side].getSpectrum();
 
     if (interface_dim==2)
-      computeConvolutions<2>(F_it, side);
+      assembleTractionSpectrum<2>(F_it, side, 0, total_nele_fft-1);
     else if (interface_dim==1)
-      computeConvolutions<1>(F_it, side);
+      assembleTractionSpectrum<1>(F_it, side, 0, total_nele_fft-1);
 
     for (UInt d = 0; d < dim; ++d) {
       for (UInt img = 0; img < 2; ++img) {
