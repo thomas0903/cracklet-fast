@@ -19,19 +19,23 @@ option (FORCE_COLORED_OUTPUT "Always produce ANSI-colored output (GNU/Clang only
 mark_as_advanced(FORCE_COLORED_OUTPUT)
 if(FORCE_COLORED_OUTPUT)
   if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    add_flags(cxx "-fcolor-diagnostics")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fcolor-diagnostics>)
   else()
-    add_flags(cxx "-fdiagnostics-color=always")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fdiagnostics-color=always>)
   endif()
 endif()
 
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -DAKANTU_NDEBUG"
-  CACHE STRING "Flags used by the compiler during release builds" FORCE)
+# cRacklet's flags for its build types are variables of this directory, so
+# that a value given with -DCMAKE_CXX_FLAGS_<CONFIG> and a parent project's
+# flags are kept. A release value equal to CMake's default counts as not given.
+string(STRIP "${CMAKE_CXX_FLAGS_RELEASE}" _cracklet_given_release_flags)
+string(STRIP "${CMAKE_CXX_FLAGS_RELEASE_INIT}" _cracklet_default_release_flags)
+if(_cracklet_given_release_flags STREQUAL _cracklet_default_release_flags)
+  set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -DAKANTU_NDEBUG")
+endif()
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-  set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG_INIT} -ggdb3"
-    CACHE STRING "Flags used by the compiler during debug builds" FORCE)
-  set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO_INIT} -ggdb3"
-    CACHE STRING "Flags used by the compiler during debug builds" FORCE)
+  string(APPEND CMAKE_CXX_FLAGS_DEBUG " -ggdb3")
+  string(APPEND CMAKE_CXX_FLAGS_RELWITHDEBINFO " -ggdb3")
 endif()
 
 function(declare_compilation_profile name)
