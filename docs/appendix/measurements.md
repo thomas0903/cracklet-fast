@@ -52,6 +52,7 @@ The standard tier runs every case at 1, 2, 4, 8 and 16 threads (`rough_surface_3
 
 - Speedup is upstream's wall time of the whole process, set-up and output included, divided by the fork's, both medians over the repetitions.
 - Both codes run the same sources, compiler and settings. Upstream's baseline in `benchmarks/results/` was recorded on 1 and 2 December 2026 on an earlier machine of the same type, the fork on 4 December on another, so every speedup compares two sessions on two machines. Upstream timed again on the machine of the final run, on the two production cases at 256x256, was within 2% of the baseline at one thread and 0.89 to 1.08 of it at 16 threads (two slip-weakening runs differed by 19%). The speedups against it, 12.2x and 24.2x for slip weakening at 1 and 16 threads and 15.1x and 29.1x for rate and state, are within 6% of the baseline's.
+- How much single runs scatter, from the ten runs of each production row that the fork made in five interleaved rounds on 4 December: 3 to 6% between the fastest and the slowest at 1 and 4 threads; on 16 threads 4 to 7% at 512x512, and at 256x256 8% for rate and state and 20% for slip weakening and the rough surface. Upstream's two runs at 16 threads on the same day differed by 19% (slip weakening) and 4% (rate and state), at one thread by less than 1%. The speedups are ratios of medians, so they move less than single runs; the two re-timed cases moved by at most 6%.
 - Peak memory is the largest resident set over the repetitions, from `os.wait4`.
 
 ## Tolerances and differences

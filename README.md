@@ -3,14 +3,14 @@ cRacklet: a spectral boundary integral method library for interfacial rupture si
 
 ## About this fork
 
-This repository is cracklet-fast, a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) at commit `64520a3`. It gives the same results within roundoff and keeps the API, the Python module, the output files and the restart files, and it is 12x to 27x faster on the maintainers' three 3D production cases at 256x256, from 1 to 16 threads.
+This repository is cracklet-fast, a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) at commit `64520a3` with the same results within roundoff, API, Python module, output and restart files. On the maintainers' three 3D production cases it is about 15x to 20x faster at 1024x1024 on 16 threads, the largest grid measured, and 12x to 27x at 256x256 on 1 to 16 threads; the speedup falls as the grid grows, and 4096x4096 was not measured.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/speedup-production-3d-dark.svg">
-  <img alt="Speedup over upstream against the number of OpenMP threads for the three production 3D cases: at 256x256 every point lies between 12.0x and 27.5x" src="docs/figures/speedup-production-3d-light.svg">
+  <img alt="Speedup over upstream of the three production 3D cases at 256x256: from 12x at one thread to 27x at 16" src="docs/figures/speedup-production-3d-light.svg">
 </picture>
 
-Start at [docs/README.md](docs/README.md). What changes for users: [docs/changes.md](docs/changes.md). Changing the code: [CONTRIBUTING.md](CONTRIBUTING.md). `doc/` is upstream's documentation, `docs/` the fork's.
+Start at [docs/README.md](docs/README.md). For users: [docs/changes.md](docs/changes.md). Changing the code: [CONTRIBUTING.md](CONTRIBUTING.md). `doc/` is upstream's documentation, `docs/` the fork's.
 
 cRacklet is a C++ boundary integral library based on a spectral formulation of the dynamic wave
 equations in two semi-infinite linearly elastic solids. Its implementation is specially tailored
