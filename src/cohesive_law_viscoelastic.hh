@@ -38,6 +38,9 @@
 
 class CohesiveLawViscoelastic : public CohesiveLaw {
 
+  // Calls the per-point methods below in its loop over points
+  friend class CohesiveLaw;
+
   /* ------------------------------------------------------------------------ */
   /* Constructors/Destructors                                                 */
   /* ------------------------------------------------------------------------ */

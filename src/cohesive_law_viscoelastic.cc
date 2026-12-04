@@ -141,6 +141,12 @@ void CohesiveLawViscoelastic::updateCohesiveLaw() {
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeVelocities(){
 
+  // As in CohesiveLaw::computeVelocities
+  if (hasBuiltInContactLaw()) {
+    velocityLoop<CohesiveLawViscoelastic>(0, n_ele[0]*n_ele[1]);
+    return;
+  }
+
   CrackProfile deltaStresses(n_ele,dim);
   std::vector<Real> temp_veloc(dim);
   Real trac;

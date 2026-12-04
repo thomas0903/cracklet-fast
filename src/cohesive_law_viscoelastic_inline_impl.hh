@@ -34,6 +34,7 @@
 #include <math.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -41,8 +42,8 @@
 
 #include "cRacklet_common.hh"
 void CohesiveLawViscoelastic::computeIndepNormalVelocities(UInt ix, UInt iz) {
-  std::vector<Real> temp_veloc(2);
-  std::vector<Real> cmpted_stress(2);
+  std::array<Real, 2> temp_veloc;
+  std::array<Real, 2> cmpted_stress;
   Real delta_overlap;
 
   UInt i = ix + iz * n_ele[0];
@@ -178,7 +179,7 @@ void CohesiveLawViscoelastic::computeContactVelocities(UInt ix, UInt iz) {
   Real temp_trac;
   // Without a contact law a closed crack carries no shear strength
   Real strength = 0.;
-  std::vector<Real> cmpted_stress(2);
+  std::array<Real, 2> cmpted_stress;
 
   UInt i = ix + iz * n_ele[0];
 
@@ -209,7 +210,7 @@ void CohesiveLawViscoelastic::computeContactVelocities(UInt ix, UInt iz) {
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeShearVelocities(Real strength, UInt i) {
-  std::vector<Real> trac(2);
+  std::array<Real, 2> trac;
   Real shr_trac;
 
   for (UInt j = 0; j < 2; ++j) {
@@ -231,9 +232,9 @@ void CohesiveLawViscoelastic::computeShearVelocities(Real strength, UInt i) {
 /* -------------------------------------------------------------------------- */
 void CohesiveLawViscoelastic::computeIndepShearVelocities(Real strength,
                                                           UInt i) {
-  std::vector<Real> cmpted_stress(4);
-  std::vector<Real> dyn_stress(2);
-  std::vector<Real> shr_veloc(2);
+  std::array<Real, 4> cmpted_stress;
+  std::array<Real, 2> dyn_stress;
+  std::array<Real, 2> shr_veloc;
   Real shr_trac;
 
   for (UInt side = 0; side < 2; ++side) {

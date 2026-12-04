@@ -33,6 +33,7 @@
 #ifndef __COHESIVE_LAW__
 #define __COHESIVE_LAW__
 /* -------------------------------------------------------------------------- */
+#include <array>
 #include <vector>
 #include <math.h>
 /* -------------------------------------------------------------------------- */
@@ -118,6 +119,12 @@ protected:
   virtual void updateCohesiveLaw();
   /** Compute velocities */
   virtual void computeVelocities();
+  /** Velocities of the points [begin, end) in one pass, with the per-point
+      methods of Law inlined: *this must be a Law */
+  template <class Law> void velocityLoop(UInt begin, UInt end);
+  /** May the velocities be computed in one pass over the points? True for no
+      contact law or a built-in one (CoulombLaw, RegularizedCoulombLaw) */
+  bool hasBuiltInContactLaw() const;
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */

@@ -31,8 +31,12 @@
  */
 /* -------------------------------------------------------------------------- */
 #include "cohesive_law.hh"
+#include "cohesive_law_viscoelastic.hh"
+#include "coulomb_law.hh"
+#include "regularized_coulomb_law.hh"
 #include <fstream>
 #include <algorithm>
+#include <typeinfo>
 /* -------------------------------------------------------------------------- */
 CohesiveLaw::CohesiveLaw() : InterfaceLaw(),
 			     contact_law(nullptr),
@@ -150,6 +154,16 @@ void CohesiveLaw::updateInterfaceConditions() {
 }
 
 /* -------------------------------------------------------------------------- */
+bool CohesiveLaw::hasBuiltInContactLaw() const {
+
+  if (contact_law == nullptr)
+    return true;
+  const ContactLaw & law = *contact_law;
+  return (typeid(law) == typeid(CoulombLaw) ||
+	  typeid(law) == typeid(RegularizedCoulombLaw));
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeInitialVelocities() {
 
   // Set the stress equals to the load
@@ -245,6 +259,14 @@ void CohesiveLaw::updateCohesiveLaw() {
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocities(){
 
+  // One pass without a contact law or with a built-in one: a point needs only
+  // its own fields. A contact law of a user type may read other points: it
+  // gets the two passes below.
+  if (hasBuiltInContactLaw()) {
+    velocityLoop<CohesiveLaw>(0, n_ele[0]*n_ele[1]);
+    return;
+  }
+
   CrackProfile deltaStresses(n_ele,dim);
   std::vector<Real> temp_veloc(dim);
   Real trac;
@@ -278,6 +300,56 @@ void CohesiveLaw::computeVelocities(){
   }
 }
 
+
+/* -------------------------------------------------------------------------- */
+template <class Law>
+void CohesiveLaw::velocityLoop(UInt begin, UInt end){
+
+  Law & law = static_cast<Law &>(*this);
+  CrackProfile & top_stress = *stresses[0];
+  CrackProfile & bot_stress = *stresses[1];
+  CrackProfile & top_velo = *velocities[0];
+  CrackProfile & bot_velo = *velocities[1];
+
+  Real cste = 1/(mu[0]/cs[0]+mu[1]/cs[1]);
+  Real normal_correction = 1/(mu[0]*eta[0]/cs[0]+mu[1]*eta[1]/cs[1])*(1/cste);
+  Real top_normal_impedance = mu[0]*eta[0];
+  Real top_cs = cs[0];
+
+  // The block [begin, end) row by row, x index fastest
+  const UInt nx = n_ele[0];
+  for (UInt iz = begin / nx; iz * nx < end; ++iz) {
+    const UInt row_start = iz * nx;
+    const UInt ix_begin = (begin > row_start) ? begin - row_start : 0;
+    const UInt ix_end = std::min(end - row_start, nx);
+    for (UInt ix = ix_begin; ix < ix_end; ++ix) {
+
+      UInt i = ix + row_start;
+
+      // Velocities when the interface is fully stuck, same on both sides
+      for (UInt d = 0; d < dim; ++d) {
+        Real velo = (top_stress[i*dim+d] - bot_stress[i*dim+d]) * cste;
+        if (d == 1)
+	  velo *= normal_correction;
+        top_velo[i*dim+d] = velo;
+        bot_velo[i*dim+d] = velo;
+      }
+
+      Real trac = top_stress[i*dim+1] - top_normal_impedance* top_velo[i*dim+1] / top_cs;
+
+      if ((nor_strength[i] < trac)||(nor_strength[i]==0))
+        law.computeIndepNormalVelocities(ix, iz);
+      else {
+        (*intfc_trac)[i*dim+1] = trac;
+        law.computeShearVelocities(shr_strength[i], i);
+      }
+    }
+  }
+}
+
+// The template is defined in this file: the viscoelastic law calls it with its
+// own type, so that its own per-point methods are inlined
+template void CohesiveLaw::velocityLoop<CohesiveLawViscoelastic>(UInt begin, UInt end);
 
 /* -------------------------------------------------------------------------- */
 void CohesiveLaw::correctVelocities(std::vector<Real> vel_correction){
