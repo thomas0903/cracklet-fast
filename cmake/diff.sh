@@ -45,11 +45,27 @@ if [ -n "${envi}" ]; then
     source ${envi}
 fi
 
+# The test fails if a program exits with a non-zero status or if its output
+# differs from the reference.
+status=0
+
 if [ -n "${executable}" ]; then
     ./${executable}
+    status=$?
+    if [ ${status} -ne 0 ]; then
+        echo "${executable} exited with status ${status}" >&2
+    fi
 fi
 
 if [ -n "${reference}" ]; then
     ./${name} > ${name}.lastout 2> ${name}.errout
-   diff -w ${name}.lastout ${reference}
+    program_status=$?
+    if [ ${program_status} -ne 0 ]; then
+        echo "${name} exited with status ${program_status}, its stderr was:" >&2
+        cat ${name}.errout >&2
+        status=${program_status}
+    fi
+    diff -w ${name}.lastout ${reference} || status=1
 fi
+
+exit ${status}

@@ -292,4 +292,4 @@ def test_nonfinite_state_guard_aborts(tmp_path):
 
 
 if __name__ == "__main__":
-    pytest.main(sys.argv)
+    sys.exit(pytest.main(sys.argv))
