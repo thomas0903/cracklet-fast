@@ -97,7 +97,7 @@ Upstream's `examples/003_3d_asperity/single_asp_3d.cc` uses an undeclared variab
 
 Any user program with code under `#ifdef _OPENMP` or with OpenMP pragmas behaves the same way. The guard `compat_openmp_flags_reach_user_code` fails if the flags stop reaching user code.
 
-Linking OpenMP privately would restore upstream's behaviour, and with it two problems: an OpenMP pragma in an inline function of a header is compiled out in user code without a warning, and Apple clang with Homebrew's libomp cannot build the multi-threaded configuration. The choice is the maintainers' ([question 10](upstream-bugs-and-questions.md#decisions-needed)).
+Why public: so that code built from cRacklet's headers gets the library's OpenMP setting, and a future OpenMP pragma in an inline function of a header is not compiled out in user code without a warning. No installed header has one today, and a private link of the same target builds with Apple clang and Homebrew's libomp, which upstream's `add_definitions` does not; with it, the library and upstream's C++ tests built and passed on macOS ARM. The choice is the maintainers' ([question 10](upstream-bugs-and-questions.md#10-openmp-reaches-the-library-sources-only)).
 
 ## Python module
 

@@ -1,10 +1,10 @@
 # Figures
 
-The figures of the documentation, their data in `data/` and the script that draws them. Each figure exists as `<name>-light.svg` and `<name>-dark.svg`; a page shows the one for the reader's theme with `<picture><source media="(prefers-color-scheme: dark)" srcset="figures/<name>-dark.svg"><img alt="..." src="figures/<name>-light.svg"></picture>`. The diagrams in [../diagrams/](../diagrams/) are drawn by hand and have one version on a light background; the script rewrites the measured numbers of two of them.
+The figures of the documentation, their data in `data/` and the script that draws them. Each figure exists as `<name>-light.svg` and `<name>-dark.svg`; a page shows the one for the reader's theme with `<picture><source media="(prefers-color-scheme: dark)" srcset="figures/<name>-dark.svg"><img alt="..." src="figures/<name>-light.svg"></picture>`. The diagrams in [../diagrams/](../diagrams/) are drawn by hand and have one version on a light background; the script rewrites the measured numbers of one of them.
 
 ## Redrawing
 
-`python3 docs/figures/make_figures.py` draws every figure and rewrites the numbers of `gains-multiply.svg` and `time-step.svg`; a word as argument (`memory`) draws only the names that contain it. It needs matplotlib, a developer tool and not a build dependency. It stops if a text does not fit its figure. Titles that state a count, a range, a trend or a core request are computed from the data; read them again after a change all the same.
+`python3 docs/figures/make_figures.py` draws every figure and rewrites the numbers of `gains-multiply.svg`; a word as argument (`memory`) draws only the names that contain it. It needs matplotlib, a developer tool and not a build dependency. It stops if a text does not fit its figure. Titles that state a count, a range, a trend or a core request are computed from the data; read them again after a change all the same.
 
 After a new benchmark run, copy its `final-run.csv` (same columns and tiers as today's) into `data/`, write its commit, date, machine and largest difference from upstream into `data/final-run-info.csv`, and run the script. Replace a row of `data/memory-4096.csv` only if the run measured that variant against two engines in one session. The other files hold records of other machines or estimates and stay as they are.
 
@@ -12,8 +12,8 @@ After a new benchmark run, copy its `final-run.csv` (same columns and tiers as t
 
 | Figure | Page | Data | What it shows (for the alt text) |
 |---|---|---|---|
-| `speedup-production-3d` | [README](../../README.md), [overview](../README.md) | `final-run.csv` | Speedup over upstream against threads for the three production 3D cases at 256x256, with the 10x line. |
-| `speedup-all-cases` | [results](../results.md#every-case) | `final-run.csv` | Speedup of every case of the standard tier, one row per case and one dot per thread count, against the 10x line. |
+| `speedup-production-3d` | [README](../../README.md), [overview](../README.md) | `final-run.csv` | Speedup over upstream against threads for the three production 3D cases at 256x256. |
+| `speedup-all-cases` | [results](../results.md#every-case) | `final-run.csv` | Speedup of every case of the standard tier at 1 and at 16 threads, one row per case, with an arrow from 1 to 16 threads. |
 | `wall-time-1024` | [results](../results.md) | `final-run.csv` | Wall time of upstream and the fork for the three production cases at 1024x1024 on 16 threads. |
 | `speedup-grid-size` | [results](../results.md#larger-grids) | `final-run.csv` | Speedup of the production cases from 256x256 to 1024x1024 at 16 and 4 threads, with 2048x2048 and 4096x4096 marked as not measured. |
 | `memory-4096` | [results](../results.md#memory) | `final-run.csv`, `memory-4096.csv` | Peak memory at 4096x4096 of upstream, the fork with two engines, the fork with one engine (rate and state) and the single-precision option, against the 117, 235 and 470 GB of a 16, 32 or 64-core request. |
@@ -29,7 +29,6 @@ After a new benchmark run, copy its `final-run.csv` (same columns and tiers as t
 | `memory-options-4096` | [further work](../appendix/further-work.md) | `memory-options-4096.csv`, and `memory-4096`'s projection | Estimated peak memory at 4096x4096 of the builds of today and of the ideas not built, against the three core requests. |
 | `speedup-progress` | [history](../appendix/history.md) | `official-runs.csv` | Speedup of nine cases in the three official runs of the first phase, at 1 and 16 threads. |
 | `../diagrams/gains-multiply.svg` | [how it got faster](../how-it-got-faster.md) | `final-run.csv` | The speedup on one thread times the fork's gain from 16 threads, divided by upstream's, gives the speedup on 16 threads (`mode2_slip_weakening_3d`, 256x256). |
-| `../diagrams/time-step.svg` | [how it got faster](../how-it-got-faster.md) | `final-run.csv`, `final-run-info.csv` | The four stages of one time step in upstream and in the fork, which run on threads, upstream's share of each, and the wall time per step. |
 
 ## Data
 

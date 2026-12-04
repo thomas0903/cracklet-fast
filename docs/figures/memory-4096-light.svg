@@ -2,7 +2,7 @@
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
 <svg xmlns:xlink="http://www.w3.org/1999/xlink" width="360pt" height="352.8pt" viewBox="0 0 360 352.8" xmlns="http://www.w3.org/2000/svg" version="1.1">
- <title>At 4096x4096 rate and state fits 32 cores; slip weakening needs 64, as upstream does, or 32 in single precision</title>
+ <title>At 4096x4096 rate and state fits 32 cores; slip weakening needs 64, as upstream does</title>
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -33,26 +33,26 @@ z
    <g id="patch_2">
     <path d="M 57.6 298.8 
 L 302.4 298.8 
-L 302.4 118.44 
-L 57.6 118.44 
+L 302.4 115.2 
+L 57.6 115.2 
 L 57.6 298.8 
 z
 " style="fill: none"/>
    </g>
    <g id="line2d_1">
-    <path d="M 57.6 257.809091 
-L 302.4 257.809091 
-" clip-path="url(#pf79b9ad17e)" style="fill: none; stroke-dasharray: 6,3.6; stroke-dashoffset: 0; stroke: #59636e; stroke-width: 1.2"/>
+    <path d="M 57.6 257.072727 
+L 302.4 257.072727 
+" clip-path="url(#p17772519da)" style="fill: none; stroke-dasharray: 6,3.6; stroke-dashoffset: 0; stroke: #59636e; stroke-width: 1.2"/>
    </g>
    <g id="line2d_2">
-    <path d="M 57.6 216.818182 
-L 302.4 216.818182 
-" clip-path="url(#pf79b9ad17e)" style="fill: none; stroke-dasharray: 6,3.6; stroke-dashoffset: 0; stroke: #59636e; stroke-width: 1.2"/>
+    <path d="M 57.6 215.345455 
+L 302.4 215.345455 
+" clip-path="url(#p17772519da)" style="fill: none; stroke-dasharray: 6,3.6; stroke-dashoffset: 0; stroke: #59636e; stroke-width: 1.2"/>
    </g>
    <g id="line2d_3">
-    <path d="M 57.6 134.836364 
-L 302.4 134.836364 
-" clip-path="url(#pf79b9ad17e)" style="fill: none; stroke-dasharray: 6,3.6; stroke-dashoffset: 0; stroke: #59636e; stroke-width: 1.2"/>
+    <path d="M 57.6 131.890909 
+L 302.4 131.890909 
+" clip-path="url(#p17772519da)" style="fill: none; stroke-dasharray: 6,3.6; stroke-dashoffset: 0; stroke: #59636e; stroke-width: 1.2"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -105,92 +105,92 @@ L -3 0
     <g id="ytick_2">
      <g id="line2d_9">
       <g>
-       <use xlink:href="#m6f28110fe7" x="57.6" y="263.896449" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
+       <use xlink:href="#m6f28110fe7" x="57.6" y="263.269439" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
       </g>
      </g>
      <g id="text_6">
-      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="267.885218" transform="rotate(-0 51.1 267.885218)">100</text>
+      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="267.258209" transform="rotate(-0 51.1 267.258209)">100</text>
      </g>
     </g>
     <g id="ytick_3">
      <g id="line2d_10">
       <g>
-       <use xlink:href="#m6f28110fe7" x="57.6" y="228.992898" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
+       <use xlink:href="#m6f28110fe7" x="57.6" y="227.738878" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
       </g>
      </g>
      <g id="text_7">
-      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="232.981667" transform="rotate(-0 51.1 232.981667)">200</text>
+      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="231.727648" transform="rotate(-0 51.1 231.727648)">200</text>
      </g>
     </g>
     <g id="ytick_4">
      <g id="line2d_11">
       <g>
-       <use xlink:href="#m6f28110fe7" x="57.6" y="194.089347" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
+       <use xlink:href="#m6f28110fe7" x="57.6" y="192.208317" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
       </g>
      </g>
      <g id="text_8">
-      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="198.078116" transform="rotate(-0 51.1 198.078116)">300</text>
+      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="196.197087" transform="rotate(-0 51.1 196.197087)">300</text>
      </g>
     </g>
     <g id="ytick_5">
      <g id="line2d_12">
       <g>
-       <use xlink:href="#m6f28110fe7" x="57.6" y="159.185796" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
+       <use xlink:href="#m6f28110fe7" x="57.6" y="156.677756" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
       </g>
      </g>
      <g id="text_9">
-      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="163.174565" transform="rotate(-0 51.1 163.174565)">400</text>
+      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="160.666526" transform="rotate(-0 51.1 160.666526)">400</text>
      </g>
     </g>
     <g id="ytick_6">
      <g id="line2d_13">
       <g>
-       <use xlink:href="#m6f28110fe7" x="57.6" y="124.282245" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
+       <use xlink:href="#m6f28110fe7" x="57.6" y="121.147195" style="fill: #c2c2c2; stroke: #c2c2c2; stroke-width: 0.8"/>
       </g>
      </g>
      <g id="text_10">
-      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="128.271014" transform="rotate(-0 51.1 128.271014)">500</text>
+      <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: end; fill: #59636e" x="51.1" y="125.135965" transform="rotate(-0 51.1 125.135965)">500</text>
      </g>
     </g>
     <g id="text_11">
-     <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #59636e" x="24.535664" y="208.62" transform="rotate(-90 24.535664 208.62)">Peak memory at 4096x4096 (GB)</text>
+     <text style="font-size: 10.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #59636e" x="24.535664" y="207" transform="rotate(-90 24.535664 207)">Peak memory at 4096x4096 (GB)</text>
     </g>
    </g>
    <g id="patch_3">
     <path d="M 71.929756 298.8 
 L 108.948293 298.8 
-L 108.948293 166.405928 
-L 71.929756 166.405928 
+L 108.948293 164.027591 
+L 71.929756 164.027591 
 z
-" clip-path="url(#pf79b9ad17e)" style="fill: #9198a1"/>
+" clip-path="url(#p17772519da)" style="fill: #9198a1"/>
    </g>
    <g id="patch_4">
     <path d="M 131.637073 298.8 
 L 168.65561 298.8 
-L 168.65561 200.169765 
-L 131.637073 200.169765 
+L 168.65561 198.397964 
+L 131.637073 198.397964 
 z
-" clip-path="url(#pf79b9ad17e)" style="fill: #257de0"/>
+" clip-path="url(#p17772519da)" style="fill: #257de0"/>
    </g>
    <g id="patch_5">
     <path d="M 191.34439 298.8 
 L 228.362927 298.8 
-L 228.362927 245.568367 
-L 191.34439 245.568367 
+L 228.362927 244.61211 
+L 191.34439 244.61211 
 z
-" clip-path="url(#pf79b9ad17e)" style="fill: #257de0"/>
+" clip-path="url(#p17772519da)" style="fill: #257de0"/>
    </g>
    <g id="patch_6">
     <path d="M 251.051707 298.8 
 L 288.070244 298.8 
-L 288.070244 241.783698 
-L 251.051707 241.783698 
+L 288.070244 240.759453 
+L 251.051707 240.759453 
 z
-" clip-path="url(#pf79b9ad17e)" style="fill: #f47230"/>
+" clip-path="url(#p17772519da)" style="fill: #f47230"/>
    </g>
    <g id="patch_7">
     <path d="M 57.6 298.8 
-L 57.6 118.44 
+L 57.6 115.2 
 " style="fill: none; stroke: #c2c2c2; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
    <g id="patch_8">
@@ -199,44 +199,44 @@ L 302.4 298.8
 " style="fill: none; stroke: #c2c2c2; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
    <g id="text_12">
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 256.13495)">16 cores</text>
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 266.03495)">117 GB</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 255.398587)">16 cores</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 265.298587)">117 GB</text>
    </g>
    <g id="text_13">
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 215.144041)">32 cores</text>
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 225.044041)">235 GB</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 213.671314)">32 cores</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 223.571314)">235 GB</text>
    </g>
    <g id="text_14">
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 133.162223)">64 cores</text>
-    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 143.062223)">470 GB</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 130.216768)">64 cores</text>
+    <text style="font-size: 9px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(307.4 140.116768)">470 GB</text>
    </g>
    <g id="text_15">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="90.439024" y="161.123701" transform="rotate(-0 90.439024 161.123701)">379 GB</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="90.439024" y="158.745365" transform="rotate(-0 90.439024 158.745365)">379 GB</text>
    </g>
    <g id="text_16">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="150.146341" y="194.887539" transform="rotate(-0 150.146341 194.887539)">283 GB</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="150.146341" y="193.115738" transform="rotate(-0 150.146341 193.115738)">283 GB</text>
    </g>
    <g id="text_17">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="209.853659" y="240.28614" transform="rotate(-0 209.853659 240.28614)">153 GB</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="209.853659" y="239.329883" transform="rotate(-0 209.853659 239.329883)">153 GB</text>
    </g>
    <g id="text_18">
-    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="269.560976" y="236.501471" transform="rotate(-0 269.560976 236.501471)">163 GB</text>
+    <text style="font-size: 9.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328" x="269.560976" y="235.477226" transform="rotate(-0 269.560976 235.477226)">163 GB</text>
    </g>
   </g>
   <g id="text_19">
    <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 21.341719)">At 4096x4096 rate and state fits 32 cores; slip</text>
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 36.917891)">weakening needs 64, as upstream does, or 32 in</text>
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 52.542891)">single precision</text>
+   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328" transform="translate(7.2 36.917891)">weakening needs 64, as upstream does</text>
   </g>
   <g id="text_20">
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 74.669375)">Peak memory extrapolated from 1024x1024 runs, against what a</text>
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 88.169375)">request of 16, 32 or 64 cores gives at 7000 MiB per core. Orange: an</text>
-   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 101.669375)">option that moves results by about 1e-6.</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 57.749375)">Peak memory extrapolated from 1024x1024 runs, against what a</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 71.249375)">request of 16, 32 or 64 cores gives at 7000 MiB per core. Orange: an</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 84.749375)">option that moves results by about 1e-6, for slip weakening only</text>
+   <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 98.249375)">with an exactly zero normal load.</text>
   </g>
  </g>
  <defs>
-  <clipPath id="pf79b9ad17e">
-   <rect x="57.6" y="118.44" width="244.8" height="180.36"/>
+  <clipPath id="p17772519da">
+   <rect x="57.6" y="115.2" width="244.8" height="183.6"/>
   </clipPath>
  </defs>
 </svg>
