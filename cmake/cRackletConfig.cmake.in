@@ -54,6 +54,14 @@ else()
   include(cRackletSimulationMacros)
 endif()
 
+# The exported target links to OpenMP::OpenMP_CXX in a multi-threaded build.
+# Only the C++ component: without COMPONENTS, FindOpenMP requires OpenMP for
+# every language the including project enables.
+if(@CRACKLET_MULTI_THREADED@)
+  include(CMakeFindDependencyMacro)
+  find_dependency(OpenMP COMPONENTS CXX)
+endif()
+
 include("${CRACKLET_CMAKE_DIR}/cRackletTargets.cmake")
 
 # Dependencies
