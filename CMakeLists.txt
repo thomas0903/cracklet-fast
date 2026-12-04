@@ -37,6 +37,19 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# A plain "cmake .." builds Release. A build type given on the command line or
+# in the environment (read by CMake 3.22 and newer) wins; generators with
+# several configurations and parent projects decide for themselves.
+get_property(_cracklet_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
+    AND NOT _cracklet_multi_config
+    AND NOT DEFINED CMAKE_BUILD_TYPE
+    AND NOT (DEFINED ENV{CMAKE_BUILD_TYPE} AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.22))
+  message(STATUS "cRacklet: no CMAKE_BUILD_TYPE given, building Release")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING
+    "Choose the type of build, options are: None Debug Release RelWithDebInfo MinSizeRel Coverage")
+endif()
+
 project(cRacklet)
 enable_language(CXX Fortran)
 
