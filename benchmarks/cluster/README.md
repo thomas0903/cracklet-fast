@@ -51,21 +51,29 @@ By hand: one 4096x4096 run of 1000 steps takes about 16 times the `upstream boun
 
 The factor 16 is an extrapolation. Upstream's time per grid point stayed the same from 256x256 to 1024x1024, but no 4096x4096 run has been made: its working set of about 354 GiB spans the memory of both sockets, and the 64-thread run is assumed to take as long as a 16-thread one. Once the default job has measured the speed of a core, the factor 1.5 on the time limit covers this extrapolation and nothing else. One case per job means that if it is wrong, the time limit costs the runs of one case only.
 
-### Measuring another commit of the fork
+### Two more jobs: the thread schedule and the memory of rate and state
 
-These jobs were written for the memory variant of pull request [#62](https://github.com/thomas0903/cracklet-fast/pull/62) (branch `memory-sparse-normal-history`), which was closed without merging: one convolution engine already brings a 4096x4096 rate-and-state run under the 32-core request. They are not requested, and they stay as the recipe for timing another commit of the fork against `main`, with that commit's tag in place of `cluster-run-1-memory-variant`. Run them after the default job has ended. They measure the tag `cluster-run-1-memory-variant`, not the branch: the tags `cluster-run-1` and `cluster-run-1-memory-variant` are created together, the second on the first with the branch merged in, so that the two differ by the variant only. As for the default job, what runs is what was tested; a branch can move between two `prepare` runs, and a tag does not.
+Three jobs, in this order, each after the one before has ended:
 
-- A, the speed: the branch against `main` at 1024x1024, both cases, 16, 32 and 64 threads, on one node.
-- B, the memory: whether the branch's 4096x4096 rate-and-state run fits a 32-core request, and its time per step there.
-- C, optional: the branch against `main` at 4096x4096, rate and state, 32 and 64 threads, on one node.
+1. The default job above: how much faster the fork is than upstream on your node, at 16, 32 and 64 threads, and with which thread binding and memory placement. Its upstream rows also tell `estimate` how fast your cores are.
+2. A: whether the way the fork hands its Fourier modes to the threads costs time on two sockets.
+3. B: whether a rate-and-state production run, 4096x4096, fits a 32-core request.
 
-None of them times upstream (`UPSTREAM_VARIANTS=none`); upstream still builds and runs in the check, as the reference of the smoke fields. `FORK2_COMMIT` builds a second commit next to `FORK_COMMIT`, and the job times both in turn, one repetition at a time in alternating order, so that both see the same node in the same state. Each job has a `WORK_DIR` of its own. `submit` refuses while any job of this script is queued, so run the blocks one after the other, each to its end. Each block starts with the same `unset` line, so that no setting of the block before carries over in the same shell.
+The 4096x4096 jobs above are separate and need only the default job before them.
 
-A (whole node, 2.1 h and about 153 core-hours by the estimate, 288 at most):
+From each job, send the archive that `bash bench_node.sh pack` names; each job has its own `WORK_DIR`, so there are three.
+
+Why A. At the start of each block of 16 steps the fork shares the modes between threads with a dynamic schedule: a thread that is done takes the next chunk. Until pull request [#77](https://github.com/thomas0903/cracklet-fast/pull/77) it gave each thread a fixed range of equal work. On our 16-core single-socket machine the dynamic schedule is as fast or faster, but it was never measured at 32 or 64 threads or on two sockets. There the fixed split had one advantage in a run with one convolution engine, as with rate and state: each thread swept the part of the history it had first written, so that memory sat next to it. A times `main` against the same code with only that change reverted (the branch `schedule-balanced-split`), both cases at 1024x1024, 16, 32 and 64 threads, five repetitions, on one node.
+
+Why B. With rate and state the fork keeps one convolution engine, and at 4096x4096 it is expected to peak at about 142 GiB, against the 218.75 GiB of 32 cores x 7000 MiB. That figure is projected from 1024x1024. B makes the run: `main`, rate and state alone, 4096x4096, 32 threads on a 32-core request with the default memory per core.
+
+Both jobs time the fork only (`UPSTREAM_VARIANTS=none`); upstream still builds and runs in the check, as the reference of the smoke fields. They measure tags, not branches. A sets `FORK2_COMMIT=cluster-run-1-balanced-split`: `FORK2_COMMIT` builds a second commit next to `FORK_COMMIT`, and the job times both in turn, one repetition at a time in alternating order, so that both see the same node in the same state. The tags `cluster-run-1` and `cluster-run-1-balanced-split` are created together, the second on the branch `schedule-balanced-split` after the final `main` has been merged into it, so that the two differ by the reverted commit only. As for the default job, what runs is what was tested; a branch can move between two `prepare` runs, and a tag does not. `submit` refuses while any job of this script is queued, so run the blocks one after the other, each to its end. Each block starts with the same `unset` line, so that no setting of the block before carries over in the same shell.
+
+A (whole node, 1.8 h and about 127 core-hours by the estimate, 288 at most):
 
 ```sh
-unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT TIME_LIMIT
-export WORK_DIR=$SCRATCH/cracklet-bench-ab FORK2_COMMIT=cluster-run-1-memory-variant UPSTREAM_VARIANTS=none
+unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT FIELD_DUMPS TIME_LIMIT
+export WORK_DIR=$SCRATCH/cracklet-bench-schedule FORK2_COMMIT=cluster-run-1-balanced-split UPSTREAM_VARIANTS=none
 export FORK_VARIANTS=bound REPS=5 TIME_LIMIT=04:00:00
 bash bench_node.sh prepare
 ACCOUNT=<lab account> bash bench_node.sh submit-check
@@ -77,13 +85,12 @@ head -3 $WORK_DIR/report.txt    # STATUS: complete
 bash bench_node.sh pack         # send the file it names
 ```
 
-B (32 cores, 0.9 h and about 30 core-hours, 96 at most; a peak of 193.6 GiB against the 218.75 GiB of 32 x 7000 MiB):
+B (32 cores, 0.8 h and about 26 core-hours by the estimate, 80 at most):
 
 ```sh
-unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT TIME_LIMIT
-export WORK_DIR=$SCRATCH/cracklet-bench-sparse FORK_COMMIT=cluster-run-1-memory-variant UPSTREAM_VARIANTS=none
-export FORK_VARIANTS=bound CASES=mode2_rate_state_3d NX=4096 NZ=4096 THREADS=32 EXCLUSIVE=0
-export FORK_KIB_PER_POINT=12.1 TIME_LIMIT=03:00:00
+unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT FIELD_DUMPS TIME_LIMIT
+export WORK_DIR=$SCRATCH/cracklet-bench-memory UPSTREAM_VARIANTS=none
+export FORK_VARIANTS=bound CASES=mode2_rate_state_3d NX=4096 NZ=4096 THREADS=32 EXCLUSIVE=0 TIME_LIMIT=02:30:00
 bash bench_node.sh prepare
 ACCOUNT=<lab account> bash bench_node.sh submit-check
 squeue -u $USER                 # wait until the check job has left the queue
@@ -94,27 +101,13 @@ head -3 $WORK_DIR/report.txt    # STATUS: complete
 bash bench_node.sh pack         # send the file it names
 ```
 
-C, optional (whole node, 2.3 h and about 163 core-hours, 504 at most):
+B's time limit is about twice what `submit` requires (2.5 against 1.2 h), because the fork's time at 4096x4096 has never been measured and may be up to twice the estimate. A new `WORK_DIR` holds no upstream timings, so `estimate` there assumes `CPU_FACTOR`.
 
-```sh
-unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT TIME_LIMIT
-export WORK_DIR=$SCRATCH/cracklet-bench-ab4096 FORK2_COMMIT=cluster-run-1-memory-variant UPSTREAM_VARIANTS=none
-export FORK_VARIANTS=bound CASES=mode2_rate_state_3d NX=4096 NZ=4096 THREADS="32 64" FIELD_DUMPS=0 TIME_LIMIT=07:00:00
-bash bench_node.sh prepare
-ACCOUNT=<lab account> bash bench_node.sh submit-check
-squeue -u $USER                 # wait until the check job has left the queue
-head -12 $WORK_DIR/report.txt   # as for A
-ACCOUNT=<lab account> bash bench_node.sh submit
-squeue -u $USER                 # wait until the job has left the queue
-head -3 $WORK_DIR/report.txt    # STATUS: complete
-bash bench_node.sh pack         # send the file it names
-```
+Reading A. Each case and thread count has a `cracklet-fast bound` row (`main`) and a `second commit bound` row (the reverted schedule), and the speedup of the second is main's time divided by its own: above 1, the old split is faster. `compare-fork2-bound.md` in the results directory has the full comparison. The field comparison runs without tolerance and says "fields bitwise identical" or gives the largest difference; a schedule changes which thread handles a mode, not what is computed, so a difference is a finding, which does not spoil the timings. If the sessions section says a row was timed in more than one job, the job was stopped and resumed, perhaps on another node, and a difference of a few percent means little. What it means: if the old split is clearly faster at 32 or 64 threads (a speedup of about 1.03 or more in either case), the fork takes the old split back; if the two are within a few percent, the dynamic schedule stays.
 
-`FORK_KIB_PER_POINT=12.1` describes the variant with the rate and state law, and must not be used with `main` or with slip weakening, which need 16.5. The script refuses it with slip weakening in `CASES` or with a second commit, but it cannot tell `main` from the variant by name. B's memory check needs the memory the job may use to be at least 1.1 times the estimated peak, 213 GiB against the 218.75 GiB of the request; if the cluster's cgroup limit lies a little below the request, the job stops at that check after the builds. In that one case `FORCE=1` is reasonable for B. It turns off the memory and time-limit checks of `submit`, its refusal while another job is queued, and the job's memory check before measuring. C makes no field dump runs (`FIELD_DUMPS=0`): they would add one 4096x4096 run per commit, about 0.9 h of the job, and A already compares the fields of the two commits bit for bit. The time limits of B and C are about twice what `submit` requires (3.0 against 1.4 h, 7.0 against 3.4 h), because the fork's time at 4096x4096 has never been measured and may be up to twice the estimate. A new `WORK_DIR` holds no upstream timings, so `estimate` there assumes `CPU_FACTOR`.
+Reading B. The row gives the peak RSS, to read against 218.75 GiB and against "Memory this job may use" in the report, and the time loop, which divided by 1000 is the time per step on 32 cores; `sacct` in the archive gives MaxRSS too. If the job completes with its peak well under 218.75 GiB, rate-and-state runs of this size fit a 32-core request on your nodes. If the run is killed for lack of memory (its failure line says so, and `sacct` shows `OUT_OF_MEMORY`), they need 64 cores, as slip weakening does. The job stops at its memory check, after the builds and before the run, only if it may use less than 1.1 times the estimated peak, 157 GiB, well below what 32 cores should get: then do not resubmit, and send the archive, whose report says how much memory the job had and where that limit came from.
 
-Reading the reports. In A and C each case and thread count has a `cracklet-fast bound` row and a `second commit bound` row, and the speedup of the second is main's time divided by the branch's: below 1, the branch is slower. `compare-fork2-bound.md` in the results directory has the full comparison. In A the field comparison runs without tolerance and says "fields bitwise identical" or gives the largest difference. A difference is not expected and does not spoil the timings: send the archive. If the sessions section says a row was timed in more than one job, the job was stopped and resumed, perhaps on another node, and a difference of a few percent means little. In B the row gives the peak RSS, to read against "Memory this job may use", and the time loop, which divided by 1000 is the time per step; `sacct` in the archive gives MaxRSS too.
-
-For the branch: B completes with its peak at least 5% under 218.75 GiB, and A shows slip weakening within about 2% of `main` at 32 and 64 threads, and rate and state the same or faster. Against it: slip weakening clearly slower at 32 or 64 threads, or B killed for lack of memory or with its peak close to the limit. Whether B's time per step on 32 cores is worth it against `main` on 64 cores is for you to judge; C gives both on one node, or else the fork row of the 4096x4096 rate-and-state job above.
+The same settings time any other commit of the fork against `main`: put that commit's tag in `FORK2_COMMIT` in block A. `FORK_KIB_PER_POINT` gives the estimate and the memory checks the peak memory of a commit that needs more or less than `main`, and `FIELD_DUMPS=0` drops the field dump runs, one per commit and case, which at 4096x4096 add a long run per commit.
 
 ## What it does
 
@@ -200,13 +193,13 @@ Inside the job, the script reads the memory it may really use before the first m
 | `BUILD_WRAPPER`, `TIMING_WRAPPER`, `UNTIMED_WRAPPER` | empty | commands put in front of builds, timed runs and untimed runs, for shared machines (a lock, for example) |
 | `UPSTREAM_URL`, `UPSTREAM_COMMIT` | GitLab, `64520a3...` | upstream |
 | `FORK_URL`, `FORK_COMMIT` | GitHub, `cluster-run-1` | cracklet-fast; a tag, commit or branch that contains `benchmarks/cases/mode2_*.cc` |
-| `FORK2_COMMIT` | empty | a second commit of cracklet-fast (a tag, such as `cluster-run-1-memory-variant`), cloned into `fork2/`, built and timed in the same job as `FORK_COMMIT` and compared with it (see [Measuring another commit of the fork](#measuring-another-commit-of-the-fork)); needs `UPSTREAM_VARIANTS=none` |
+| `FORK2_COMMIT` | empty | a second commit of cracklet-fast (a tag, such as `cluster-run-1-balanced-split`), cloned into `fork2/`, built and timed in the same job as `FORK_COMMIT` and compared with it (see [Two more jobs](#two-more-jobs-the-thread-schedule-and-the-memory-of-rate-and-state)); needs `UPSTREAM_VARIANTS=none` |
 | `THREADS` | `16 32 64` | thread counts; the job asks for as many cores as the largest |
 | `CASES` | `mode2_slip_weakening_3d mode2_rate_state_3d` | cases to run |
 | `NX`, `NZ`, `STEPS` | `1024`, `1024`, `1000` | grid and number of time steps |
 | `REPS` | `1` | repetitions of each timed run |
 | `UPSTREAM_VARIANTS`, `FORK_VARIANTS` | `site bound`, `site bound interleave nohugepages` | the variants above; `UPSTREAM_VARIANTS=none` times cracklet-fast only (upstream still runs in the check); empty means the default |
-| `FORK_KIB_PER_POINT` | empty | peak memory of cracklet-fast in KiB per grid point, for the estimate and the memory checks; empty: 16.5, measured on `main` for both cases. Between 10 and 30; below 16.5 only with rate and state alone and no `FORK2_COMMIT`. 12.1 is the variant of pull request #62 (tag `cluster-run-1-memory-variant`) with rate and state, never `main` |
+| `FORK_KIB_PER_POINT` | empty | peak memory of cracklet-fast in KiB per grid point, for the estimate and the memory checks of every case; empty: as measured on `main`, 8.9 with rate and state (one convolution engine) and 16.5 with slip weakening (two). Between 5 and 30; below 16.5 not with slip weakening in `CASES`, below 8.9 not with `FORK2_COMMIT` |
 | `FIELD_DUMPS` | `1` | `1`: one untimed run per code and case at the largest thread count writes the final fields, which are compared; `0`: no such runs and no field comparison (the check still compares the smoke fields) |
 | `MIN_SPEEDUP` | `10` | the target speedup; rows below it are listed in the report, not counted as failures |
 | `RUN_TIMEOUT` | `43200` | seconds before one run is killed |
@@ -226,25 +219,27 @@ Inside the job, the script reads the memory it may really use before the first m
 
 If upstream does not find `libfftw3_omp`, its configure step leaves `FFTW_OPENMP_LIBRARY-NOTFOUND`, the build fails, and the script stops with a message naming the module to load.
 
-cracklet-fast compiles its convolution sweep for baseline x86-64 and, where the compiler can, for AVX2 with FMA, and picks the AVX2 version at run time on CPUs that have it, such as the Ice Lake cores of Jed. Its configure step prints one line starting with `cRacklet: convolution sweep built for` (or a note when the AVX2 version is not built), and the report copies it. GCC 11 builds the baseline version only. The Jed documentation lists GCC 13.2.0 in the current software stack and GCC 11.3.0 in the older one; the script loads `gcc/13.2.0`. We have not tried the Intel compiler.
+cracklet-fast compiles its convolution sweep for baseline x86-64 and, where the compiler can, for AVX2 with FMA, and picks the AVX2 version at run time on CPUs that have it, such as the Ice Lake cores of Jed. Its configure step prints one line starting with `cRacklet: convolution sweep built for`, which names the versions built, and the report copies it. GCC 11 builds the baseline version only. The Jed documentation lists GCC 13.2.0 in the current software stack and GCC 11.3.0 in the older one; the script loads `gcc/13.2.0`. We have not tried the Intel compiler.
 
 Both codes are built with the same compiler, the same CMake arguments and no `-march=native`. Each uses its own Release flags: upstream's are `-O3 -DNDEBUG -DAKANTU_NDEBUG`, and cracklet-fast adds `-fno-math-errno`, plus `-fopenmp-simd` on the source file of its convolution sweep, as [`../../docs/appendix/compatibility-details.md`](../../docs/appendix/compatibility-details.md#build-system) describes. The `compare-*.md` reports list this difference under "differs: build cxx_flags"; it is expected.
 
 ## Run time, memory and cost
 
-Memory: at fixed tcut and beta, peak memory grows with the number of grid points. On the project's benchmark machine (AMD EPYC Milan, 16 cores, GCC 13.3) upstream used 22.6, 22.2 and 22.1 KiB per point at 256x256, 512x512 and 1024x1024, cracklet-fast 16.8, 16.6 and 16.5. The larger grids are extrapolated:
+Memory: at fixed tcut and beta, peak memory grows with the number of grid points. On the project's benchmark machine (AMD EPYC Milan, 16 cores, GCC 13.3) upstream used 22.6, 22.2 and 22.1 KiB per point at 256x256, 512x512 and 1024x1024 with either case. cracklet-fast, in the final run of 4 December 2026, used 9.2, 9.0 and 8.9 with rate and state, where it keeps one convolution engine, and 16.8, 16.6 and 16.4 with slip weakening, which has two. The script uses 22.1, 8.9 and 16.5, and the larger grids are extrapolated:
 
-| grid | upstream peak RSS | cracklet-fast peak RSS | smallest Jed request that fits both |
-|---|---:|---:|---|
-| 1024x1024 (measured, both cases) | 22.1 GiB | 16.5 GiB | 16 cores (109.4 GiB) |
-| 2048x2048 | 88 GiB (95 GB) | 66 GiB (71 GB) | 16 cores (109.4 GiB) |
-| 4096x4096 | 354 GiB (380 GB) | 264 GiB (283 GB) | 64 cores (437.5 GiB) |
+| grid | upstream | cracklet-fast, rate and state | cracklet-fast, slip weakening |
+|---|---:|---:|---:|
+| 1024x1024 (measured) | 22.1 GiB, 16 cores | 8.9 GiB, 16 cores | 16.4 GiB, 16 cores |
+| 2048x2048 | 88 GiB (95 GB), 16 cores | 36 GiB (38 GB), 16 cores | 66 GiB (71 GB), 16 cores |
+| 4096x4096 | 354 GiB (380 GB), 64 cores | 142 GiB (153 GB), 32 cores | 264 GiB (283 GB), 64 cores |
 
-These are the fork before [#67](https://github.com/thomas0903/cracklet-fast/pull/67). Since then a homogeneous rate-and-state run keeps one convolution engine and needs about half the memory of the cracklet-fast column, about 142 GiB (152 GB) at 4096x4096, which a 32-core request (218.75 GiB) holds; the slip-weakening case is unchanged. The job's allocation follows its largest thread count, so this changes nothing for the job.
+The core count is the smallest Jed request that holds the run with the script's margin of 10%: at 7000 MiB per core, 16, 32 and 64 cores have 109.4, 218.75 and 437.5 GiB (117, 235 and 470 GB).
+
+One engine holds only while the bottom side mirrors the top. A model with identical materials starts with one engine and gives the bottom side its own at the first step where the mirror no longer holds; from that step on it needs the memory of two engines, about 16.5 KiB per grid point instead of 8.9, and no message says so. A cohesive law such as slip weakening does this at the first step, so its peak is that of two engines; the rate and state law keeps the mirror for the whole run, so `mode2_rate_state_3d` never switches. For a program of your own, size the job for two engines unless you know it keeps the mirror.
 
 The job asks for the cores of its largest thread count and all runs share that allocation, so with the default `THREADS="16 32 64"` it has 437.5 GiB.
 
-Time: the estimate starts from the whole-run times at 16 threads on the benchmark machine in [`docs/benchmark-tables.md` at the tag `pre-slim`](https://github.com/thomas0903/cracklet-fast/blob/pre-slim/docs/benchmark-tables.md). For upstream it uses, per grid point, a cost per step plus a cost per step weighted by how full the convolution histories are, which grows over the first few hundred steps. This fits all six measured 16-thread rows (both cases at 256x256 for 1000 steps, 512x512 for 500 and 1024x1024 for 400) within 0.4%. For cracklet-fast it uses the largest measured cost per point and step, from 1024x1024 at 400 steps. Its cost per point grows with the grid (slip weakening: 0.051, 0.068 and 0.077 microseconds per point and step in the last fifth of the steps at 256x256, 512x512 and 1024x1024) and with the fill of the histories, so the estimate is too high for small, short runs (1.28 times at 256x256, 1000 steps) and too low for longer runs on larger grids, possibly by a factor 1.5 to 2 at 4096x4096, which has never been measured. That is under an hour of a 14-hour job, inside the margin: cracklet-fast is a few percent of every job. The estimate then:
+Time: the estimate starts from the whole-run times at 16 threads on the benchmark machine. For upstream it uses, per grid point, a cost per step plus a cost per step weighted by how full the convolution histories are, which grows over the first few hundred steps. This fits all six 16-thread rows of upstream's baseline in [`../results/`](../results/README.md) (both cases at 256x256 for 1000 steps, 512x512 for 500 and 1024x1024 for 400) within 0.4%. For cracklet-fast it uses the largest cost per point and step of the same six rows in the final run of 4 December 2026 ([measurements](../../docs/appendix/measurements.md#large-and-xlarge-tiers)), which for both cases is at 1024x1024 and 400 steps: 0.0525 microseconds with slip weakening (22.0 s) and 0.0518 with rate and state (21.7 s). Its cost per point grows with the grid (slip weakening: 0.044, 0.045 and 0.053 microseconds per point and step in the last fifth of the steps at 256x256, 512x512 and 1024x1024) and with the fill of the histories, so the estimate is too high for small, short runs (1.24 to 1.27 times at 256x256, 1000 steps) and too low for longer runs on larger grids, possibly by a factor 1.5 to 2 at 4096x4096, which has never been measured. That is under an hour of a 14-hour job, inside the margin: cracklet-fast is a few percent of every job that times upstream. The estimate then:
 
 - multiplies by `CPU_FACTOR`, 1.3 by default. This is an assumption: on a 4-core Intel Ice Lake cloud machine, upstream and the fork ran 1.12 to 1.30 times as long as on the benchmark machine. Once a job in the same `WORK_DIR` has timed upstream at 16 threads (256x256 or larger), `estimate` uses the largest measured ratio instead and says so;
 - assumes runs at 32 and 64 threads take as long as at 16, which is close for upstream since it barely got faster beyond 16 threads on the EPYC 9654;
@@ -255,14 +250,14 @@ Time: the estimate starts from the whole-run times at 16 threads on the benchmar
 | job | settings | runs per case (upstream, fork) | wall time | core-hours | time limit to set |
 |---|---|---|---:|---:|---|
 | `submit-check` | defaults | 2 smoke runs each | a few minutes | free (debug QOS) | default `00:45:00` |
-| `submit` | defaults (1024x1024, 1000 steps, 16/32/64 threads, all variants) | 7, 13 | 6.9 h | 500 | default `12:00:00` |
-| `submit` | `NX=2048 NZ=2048` | 7, 13 | 26 h | 1900 | `TIME_LIMIT=1-16:00:00` |
-| `submit` | `NX=4096 NZ=4096 THREADS=64 UPSTREAM_VARIANTS=bound FORK_VARIANTS=bound CASES=mode2_slip_weakening_3d` | 2, 2 | 14.1 h | 1000 | `TIME_LIMIT=1-00:00:00` |
-| `submit` | the same with `CASES=mode2_rate_state_3d` | 2, 2 | 14.9 h | 1070 | `TIME_LIMIT=1-00:00:00` |
+| `submit` | defaults (1024x1024, 1000 steps, 16/32/64 threads, all variants) | 7, 13 | 6.8 h | 490 | default `12:00:00` |
+| `submit` | `NX=2048 NZ=2048` | 7, 13 | 25.6 h | 1850 | `TIME_LIMIT=1-16:00:00` |
+| `submit` | `NX=4096 NZ=4096 THREADS=64 UPSTREAM_VARIANTS=bound FORK_VARIANTS=bound CASES=mode2_slip_weakening_3d` | 2, 2 | 13.9 h | 1000 | `TIME_LIMIT=1-00:00:00` |
+| `submit` | the same with `CASES=mode2_rate_state_3d` | 2, 2 | 14.7 h | 1060 | `TIME_LIMIT=1-00:00:00` |
 
-For 4096x4096, recompute after the default job (see [The 4096x4096 jobs](#the-4096x4096-jobs)); both cases in one job would take about 28.5 h.
+For 4096x4096, recompute after the default job (see [The 4096x4096 jobs](#the-4096x4096-jobs)); both cases in one job would take about 28 h.
 
-Cost: SCITAS bills jobs by the cores they are allocated, with memory beyond 7000 MB per core counted as more cores, against a lab account; the debug QOS is free, so `submit-check` costs nothing. The full job asks for the whole node (`EXCLUSIVE=1`), which as far as the documentation shows is billed as 72 cores: about 6.9 h x 72 = 500 core-hours for the default job. A job that runs until its time limit is billed for all of it: at most 12 h x 72 = 864 core-hours for the default job. The scheduler accepts a job without `--account` and charges your default account; set `ACCOUNT` to choose. The whole node costs 12% more than 64 cores and keeps other jobs off the node's memory controllers, caches and remaining cores during the timings, which matters most for the 64-thread rows, where both codes are limited by memory bandwidth (`../results/many-threads-epyc9654.md`). Set `EXCLUSIVE=0` to share the node; the report's cores section then shows which cores the job got.
+Cost: SCITAS bills jobs by the cores they are allocated, with memory beyond 7000 MB per core counted as more cores, against a lab account; the debug QOS is free, so `submit-check` costs nothing. The full job asks for the whole node (`EXCLUSIVE=1`), which as far as the documentation shows is billed as 72 cores: about 6.8 h x 72 = 490 core-hours for the default job. A job that runs until its time limit is billed for all of it: at most 12 h x 72 = 864 core-hours for the default job. The scheduler accepts a job without `--account` and charges your default account; set `ACCOUNT` to choose. The whole node costs 12% more than 64 cores and keeps other jobs off the node's memory controllers, caches and remaining cores during the timings, which matters most for the 64-thread rows, where both codes are limited by memory bandwidth (`../results/many-threads-epyc9654.md`). Set `EXCLUSIVE=0` to share the node; the report's cores section then shows which cores the job got.
 
 ## What to send back
 
