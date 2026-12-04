@@ -43,6 +43,58 @@
 #include <sys/stat.h>
 #include <algorithm>
 /* -------------------------------------------------------------------------- */
+namespace {
+
+// Run body(begin, end) on the points [begin, end) of each block of points.
+// The loops over the interface points are written for a block of points;
+// here a single block holds all of them.
+template <class Body>
+void forEachPointBlock(UInt n_points, Body body) {
+  body(0, n_points);
+}
+
+// Allocate the jump fields once, before any thread writes to them: the delta
+// fields are registered in the DataRegister and may be viewed from Python,
+// so their arrays have to stay where they are.
+void allocateJumpFields(InterfaceFields & jumps) {
+
+  const UInt n_values = jumps.fields[0]->getValues().size();
+  const UInt n_points = n_values/jumps.dim;
+
+  if (jumps.fields_jump.size() != n_values || jumps.delta_fields[0].size() != n_points ||
+      jumps.delta_fields[1].size() != n_points) {
+    jumps.fields_jump = CrackProfile(jumps.fields[0]->shape(), n_values);
+    jumps.delta_fields[0] = CrackProfile(jumps.fields[0]->shape(), n_points);
+    jumps.delta_fields[1] = CrackProfile(jumps.fields[0]->shape(), n_points);
+  }
+}
+
+// Jump fields of the points [begin, end) (allocated by allocateJumpFields)
+void computeJumpFieldsOfPoints(InterfaceFields & jumps, UInt begin, UInt end) {
+
+  const UInt dim = jumps.dim;
+  const Real * top = jumps.fields[0]->getValues().data();
+  const Real * bot = jumps.fields[1]->getValues().data();
+  Real * jump = jumps.fields_jump.getValues().data();
+  Real * shear_jump = jumps.delta_fields[0].getValues().data();
+  Real * normal_jump = jumps.delta_fields[1].getValues().data();
+
+  for (UInt p = begin; p < end; ++p) {
+    for (UInt d = 0; d < dim; ++d) {
+      jump[p*dim+d] = top[p*dim+d] - bot[p*dim+d];
+    }
+    // Separate statements keep the rounding of the CrackProfile operators:
+    // clang fuses a*b+c into a multiply-add only within one expression.
+    const Real jump_x_squared = jump[p*dim]*jump[p*dim];
+    const Real jump_z_squared = jump[p*dim+2]*jump[p*dim+2];
+    shear_jump[p] = std::sqrt(jump_x_squared + jump_z_squared);
+    normal_jump[p] = jump[p*dim+1];
+  }
+}
+
+} // namespace
+
+/* -------------------------------------------------------------------------- */
 InterfaceFields::InterfaceFields(const std::vector<CrackProfile> * in_fields, UInt dimension) {
 
   this->init(&((*in_fields)[0]), &((*in_fields)[1]), dimension);
@@ -70,15 +122,12 @@ void InterfaceFields::init(const CrackProfile* in_fields_top,
 /* -------------------------------------------------------------------------- */
 void InterfaceFields::computeJumpFields() {
 
-  fields_jump = *(fields[0]) - *(fields[1]);
+  allocateJumpFields(*this);
+  const UInt n_points = fields[0]->getValues().size()/dim;
 
-  CrackProfile delta_field_1 = fields_jump.getStridedPart(dim,0);
-  CrackProfile delta_field_3 = fields_jump.getStridedPart(dim,2);
-
-  delta_fields[0] = delta_field_1*delta_field_1 + delta_field_3*delta_field_3;
-  delta_fields[0].squareRoot();
-
-  delta_fields[1] = fields_jump.getStridedPart(dim,1);
+  forEachPointBlock(n_points, [&](UInt begin, UInt end) {
+    computeJumpFieldsOfPoints(*this, begin, end);
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -373,28 +422,29 @@ void SpectralModel::setLoadingShape(std::vector<Real> shape) {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::incrementLoad(Real increment, UInt loading_direction) {
   
-  for (UInt x = 0; x < n_ele[0]; ++x) {
-    for (UInt z = 0; z < n_ele[1]; ++z) {
-      for (UInt side = 0; side < 2; ++side) {
-	loads[side][(x*dim+loading_direction)+z*n_ele[0]*dim] += increment;
+  // loads are stored as [(x+z*n_ele[0])*dim + direction]; walk them in memory order
+  forEachPointBlock(total_n_ele, [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      for (UInt p = begin; p < end; ++p) {
+        loads[side][p*dim+loading_direction] += increment;
       }
     }
-  }
+  });
 }
 
 
 /* -------------------------------------------------------------------------- */
 void SpectralModel::updateLoads(Real * loading_per_dim) {
     
-  for (UInt x = 0; x < n_ele[0]; ++x) {
-    for (UInt z = 0; z < n_ele[1]; ++z) {
-      for (UInt side = 0; side < 2; ++side) {
-	for (UInt j = 0; j < dim; ++j) {
-	  loads[side][(x*dim+j)+z*n_ele[0]*dim] = *(loading_per_dim+j)*loading_ratio[x+z*n_ele[0]];
-	}
+  forEachPointBlock(total_n_ele, [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      for (UInt p = begin; p < end; ++p) {
+        for (UInt j = 0; j < dim; ++j) {
+          loads[side][p*dim+j] = *(loading_per_dim+j)*loading_ratio[p];
+        }
       }
     }
-  }
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -472,11 +522,22 @@ void SpectralModel::initInterfaceFields() {
 void SpectralModel::updateDisplacements() {
 
   Real dt = dxmin*beta/(std::max(cs[0],cs[1]));
-  
-  for (UInt i = 0; i < 2; ++i) {
-    displacements[i] += velocities[i]*dt;
-  } 
-  displ_jump->computeJumpFields(); 
+
+  allocateJumpFields(*displ_jump);
+
+  // displacements and jumps of each block of points in one pass
+  forEachPointBlock(total_n_ele, [&](UInt begin, UInt end) {
+    for (UInt i = 0; i < 2; ++i) {
+      Real * displ = displacements[i].getValues().data();
+      const Real * veloc = velocities[i].getValues().data();
+      for (UInt k = begin*dim; k < end*dim; ++k) {
+        // separate statements, see computeJumpFieldsOfPoints
+        const Real increment = veloc[k]*dt;
+        displ[k] = displ[k] + increment;
+      }
+    }
+    computeJumpFieldsOfPoints(*displ_jump, begin, end);
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -562,8 +623,12 @@ void SpectralModel::computeStress() {
 /* -------------------------------------------------------------------------- */
 void SpectralModel::increaseTimeStep() {
 
- displ_jump->computeJumpFields();
- veloc_jump->computeJumpFields();
+ allocateJumpFields(*displ_jump);
+ allocateJumpFields(*veloc_jump);
+ forEachPointBlock(total_n_ele, [&](UInt begin, UInt end) {
+   computeJumpFieldsOfPoints(*displ_jump, begin, end);
+   computeJumpFieldsOfPoints(*veloc_jump, begin, end);
+ });
  computeAll(it*beta*dxmin/(std::max(cs[0],cs[1])));
  ++it;
 
