@@ -67,7 +67,8 @@ void CohesiveLaw::computeContactVelocities(UInt ix, UInt iz){
   Real aux;
   Real temp_velot;
   Real temp_trac;
-  Real strength;
+  // Without a contact law a closed crack carries no shear strength
+  Real strength = 0.;
   std::vector<Real> cmpted_stress(2);
 
   Real dt = dxmin*beta/(std::max(cs[0],cs[1]));
