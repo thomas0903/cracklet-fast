@@ -70,5 +70,16 @@ def test_model_2D(model_2D):
 
     assert([0,load,0] == model_2D.getUniformLoading())
 
+def test_crack_profile_index_outside_profile():
+    # A CrackProfile is called with an index in [0, size). Other indices,
+    # negative ones included, raise IndexError instead of reading outside the
+    # profile.
+    profile = cra.CrackProfile([4, 1], 12)
+    assert profile(0) == 0.0
+    assert profile(11) == 0.0
+    for index in [12, 13, 2**31 - 1, -1, -12, -2**31]:
+        with pytest.raises(IndexError, match=r"outside \[0, 12\)"):
+            profile(index)
+
 if __name__ == "__main__":
     sys.exit(pytest.main(sys.argv))
