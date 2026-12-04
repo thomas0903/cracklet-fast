@@ -105,7 +105,7 @@ endif()
 # Known difference: cRacklet links OpenMP publicly, so its OpenMP compile
 # flags reach everything that links it; upstream passed them to the linker
 # only. See openmp_flags_reach_user_code.cc and
-# docs/compatibility.md#the-source-incompatibility-openmp-flags-reach-user-code.
+# docs/appendix/compatibility-details.md#openmp-flags-reach-user-code.
 # The test fails once the flags stop reaching user code, so that the
 # documentation gets updated.
 if(CRACKLET_MULTI_THREADED)

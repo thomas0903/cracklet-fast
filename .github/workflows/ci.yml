@@ -201,7 +201,7 @@ jobs:
       # history in float. Once per pull request: the library with the option,
       # its unit tests, and the smoke tier compared with upstream's run of the
       # step above, with tolerances that fit the option's measured difference
-      # of about 1e-7 of the field scale (docs/design/convolution-engine.md,
+      # of about 1e-7 of the field scale (docs/appendix/compatibility-details.md,
       # "Single-precision history"). mode2_slip_weakening_2d is left out: its
       # crack launch depends on a test of an opening that is zero in exact
       # arithmetic (upstream bug 55), and the option decides it the other way

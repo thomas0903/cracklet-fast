@@ -25,7 +25,7 @@ The new pieces:
 - threads in the whole time step, with one rule for the point loops;
 - buffered output, and an opt-in single-precision history.
 
-The library differs from upstream by 3104 added and 416 removed lines in 26 files of `src/`, three of them new; before the fork was cut down for review it was 5270 and 1053 lines in 31 files. It is prepared as {{N_PRS}} small pull requests, one topic each ([the series](upstream-series.md)). The tests, benchmarks, compatibility guards and CI stay in the fork.
+The library differs from upstream by 3104 added and 416 removed lines in 26 files of `src/`, three of them new. It is prepared as {{N_PRS}} small pull requests, one topic each ([the series](upstream-series.md)). The tests, benchmarks, compatibility guards and CI stay in the fork.
 
 ## What stays the same
 
@@ -33,14 +33,15 @@ The C++ API, the Python module, the output files and the restart files, which ea
 
 ## What needs your decision
 
-Each is told in full in the [appendix](appendix/upstream-bugs-and-questions.md#decisions-needed):
+Most important first, each told in full in the [appendix](appendix/upstream-bugs-and-questions.md#decisions-needed):
 
-- Run the benchmark job on one of your nodes (question 6, [the recipe](../benchmarks/cluster/README.md)).
-- Keep OpenMP linked publicly, which reaches user code (question 10).
-- Whether the single-precision history is accurate enough for your science, and a contact test in metres (questions 54, 55).
-- Two upstream bugs left alone because fixing them changes results: the step counter after a restart (27) and wrong samples in the K12 kernel files (51).
+- Should a load along one axis put exactly zero on the others? Slip-weakening runs would then keep one engine (question 8).
+- Is the step counter after a restart meant to be one step ahead (bug 27)?
+- Is the single-precision history accurate enough for your science, and should the contact test use a tolerance in metres (questions 54, 55)?
+- Do your rate-and-state runs ever treat the two sides differently? If not, they keep one engine throughout (questions 56, 57).
+- Would you run the benchmark job on one of your nodes (question 6, [the recipe](../benchmarks/cluster/README.md))?
 
-{{N_OPEN_QUESTIONS}} smaller questions are in the same appendix.
+{{N_OPEN_QUESTIONS}} smaller questions are there too, among them keeping OpenMP linked publicly (10) and repairing the K12 kernel files (51).
 
 ## What was not measured
 
@@ -50,12 +51,10 @@ A two-socket node, 32 and 64 threads on a quiet machine, and your 4096x4096 grid
 
 | Page | Question it answers | Minutes |
 |---|---|---:|
-| [how-it-got-faster.md](how-it-got-faster.md) | Why is it faster, and why are the results the same? In plain words | 7 |
+| [how-it-got-faster.md](how-it-got-faster.md) | Why is it faster, and why are the results the same? | 7 |
 | [results.md](results.md) | How fast, on what, how sure? | 3 |
 | [changes.md](changes.md) | What changes for my programs and builds? | 4 |
-| [design.md](design.md) | How does the code work? For the reviewer of a pull request | 10 |
+| [design.md](design.md) | How does the code work? For a reviewer | 10 |
 | [upstream-series.md](upstream-series.md) | Which pull requests, in which order? | 3 |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How do I build, test, compare and time a change? | 7 |
 | Appendix | [Measurements](appendix/measurements.md), [design details](appendix/design-details.md), [compatibility details](appendix/compatibility-details.md), [bugs and questions](appendix/upstream-bugs-and-questions.md), [further work](appendix/further-work.md), [history](appendix/history.md) | as needed |
-
-`doc/` at the top of the repository is upstream's documentation; `docs/` is the fork's.

@@ -628,15 +628,16 @@ def fill_sum(n):
     return sum(t / 318 if t < 159 else 1 - 79.6 / t for t in range(1, n + 1))
 
 # Whole-run seconds at 16 threads on the reference machine (16-core AMD EPYC
-# Milan, GCC 13.3), from the rows in docs/benchmark-tables.md. Upstream: per
-# grid point, C0 per step plus C1 per step weighted by how full the histories
-# are; this fits the six 16-thread rows (256x256 1000 steps, 512x512 500,
-# 1024x1024 400) within 0.4%. cracklet-fast: per point and step, the largest
-# value of its 16-thread rows (1024x1024, 400 steps). Its cost per point grows
-# with the grid and with the fill of the histories, so this overestimates the
-# small rows (1.28 times at 256x256) and underestimates longer runs on larger
-# grids, possibly by a factor 1.5 to 2 at 4096x4096 (never measured), which
-# is under an hour of a 14-hour job: cracklet-fast is a few percent of a job.
+# Milan, GCC 13.3), from the rows in docs/benchmark-tables.md at the tag
+# pre-slim. Upstream: per grid point, C0 per step plus C1 per step weighted by
+# how full the histories are; this fits the six 16-thread rows (256x256 1000
+# steps, 512x512 500, 1024x1024 400) within 0.4%. cracklet-fast: per point and
+# step, the largest value of its 16-thread rows (1024x1024, 400 steps). Its
+# cost per point grows with the grid and with the fill of the histories, so
+# this overestimates the small rows (1.28 times at 256x256) and underestimates
+# longer runs on larger grids, possibly by a factor 1.5 to 2 at 4096x4096
+# (never measured), which is under an hour of a 14-hour job: cracklet-fast is a
+# few percent of a job.
 UPSTREAM = {"mode2_slip_weakening_3d": (0.7299e-6, 0.4456e-6), "mode2_rate_state_3d": (0.9000e-6, 0.2980e-6)}
 FORK = {"mode2_slip_weakening_3d": 0.0615e-6, "mode2_rate_state_3d": 0.0730e-6}
 # Peak RSS in KiB per grid point (upstream, cracklet-fast), measured at 256x256 to 1024x1024.

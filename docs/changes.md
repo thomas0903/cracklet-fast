@@ -20,7 +20,7 @@ The C++ API and the Python module are upstream's, with a few methods added. Outp
 
 | Option | Default | Effect |
 |---|---|---|
-| `CRACKLET_SINGLE_PRECISION_HISTORY` | `OFF` | Stores the convolution history as `float`: about 0.6 of the memory, results within about 1e-6 of the default build. Not for slip-weakening runs with identical materials that read the crack tip, unless the normal load is exactly zero. [Details](appendix/compatibility-details.md#single-precision-history) |
+| `CRACKLET_SINGLE_PRECISION_HISTORY` | `OFF` | Stores the convolution history as `float`: about 0.58 of the memory, results within about 1e-6 of the default build. Not for slip-weakening runs with identical materials that read the crack tip, unless the normal load is exactly zero. [Details](appendix/compatibility-details.md#single-precision-history) |
 | `CRACKLET_HAVE_TARGET_CLONES` | configure check | `OFF`: the main loop for baseline x86-64 only, so the same bits on every x86-64 machine, slower with AVX2. Needed for ThreadSanitizer. |
 
 ## Run-time settings
@@ -58,7 +58,7 @@ With the viscoelastic law, the diagnostic lines printed before a failed Newton s
 
 ## Memory and one engine
 
-The fork needs less memory than upstream. A model with the same material on both sides keeps one convolution engine while the bottom side mirrors the top side, which saves about half of the memory; the rate and state law keeps the mirror for the whole run. When the sides stop mirroring, the bottom side gets its own engine and the memory grows at that step. With a cohesive law that is the first time step.
+The fork needs less memory than upstream. A model with the same material on both sides keeps one convolution engine while the bottom side mirrors the top side, which saves about half of the memory; the rate and state law keeps the mirror for the whole run. When the sides stop mirroring, the bottom side gets its own engine and the memory grows at that step. With a cohesive law that is usually the first time step.
 
 Size a job for two engines unless your program keeps the mirror: `initModel(beta, true)` prints what the convolutions need with two engines, without running. A one-engine bottom restart file can differ in the signs of a few exact zeros.
 
