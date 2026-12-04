@@ -2,7 +2,7 @@
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
 <svg xmlns:xlink="http://www.w3.org/1999/xlink" width="360pt" height="518.4pt" viewBox="0 0 360 518.4" xmlns="http://www.w3.org/2000/svg" version="1.1">
- <title>Other 3D cases: 5 of 38 rows just under 10x</title>
+ <title>Other 3D cases: 5 of 38 rows below 10x</title>
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -765,7 +765,7 @@ z
    </g>
   </g>
   <g id="text_23">
-   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="7.2" y="21.292891" transform="rotate(-0 7.2 21.292891)">Other 3D cases: 5 of 38 rows just under 10x</text>
+   <text style="font-weight: 700; font-size: 12.5px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: start; fill: #1f2328" x="7.2" y="22.552656" transform="rotate(-0 7.2 22.552656)">Other 3D cases: 5 of 38 rows below 10x</text>
   </g>
   <g id="text_24">
    <text style="font-size: 10px; font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #59636e" transform="translate(7.2 41.287969)">Lowest 9.4x. Whole run, 16-core AMD EPYC Milan.</text>

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Draw the result figures of the documentation from the CSV files in data/.
 
-    python3 docs/figures/make_figures.py            # every figure
-    python3 docs/figures/make_figures.py memory     # figures whose name contains "memory"
+    python3 docs/figures/make_figures.py            # every figure and diagram
+    python3 docs/figures/make_figures.py memory     # those whose name contains "memory"
 
 Needs matplotlib (a developer tool, not a build dependency). Each figure is
 written twice, as <name>-light.svg and <name>-dark.svg, for GitHub's light and
-dark themes; the Markdown pages pick one with a <picture> element.
+dark themes; the Markdown pages pick one with a <picture> element. The two
+diagrams of docs/diagrams/ that show measured numbers (gains-multiply.svg and
+time-step.svg) are drawn by hand; this script rewrites the text of their
+elements that carry an id from the same data (DIAGRAMS at the end).
 
 To add a benchmark case: add its rows to the data file and its name to the
 case list of the figure that should show it (PRODUCTION_3D, OTHER_3D, ...).
@@ -37,9 +40,9 @@ DATA = HERE / "data"
 
 SPEEDUP_TARGET = 10.0
 THREAD_COUNTS = [1, 2, 4, 8, 16]
-GB_PER_CORE = 7  # memory per requested core on the maintainers' cluster nodes
-MIB_PER_CORE = 7000  # the same limit in SLURM's unit (MiB), used by memory-options-4096
-MIB_TO_GB = 1024**2 / 1e9
+MIB_PER_CORE = 7000  # memory per requested core on the maintainers' cluster nodes (SLURM's unit)
+CORE_REQUESTS = [16, 32, 64]  # the requests the memory figures compare with
+MIB_TO_GB = 1024**2 / 1e9  # GB = 1e9 bytes: 16, 32 and 64 cores give 117, 235 and 470 GB
 
 # Width of every figure in inches. GitHub shows an SVG at its own width up to
 # the width of the page, and scales it down on a phone, so the text sizes below
@@ -59,9 +62,6 @@ INTEL_CASES = PRODUCTION_3D + ["asperity_3d", "rate_state_3d"]
 SINGLE_PRECISION_CASES = ["viscoelastic_2d", "mode2_slip_weakening_3d", "rough_surface_3d",
                           "mode2_rate_state_3d", "mode2_rate_state_2d"]
 FIELD_TOLERANCE = 1e-9  # benchmarks/compare.py --field-tol default
-# Largest difference of the default build from upstream on the benchmark cases
-# (mode2_rate_state_2d after 20 000 steps, docs/benchmark-tables.md)
-UPSTREAM_DIFFERENCE = 4.17e-12
 
 # Each series of a figure gets a marker as well as a colour, so that it can be
 # told apart without colour.
@@ -82,16 +82,19 @@ class Theme:
     on_fork: str  # text drawn on a fork bar
     series: tuple  # categorical colours, in fixed order (validated for colour-vision deficiencies)
     stages: tuple  # one hue from light to strong, for ordered stages such as successive runs
+    threads: tuple  # the same hue in five steps, for 1, 2, 4, 8 and 16 threads
 
 
 LIGHT = Theme("light", surface="#ffffff", ink="#1f2328", muted="#59636e", grid="#e7e7e7",
               axis="#c2c2c2", upstream="#9198a1", fork="#257de0", on_upstream="#0b0b0b", on_fork="#ffffff",
               series=("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"),
-              stages=("#84b9f3", "#2370cd", "#0e3d7e"))
+              stages=("#84b9f3", "#2370cd", "#0e3d7e"),
+              threads=("#84b9f3", "#4f97ea", "#2370cd", "#1756a6", "#0e3d7e"))
 DARK = Theme("dark", surface="#0d1117", ink="#f0f6fc", muted="#9198a1", grid="#262c36",
              axis="#3d444d", upstream="#656c76", fork="#338ced", on_upstream="#ffffff", on_fork="#ffffff",
              series=("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"),
-             stages=("#1757ac", "#338ced", "#9dc8f7"))
+             stages=("#1757ac", "#338ced", "#9dc8f7"),
+             threads=("#1d5fb8", "#2f7ee0", "#5b9ff0", "#8cbcf5", "#c2dcfa"))
 THEMES = (LIGHT, DARK)
 
 
@@ -99,7 +102,7 @@ THEMES = (LIGHT, DARK)
 
 # Columns that hold names; every other cell is a number (or empty).
 TEXT_COLUMNS = {"case", "dim", "group", "tier", "grid", "binding", "run", "variant", "stage", "fork_commit",
-                "label", "effort", "exact", "law"}
+                "label", "effort", "exact", "law", "kind", "projected", "key"}
 
 
 def read_csv(name):
@@ -110,6 +113,11 @@ def read_csv(name):
     def convert(column, value):
         if column in TEXT_COLUMNS or value == "":
             return value
+        if column == "value":  # final-run-info.csv: a number or a text
+            try:
+                return float(value)
+            except ValueError:
+                return value
         return int(value) if value.isdigit() else float(value)
 
     with open(DATA / f"{name}.csv", newline="") as fh:
@@ -133,6 +141,21 @@ def rows_of(rows, **match):
 
 def below_target(rows):
     return [r for r in rows if speedup(r) < SPEEDUP_TARGET]
+
+
+def run_info(data):
+    """The facts of the benchmark run behind final-run.csv, from final-run-info.csv."""
+    return {r["key"]: r["value"] for r in data["final-run-info"]}
+
+
+def request_gb(cores):
+    """Memory a request of this many cores gives, in GB (1e9 bytes)."""
+    return cores * MIB_PER_CORE * MIB_TO_GB
+
+
+def smallest_request(gb):
+    """Smallest core request whose memory holds gb, or None if none of them does."""
+    return next((c for c in CORE_REQUESTS if gb <= request_gb(c)), None)
 
 
 # ------------------------------------------------------------- styling ----
@@ -267,6 +290,15 @@ def plot_speedup_series(ax, theme, rows, color, marker):
                 markeredgewidth=1.8 if below else 1.5, zorder=3)
 
 
+def text_on(theme, color):
+    """Colour of a text drawn on a bar of this colour."""
+    if color == theme.upstream:
+        return theme.on_upstream
+    if color == theme.fork:
+        return theme.on_fork
+    return "#0b0b0b"  # the orange of "results change", in both themes
+
+
 def swatch(label, color):
     return Patch(facecolor=color, edgecolor="none", label=label)
 
@@ -297,13 +329,27 @@ def fmt_seconds(s):
     return f"{s:.0f} s" if s >= 10 else f"{s:.1f} s"
 
 
+def fmt_factor(x):
+    """A speedup or ratio with one decimal, without a trailing ".0": 12.5, 8.1, 22."""
+    text = f"{x:.1f}"
+    return text[:-2] if text.endswith(".0") else text
+
+
+def fmt_speedup(x):
+    """A speedup in a title: whole from 10 up, else with one decimal: 6.5, 22."""
+    return f"{x:.0f}" if x >= 10 else fmt_factor(x)
+
+
 # ------------------------------------------------------------- figures ----
 
 def fig_speedup_production_3d(data, theme):
     rows = [r for r in data["final-run"] if r["case"] in PRODUCTION_3D and r["tier"] == "standard"]
     lowest = min(rows, key=speedup)
-    title = "Production 3D cases: every row is above 10x"
-    subtitle = ("Whole run, 256x256 grid, standard tier, 16-core AMD EPYC Milan.\n"
+    low = below_target(rows)
+    title = ("Production 3D cases: every row is above 10x" if not low
+             else f"Production 3D cases: {len(low)} of {len(rows)} rows below 10x")
+    grids = ", ".join(sorted({r["grid"] for r in rows}))
+    subtitle = (f"Whole run, {grids} grid, standard tier, {run_info(data)['machine']}.\n"
                 f"Lowest: {lowest['case']} at {lowest['threads']} "
                 f"thread{'s' if lowest['threads'] > 1 else ''}, {speedup(lowest):.1f}x.")
     fig, (ax,) = new_figure(theme, title, subtitle, height=4.6, legend_rows=2, right=0.65)
@@ -322,8 +368,13 @@ def fig_speedup_production_3d(data, theme):
 def fig_speedup_other_3d(data, theme):
     rows = [r for r in data["final-run"] if r["case"] in OTHER_3D]
     low = below_target(rows)
-    title = f"Other 3D cases: {len(low)} of {len(rows)} rows just under 10x"
-    subtitle = (f"Lowest {min(speedup(r) for r in low):.1f}x. Whole run, 16-core AMD EPYC Milan.\n"
+    machine = run_info(data)["machine"]
+    if low:
+        title = f"Other 3D cases: {len(low)} of {len(rows)} rows below 10x"
+        lowest = f"Lowest {min(speedup(r) for r in low):.1f}x. "
+    else:
+        title, lowest = "Other 3D cases: every row is above 10x", ""
+    subtitle = (f"{lowest}Whole run, {machine}.\n"
                 "Top: standard grids. Bottom: four times the grid points.")
     fig, axes = new_figure(theme, title, subtitle, height=7.2, nrows=2, legend_rows=3, right=0.65)
     handles = []
@@ -350,9 +401,23 @@ def fig_speedup_other_3d(data, theme):
 def fig_speedup_2d(data, theme):
     rows = [r for r in data["final-run"] if r["case"] in CASES_2D]
     low = below_target(rows)
-    title = "2D cases miss 10x from four threads up, and viscoelastic_2d misses at every thread count"
-    subtitle = (f"{len(low)} of {len(rows)} rows below 10x, the lowest {min(speedup(r) for r in low):.1f}x; "
-                "every row faster than upstream. Whole run, standard tier, 16-core AMD EPYC Milan.")
+    # The smallest thread count from which every 2D row is below 10x, if there is one
+    counts = sorted({r["threads"] for r in rows})
+    from_count = next((c for c in counts if all(speedup(r) < SPEEDUP_TARGET
+                                                  for r in rows if r["threads"] >= c)), None)
+    always = [c for c in CASES_2D if rows_of(rows, case=c) and all(speedup(r) < SPEEDUP_TARGET
+                                                                   for r in rows_of(rows, case=c))]
+    count = f"{len(low)} of {len(rows)} rows below 10x"
+    if from_count is not None and from_count > counts[0]:
+        title = f"2D cases miss 10x from {from_count} threads up"
+    else:
+        title, count = (f"2D cases: {count}" if low else "2D cases: every row is above 10x"), ""
+    if always and from_count != counts[0]:
+        title += f", and {', '.join(always)} at every thread count"
+    faster = "Every row faster than upstream" if min(map(speedup, rows)) > 1 else "Some rows slower than upstream"
+    lowest = f"; the lowest {min(map(speedup, low)):.1f}x" if low else ""
+    subtitle = (f"{count + '. ' if count else ''}{faster}{lowest}. "
+                f"Whole run, standard tier, {run_info(data)['machine']}.")
     fig, (ax,) = new_figure(theme, title, subtitle, height=5.2, legend_rows=3, right=0.65)
     handles = []
     for i, case in enumerate(CASES_2D):
@@ -372,7 +437,7 @@ def fig_wall_time_largest(data, theme):
     sw = rows["mode2_slip_weakening_3d"]
     title = (f"At 1024x1024 on 16 threads, a run that took upstream "
              f"{sw['upstream_s']:.0f} s takes the fork {sw['fork_s']:.0f} s")
-    subtitle = "Whole run, xlarge tier, one run each, 16-core AMD EPYC Milan."
+    subtitle = f"Whole run, xlarge tier, {run_info(data)['machine']}."
     fig, (ax,) = new_figure(theme, title, subtitle, height=3.6, legend_rows=1, left=2.15, right=0.5)
     cases = [c for c in PRODUCTION_3D if c in rows]
     bar_h = 0.34
@@ -397,9 +462,27 @@ def fig_wall_time_largest(data, theme):
 def fig_speedup_grid_size(data, theme):
     rows = [r for r in data["final-run"] if r["case"] in PRODUCTION_3D]
     sides = sorted({int(r["grid"].split("x")[0]) for r in rows})
-    title = "The speedup falls from 256x256 to 512x512, then holds; larger grids were not measured"
-    subtitle = ("Whole run, 16-core AMD EPYC Milan. The maintainers run 4096x4096.\n"
-                "Top: 16 threads. Bottom: 4 threads, where 1024x1024 was not run.")
+
+    def mean_speedup(side, threads):
+        values = [speedup(r) for r in rows if r["threads"] == threads and int(r["grid"].split("x")[0]) == side]
+        return sum(values) / len(values) if values else None
+
+    # How the mean over the cases at 16 threads moves from one grid to the next: by more than
+    # 10% is a fall or a rise, less is level
+    means = [m for m in (mean_speedup(side, 16) for side in sides) if m is not None]
+    moves = ["falls" if b < 0.9 * a else "rises" if b > 1.1 * a else "holds" for a, b in zip(means, means[1:])]
+    if moves and all(m == "holds" for m in moves):
+        trend = "The speedup holds as the grid grows"
+    elif len(moves) >= 2 and moves[0] != "holds" and all(m == "holds" for m in moves[1:]):
+        trend = f"The speedup {moves[0]} from {sides[0]}x{sides[0]} to {sides[1]}x{sides[1]}, then holds"
+    else:
+        trend = "The speedup changes with the grid"
+    title = f"{trend}; larger grids were not measured"
+    missing_4 = [s for s in sides if mean_speedup(s, 4) is None]
+    bottom = "Bottom: 4 threads" + (f", where {', '.join(f'{s}x{s}' for s in missing_4)} was not run."
+                                    if missing_4 else ".")
+    subtitle = (f"Whole run, {run_info(data)['machine']}. The maintainers run 4096x4096.\n"
+                f"Top: 16 threads. {bottom}")
     fig, axes = new_figure(theme, title, subtitle, height=6.9, nrows=2, legend_rows=2, right=0.65)
     measured_max = max(sides)
     unmeasured = [2 * measured_max, 4 * measured_max]
@@ -465,36 +548,142 @@ def fig_memory_ratio(data, theme):
     return fig
 
 
+MEMORY_SIDE = 4096  # the maintainers' production grid
+
+
+def memory_4096_bars(data):
+    """Peak memory at 4096x4096 in GB of upstream and of three builds of the fork, and the grid measured.
+
+    Upstream and the fork with two engines come from the largest grid of the two
+    production laws in final-run.csv; slip weakening is the law that keeps two
+    engines. One engine and single precision scale the fork's two-engine peak by
+    the ratio data/memory-4096.csv measured against two engines. Every peak grows
+    with the grid points, so each is extrapolated linearly in them.
+    """
+    laws = {"slip weakening": "mode2_slip_weakening_3d", "rate and state": "mode2_rate_state_3d"}
+    rows = [r for r in data["final-run"] if r["case"] in laws.values()]
+    largest = max(grid_points(r["grid"]) for r in rows)
+    rows = [r for r in rows if grid_points(r["grid"]) == largest]
+    scale = MEMORY_SIDE * MEMORY_SIDE / largest * MIB_TO_GB
+    two_engines = max(r["fork_rss_mib"] for r in rows if r["case"] == laws["slip weakening"]) * scale
+    ratio = {r["variant"]: r["variant_rss_mib"] / r["default_rss_mib"] for r in data["memory-4096"]}
+    bars = {
+        "upstream": max(r["upstream_rss_mib"] for r in rows) * scale,
+        "two engines": two_engines,
+        "one engine": two_engines * ratio["one engine"],
+        "single precision": two_engines * ratio["single precision"],
+    }
+    return bars, rows[0]["grid"]
+
+
 def fig_memory_4096(data, theme):
-    side = 4096
-    laws = ["mode2_slip_weakening_3d", "mode2_rate_state_3d"]  # the maintainers' two production laws
-    rows = [r for r in data["final-run"] if r["case"] in laws and r["tier"] == "xlarge"]
-    measured = max(rows, key=lambda r: r["upstream_rss_mib"])
-    scale = side * side / grid_points(measured["grid"])
-    upstream_gb = measured["upstream_rss_mib"] * scale * MIB_TO_GB
-    fork_gb = measured["fork_rss_mib"] * scale * MIB_TO_GB
-    requests = [16, 32, 64]
-    title = "At 4096x4096 both need the 64-core request"
-    subtitle = (f"Peak memory extrapolated from the measured {measured['grid']} runs, against what "
-                f"a request of 16, 32 or 64 cores gives at {GB_PER_CORE} GB per core.")
-    fig, (ax,) = new_figure(theme, title, subtitle, height=3.5, legend_rows=1.6, left=0.25, right=0.35)
-    values = [("upstream", upstream_gb, theme.upstream, theme.on_upstream),
-              ("fork", fork_gb, theme.fork, theme.on_fork)]
-    for y, (name, gb, color, text_color) in enumerate(values):
-        ax.barh(y, gb, height=0.55, color=color, zorder=2)
-        ax.annotate(f"{name}: about {round(gb, -1):.0f} GB", xy=(0, y), xytext=(6, 0),
-                    textcoords="offset points", va="center", ha="left", fontsize=10, color=text_color)
-    for cores in requests:
-        gb = cores * GB_PER_CORE
-        ax.axvline(gb, color=theme.muted, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
-        ax.annotate(f"{cores} cores\n{gb} GB", xy=(gb, 1), xycoords=("data", "axes fraction"),
-                    xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                    fontsize=9, color=theme.muted)
-    ax.set_yticks([])
+    bars, grid = memory_4096_bars(data)
+
+    def cores(gb):
+        n = smallest_request(gb)
+        return str(n) if n else f"more than {CORE_REQUESTS[-1]}"
+    one, two, single = (cores(bars[k]) for k in ("one engine", "two engines", "single precision"))
+    title = f"At 4096x4096 rate and state fits {one} cores; slip weakening needs {two}"
+    if cores(bars["upstream"]) == two:
+        title += ", as upstream does"
+    if single != two:
+        title += f", or {single} in single precision"
+    subtitle = (f"Peak memory extrapolated from {grid} runs, against what a request of 16, 32 or 64 cores "
+                f"gives at {MIB_PER_CORE} MiB per core. Orange: an option that moves results by about 1e-6.")
+    fig, (ax,) = new_figure(theme, title, subtitle, height=4.9, left=0.8, right=0.8, bottom=0.75)
+    columns = [("upstream", "upstream", theme.upstream),
+               ("two engines", "fork, two\nengines (slip\nweakening)", theme.fork),
+               ("one engine", "fork, one\nengine (rate\nand state)", theme.fork),
+               ("single precision", "fork, single-\nprecision\noption", theme.series[1])]
+    limits = [request_gb(c) for c in CORE_REQUESTS]
+    top = limits[-1] * 1.1
+    for x, (key, _, color) in enumerate(columns):
+        ax.bar(x, bars[key], width=0.62, color=color, zorder=2)
+    for cores_, gb in zip(CORE_REQUESTS, limits):
+        ax.axhline(gb, color=theme.muted, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
+        ax.annotate(f"{cores_} cores\n{gb:.0f} GB", xy=(1, gb), xycoords=("axes fraction", "data"),
+                    xytext=(5, 0), textcoords="offset points", ha="left", va="center",
+                    fontsize=9, color=theme.muted, linespacing=1.1)
+    ax.set_xlim(-0.55, len(columns) - 0.45)
+    ax.set_ylim(0, top)
+    # A value sits above its bar unless a request line runs through that place;
+    # then it goes inside the top of the bar
+    fig.canvas.draw()
+    to_display = ax.transData.transform
+    for x, (key, _, color) in enumerate(columns):
+        gb = bars[key]
+        label = ax.annotate(f"{gb:.0f} GB", xy=(x, gb), xytext=(0, 3),
+                            textcoords="offset points", ha="center", va="bottom", fontsize=9.5,
+                            color=theme.ink, zorder=3)
+        box = label.get_window_extent(fig.canvas.get_renderer())
+        if any(box.y0 - 2 <= to_display((0, g))[1] <= box.y1 + 2 for g in limits):
+            label.set_position((0, -4))
+            label.set_va("top")
+            label.set_color(text_on(theme, color))
+    ax.set_xticks(range(len(columns)))
+    ax.set_xticklabels([text for _, text, _ in columns], color=theme.ink, fontsize=9.5, linespacing=1.15)
+    ax.tick_params(axis="x", length=0)
+    ax.set_yticks([0, 100, 200, 300, 400, 500])
+    ax.set_ylabel("Peak memory at 4096x4096 (GB)")
+    ax.grid(False)
+    return fig
+
+
+def fig_speedup_all_cases(data, theme):
+    rows = [r for r in data["final-run"] if r["tier"] == "standard"]
+    groups = [("Production 3D", PRODUCTION_3D), ("Other 3D", OTHER_3D), ("2D", CASES_2D)]
+    lo, hi = min(map(speedup, rows)), max(map(speedup, rows))
+    if lo > 1:
+        title = f"Every case runs faster than upstream at every thread count, {fmt_speedup(lo)}x to {fmt_speedup(hi)}x"
+    else:
+        title = f"Speedup over upstream of every case, {fmt_speedup(lo)}x to {fmt_speedup(hi)}x"
+    rows_2d = [r for r in rows if r["dim"] == "2D"]
+    rows_3d = [r for r in rows if r["dim"] == "3D"]
+    subtitle = (f"Whole run, standard tier, {run_info(data)['machine']}. Below 10x: "
+                f"{len(below_target(rows_3d))} of {len(rows_3d)} 3D rows, "
+                f"{len(below_target(rows_2d))} of {len(rows_2d)} 2D rows.")
+    lines = []  # (label, case or None for a heading)
+    for heading, cases in groups:
+        lines.append((heading, None))
+        lines += [(case, case) for case in cases if rows_of(rows, case=case)]
+    fig, (ax,) = new_figure(theme, title, subtitle, height=2.2 + 0.25 * len(lines), legend_rows=1,
+                            left=2.2, right=0.3)
+    counts = THREAD_COUNTS
+    for y, (_, case) in enumerate(lines):
+        if case is None:
+            continue
+        case_rows = sorted(rows_of(rows, case=case), key=lambda r: r["threads"])
+        values = [speedup(r) for r in case_rows]
+        ax.plot([min(values), max(values)], [y, y], color=theme.grid, linewidth=2.5, zorder=1,
+                solid_capstyle="round")
+        for r in case_rows:
+            i = counts.index(r["threads"])
+            ax.plot([speedup(r)], [y], marker=MARKERS[i], markersize=6.5, linestyle="none",
+                    color=theme.threads[i], markeredgecolor=theme.surface, markeredgewidth=1.0, zorder=2 + i)
+    ax.axvline(SPEEDUP_TARGET, color=theme.muted, linewidth=1.2, linestyle=(0, (5, 3)), zorder=0)
+    ax.annotate("10x", xy=(SPEEDUP_TARGET, 1), xycoords=("data", "axes fraction"), xytext=(0, 2),
+                textcoords="offset points", ha="center", va="bottom", fontsize=9, color=theme.muted)
+    ax.set_yticks(range(len(lines)))
+    ax.set_yticklabels([label for label, _ in lines], fontsize=9.5)
+    for tick, (_, case) in zip(ax.get_yticklabels(), lines):
+        tick.set_color(theme.ink if case else theme.muted)
+        if case is None:
+            tick.set_fontweight("bold")
+    ax.tick_params(axis="y", length=0)
+    ax.set_ylim(len(lines) - 0.5, -0.7)
     ax.spines["left"].set_visible(False)
-    ax.set_xlim(0, requests[-1] * GB_PER_CORE * 1.12)
-    ax.set_ylim(1.5, -0.95)
-    ax.set_xlabel("Peak memory at 4096x4096 (GB, extrapolated)")
+    left, right = 5 * math.floor(lo / 5 - 0.05), 5 * math.ceil(hi / 5 + 0.05)  # a dot plot needs no zero
+    ax.set_xlim(left, right)
+    ax.xaxis.set_major_locator(FixedLocator(range(left, right + 1, 5)))
+    ax.set_xticklabels([f"{v}x" for v in range(left, right + 1, 5)])
+    ax.xaxis.grid(True, color=theme.grid, linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.set_xlabel("Speedup over upstream")
+    handles = [Line2D([], [], linestyle="none", marker=MARKERS[i], markersize=6.5, color=theme.threads[i],
+                      markeredgecolor=theme.surface, label=label)
+               for i, label in enumerate(["1 thread", "2", "4", "8", "16 threads"])]
+    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.1 / WIDTH, fig.legend_top), ncol=5,
+               handlelength=0.8, columnspacing=0.9, handletextpad=0.3, borderaxespad=0, borderpad=0)
     return fig
 
 
@@ -672,7 +861,8 @@ def fig_single_precision_history(data, theme):
         ax.plot([r["step"] for r in series], [r["max_rel"] for r in series], color=color, linewidth=2,
                 marker=marker, markersize=6, markeredgecolor=theme.surface, markeredgewidth=1.2,
                 solid_capstyle="round", zorder=3, label=f"{case}, {series[0]['grid']}")
-    for value, style in ((FIELD_TOLERANCE, (0, (5, 3))), (UPSTREAM_DIFFERENCE, (0, (1, 2)))):
+    upstream_difference = run_info(data)["largest_difference"]  # of the default build, every case
+    for value, style in ((FIELD_TOLERANCE, (0, (5, 3))), (upstream_difference, (0, (1, 2)))):
         ax.axhline(value, color=theme.muted, linewidth=1.2, linestyle=style, zorder=1)
     ax.set_xscale("log")
     ax.set_yscale("log")
@@ -687,8 +877,8 @@ def fig_single_precision_history(data, theme):
     return fig
 
 
-# The two figures of docs/further-improvements.md draw estimates from desk
-# studies, not measurements; their data files say so in their first lines.
+# The two figures of the further-work page draw estimates from desk studies,
+# not measurements; their data files say so in their first lines.
 EFFORT_GROUPS = {"hours": "Hours", "days": "Days", "weeks": "Weeks", "months": "One to five months"}
 SPEEDUP_TICKS = [1, 1.5, 2, 3, 10, 50]
 COMPRESSED_SPEEDUP = 5  # above this the axis is a narrow strip, so the range is also written out
@@ -701,10 +891,11 @@ def time_saved(speedup_factor):
 
 def fig_improvements_effort(data, theme):
     rows = data["further-improvements"]
-    title = ("Among exact code changes, one engine gains most (rate and state); "
-             "larger factors take months and other hardware")
-    subtitle = ("Speedup of a 4096x4096 production run, grouped by the effort of one person without AI. "
-                "Bar: the range; marker: its middle. Estimates, except one engine (16 cores).")
+    exact_code = [r for r in rows if r["kind"] == "code" and r["exact"] == "yes" and r["effort"] != "months"]
+    title = (f"The exact code changes left give at most {fmt_factor(max(r['speed_hi'] for r in exact_code))}x "
+             "each; larger factors need months of work, other hardware or changed results")
+    subtitle = ("Speedup of a 4096x4096 production run over the fork, grouped by the effort of one person "
+                "without AI. Bar: the range; marker: its middle. Estimates, not measurements.")
     # One line per idea, under a heading line per effort group, sorted by the middle of the range
     lines = []  # (label, row or None for a heading)
     for group, heading in EFFORT_GROUPS.items():
@@ -760,55 +951,73 @@ def fig_improvements_effort(data, theme):
 
 def fig_memory_options_4096(data, theme):
     rows = data["memory-options-4096"]
-    requests = [16, 32, 64]
-    limit_gb = {cores: cores * MIB_PER_CORE * 1024**2 / 1e9 for cores in requests}  # the data are decimal GB
-    smallest = limit_gb[requests[0]]
-    closest_exact = min(r["gb_hi"] for r in rows if r["exact"] == "yes")
-    if closest_exact <= 0.9 * smallest:
-        sixteen = "exact changes reach 16 cores too"
-    elif closest_exact <= smallest:
-        sixteen = "exact changes only reach the edge of 16 cores"
+    projected, _ = memory_4096_bars(data)
+    for r in rows:  # the rows built today repeat the projection of memory-4096
+        if r["projected"]:
+            r["gb_lo"] = r["gb_hi"] = projected[r["projected"]]
+    limit_gb = {cores: request_gb(cores) for cores in CORE_REQUESTS}
+
+    def cores(gb):
+        n = smallest_request(gb)
+        return f"{n} cores" if n else f"more than {CORE_REQUESTS[-1]} cores"
+    by_label = {r["label"]: r for r in rows}
+    title = (f"Rate and state fits {cores(by_label['one engine']['gb_hi'])} today, "
+             f"{cores(by_label['one engine + single precision']['gb_hi'])} with single precision")
+    exact_ideas = [r for r in rows if r["group"] == "idea" and r["exact"] == "yes"]
+    if not exact_ideas:
+        title += "; every idea not built changes the results"
     else:
-        sixteen = "16 cores need an approximation"
-    title = f"With one engine rate and state fits the 32-core request; {sixteen}"
-    subtitle = (f"Estimated peak memory at 4096x4096 (today, single precision and one engine projected from measured runs), "
+        closest = min(r["gb_hi"] for r in exact_ideas)
+        title += f"; the exact ideas not built need {cores(closest)}"
+    subtitle = ("Estimated peak memory at 4096x4096 (the builds of today projected from measured runs), "
                 f"against what 16, 32 or 64 cores give at {MIB_PER_CORE} MiB per core.")
-    fig, (ax,) = new_figure(theme, title, subtitle, height=5.9, legend_rows=2.4, left=2.2, right=0.2)
-    for y, row in enumerate(rows):
-        color = (theme.upstream if row["label"] == "today"
-                 else theme.fork if row["exact"] == "yes" else theme.series[1])
+    headings = {"built": "Built", "idea": "Not built"}
+    lines = []  # (label, row or None for a heading)
+    for group, heading in headings.items():
+        lines.append((heading, None))
+        lines += [(wrap(r["label"], 9.5, width_in=1.45) + (f"\n({r['law']} only)" if r["law"] else ""), r)
+                  for r in rows if r["group"] == group]
+    fig, (ax,) = new_figure(theme, title, subtitle, height=2.6 + 0.42 * len(lines), legend_rows=2.4,
+                            left=1.6, right=0.95)
+    for y, (_, row) in enumerate(lines):
+        if row is None:
+            continue
+        color = theme.fork if row["exact"] == "yes" else theme.series[1]
         middle = (row["gb_lo"] + row["gb_hi"]) / 2
         ax.barh(y, middle, height=0.6, color=color, zorder=2)
         if row["gb_hi"] - row["gb_lo"] > 10:
             ax.plot([row["gb_lo"], row["gb_hi"]], [y, y], color=theme.ink, linewidth=1.2, zorder=3)
-        if row["gb_hi"] > row["gb_lo"]:
-            text = f"{row['gb_lo']:.0f} to {row['gb_hi']:.0f} GB"
+        if round(row["gb_hi"]) > round(row["gb_lo"]):
+            text = f"{row['gb_lo']:.0f}-{row['gb_hi']:.0f} GB"
         else:
-            text = f"about {middle:.0f} GB"
-        ax.annotate(text, xy=(row["gb_hi"], y), xytext=(4, 0), textcoords="offset points",
-                    va="center", ha="left", fontsize=9, color=theme.ink, zorder=4,
-                    bbox=dict(boxstyle="square,pad=0.15", facecolor=theme.surface, edgecolor="none"))
-    for cores in requests:
+            text = f"{middle:.0f} GB"
+        # The values stand in a column right of the plot, where no request line runs
+        ax.annotate(text, xy=(1, y), xycoords=("axes fraction", "data"), xytext=(4, 0),
+                    textcoords="offset points", va="center", ha="left", fontsize=9, color=theme.ink)
+    for cores in CORE_REQUESTS:
         gb = limit_gb[cores]
         ax.axvline(gb, color=theme.muted, linewidth=1.2, linestyle=(0, (5, 3)), zorder=1)
         ax.annotate(f"{cores} cores\n{gb:.0f} GB", xy=(gb, 1), xycoords=("data", "axes fraction"),
                     xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
                     fontsize=9, color=theme.muted)
-    ax.set_yticks(range(len(rows)))
-    ax.set_yticklabels([r["label"] + (f"\n({r['law']} only)" if r["law"] else "") for r in rows],
-                       color=theme.ink, fontsize=9.5)
+    ax.set_yticks(range(len(lines)))
+    ax.set_yticklabels([label for label, _ in lines], fontsize=9.5)
+    for tick, (_, row) in zip(ax.get_yticklabels(), lines):
+        tick.set_color(theme.ink if row else theme.muted)
+        if row is None:
+            tick.set_fontweight("bold")
     ax.tick_params(axis="y", length=0)
-    ax.set_ylim(len(rows) - 0.5, -0.5)
+    ax.set_ylim(len(lines) - 0.5, -0.5)
     ax.spines["left"].set_visible(False)
-    ax.set_xlim(0, limit_gb[requests[-1]] * 1.04)
+    ax.set_xlim(0, limit_gb[CORE_REQUESTS[-1]] * 1.04)
     ax.set_xlabel("Peak memory (GB, estimated)")
-    add_legend(fig, [swatch("today", theme.upstream), swatch("same results", theme.fork),
-                     swatch("results change", theme.series[1])], ncol=3)
+    add_legend(fig, [swatch("same results", theme.fork), swatch("results change", theme.series[1])], ncol=2)
     return fig
 
 
 FIGURES = {
     "speedup-production-3d": fig_speedup_production_3d,
+    "speedup-all-cases": fig_speedup_all_cases,
     "speedup-other-3d": fig_speedup_other_3d,
     "speedup-2d": fig_speedup_2d,
     "wall-time-1024": fig_wall_time_largest,
@@ -824,6 +1033,90 @@ FIGURES = {
     "memory-options-4096": fig_memory_options_4096,
     "single-precision-history": fig_single_precision_history,
 }
+
+
+# ------------------------------------------------------------- diagrams ----
+
+# The diagrams of docs/diagrams/ are drawn by hand. Two of them show measured
+# numbers in elements that carry an id; these functions return the new text of
+# each such element, and write_diagram puts it in. Change the drawing by hand,
+# never these numbers.
+DIAGRAMS_DIR = HERE.parent / "diagrams"
+GAINS_CASE = "mode2_slip_weakening_3d"  # the case of gains-multiply.svg, standard tier, 1 and 16 threads
+TIME_STEP_CASE = "asperity_3d"  # the case of the wall times per step in time-step.svg, standard tier
+
+
+def diagram_gains_multiply(data):
+    rows = {r["threads"]: r for r in rows_of(data["final-run"], case=GAINS_CASE, tier="standard")}
+    one, sixteen = rows[1], rows[16]
+    speedup_1, speedup_16 = speedup(one), speedup(sixteen)
+    upstream_scaling = one["upstream_s"] / sixteen["upstream_s"]
+    fork_scaling = one["fork_s"] / sixteen["fork_s"]
+    a, b, c, d = (fmt_factor(x) for x in (speedup_1, upstream_scaling, fork_scaling, speedup_16))
+    return {
+        "gains-multiply-desc": (f"On one thread the fork is {a} times faster than upstream; upstream gets "
+                                f"{b} times faster from 16 threads and the fork {c} times, so at 16 threads "
+                                f"the fork is {d} times faster."),
+        "gains-multiply-speedup-1": f"{a}x FASTER",
+        "gains-multiply-upstream-scaling": f"{b}x FASTER",
+        "gains-multiply-fork-scaling": f"{c}x FASTER",
+        "gains-multiply-speedup-16": f"{d}x FASTER",
+        "gains-multiply-product": f"{a} x {c} / {b} = {d}",
+        "gains-multiply-upstream-1": fmt_seconds(one["upstream_s"]),
+        "gains-multiply-fork-1": fmt_seconds(one["fork_s"]),
+        "gains-multiply-upstream-16": fmt_seconds(sixteen["upstream_s"]),
+        "gains-multiply-fork-16": fmt_seconds(sixteen["fork_s"]),
+        "gains-multiply-source": (f"Whole run, {GAINS_CASE} at {one['grid']}, {one['steps']} steps, "
+                                  f"benchmark run of {run_info(data)['date']}."),
+    }
+
+
+def diagram_time_step(data):
+    rows = {r["threads"]: r for r in rows_of(data["final-run"], case=TIME_STEP_CASE, tier="standard")}
+    one, sixteen = rows[1], rows[16]
+
+    def per_step(seconds, steps):
+        ms = 1000 * seconds / steps
+        return f"{ms:.1f} ms" if ms >= 2 else f"{ms:.2f} ms"
+    info = run_info(data)
+    return {
+        "time-step-commit": f"MAIN AT {info['commit']}".upper(),
+        "time-step-upstream-1": per_step(one["upstream_s"], one["steps"]),
+        "time-step-upstream-16": per_step(sixteen["upstream_s"], sixteen["steps"]),
+        "time-step-fork-1": per_step(one["fork_s"], one["steps"]),
+        "time-step-fork-16": per_step(sixteen["fork_s"], sixteen["steps"]),
+        "time-step-case": f"{TIME_STEP_CASE} {one['grid']},",
+        "time-step-source": (f"Wall time per step: whole runs of {TIME_STEP_CASE} ({one['steps']} steps), benchmark "
+                             f"run of {info['date']}. Shares of a 1-thread run: perf profile of upstream (300 steps)."),
+    }
+
+
+DIAGRAMS = {
+    "gains-multiply": diagram_gains_multiply,
+    "time-step": diagram_time_step,
+}
+
+
+def write_diagram(texts, path):
+    """Put each text into the element of the SVG with that id.
+
+    A label on a background (an element with the id plus "-bg") gets a
+    background as wide as the new text, centred where the old one was.
+    """
+    svg = path.read_text()
+    for ident, text in texts.items():
+        pattern = re.compile(rf'(<(text|desc)\b[^>]*\bid="{re.escape(ident)}"[^>]*>)[^<]*(</\2>)')
+        svg, n = pattern.subn(lambda m: m.group(1) + escape(text, quote=False) + m.group(3), svg)
+        if n != 1:
+            sys.exit(f"{path.name}: {n} elements with the id {ident}")
+        background = re.search(rf'<rect id="{re.escape(ident)}-bg" x="([0-9.]+)" y="[0-9.]+" width="([0-9.]+)"', svg)
+        if background:
+            centre = float(background.group(1)) + float(background.group(2)) / 2
+            width = 5.6 * len(text) + 8  # 8 px monospace with its letter spacing, and a margin
+            new = background.group(0).replace(f'x="{background.group(1)}"', f'x="{centre - width / 2:.1f}"')
+            new = new.replace(f'width="{background.group(2)}"', f'width="{width:.1f}"')
+            svg = svg.replace(background.group(0), new)
+    path.write_text(svg)
 
 
 # --------------------------------------------------------------- output ----
@@ -866,13 +1159,18 @@ def write_svg(fig, path):
 def main(selection):
     data = {p.stem: read_csv(p.stem) for p in DATA.glob("*.csv")}
     names = [n for n in FIGURES if not selection or any(s in n for s in selection)]
-    if not names:
-        sys.exit(f"no figure matches {selection}; figures: {', '.join(FIGURES)}")
+    diagrams = [n for n in DIAGRAMS if not selection or any(s in n for s in selection)]
+    if not names and not diagrams:
+        sys.exit(f"nothing matches {selection}; figures: {', '.join(FIGURES)}; diagrams: {', '.join(DIAGRAMS)}")
     for name in names:
         for theme in THEMES:
             path = HERE / f"{name}-{theme.name}.svg"
             write_svg(FIGURES[name](data, theme), path)
             print(path.relative_to(HERE.parent.parent))
+    for name in diagrams:
+        path = DIAGRAMS_DIR / f"{name}.svg"
+        write_diagram(DIAGRAMS[name](data), path)
+        print(path.relative_to(HERE.parent.parent))
 
 
 if __name__ == "__main__":
