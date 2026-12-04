@@ -1,59 +1,36 @@
-# Result figures
+# Figures
 
-The figures of the result pages, the data they are drawn from and the script that draws them. Each figure exists twice, `<name>-light.svg` and `<name>-dark.svg`, and the pages show the one that matches the reader's GitHub theme with a `<picture>` element:
-
-```html
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="figures/speedup-2d-dark.svg">
-  <img alt="What the figure shows, in one sentence" src="figures/speedup-2d-light.svg">
-</picture>
-```
+The figures of the documentation, their data in `data/` and the script that draws them. Each figure exists as `<name>-light.svg` and `<name>-dark.svg`; a page shows the one for the reader's theme with `<picture><source media="(prefers-color-scheme: dark)" srcset="figures/<name>-dark.svg"><img alt="..." src="figures/<name>-light.svg"></picture>`. The diagrams in [../diagrams/](../diagrams/) are drawn by hand and have one version on a light background; the script rewrites the measured numbers of two of them.
 
 ## Redrawing
 
-```sh
-python3 -m pip install matplotlib        # a developer tool, not a dependency of the build
-python3 docs/figures/make_figures.py     # every figure
-python3 docs/figures/make_figures.py 2d  # only the figures whose name contains "2d"
-```
+`python3 docs/figures/make_figures.py` draws every figure and rewrites the numbers of `gains-multiply.svg` and `time-step.svg`; a word as argument (`memory`) draws only the names that contain it. It needs matplotlib, a developer tool and not a build dependency. It stops if a text does not fit its figure. Titles that state a count, a range, a trend or a core request are computed from the data; read them again after a change all the same.
 
-The script stops with a message if a title or label would not fit in its figure. Titles that state a count, a lowest value or a range are computed from the data, so they stay true when the data changes; read them again after a change all the same.
-
-To add a case, add its rows to the data file and its name to the case list of the figure that should show it (`PRODUCTION_3D`, `OTHER_3D`, `CASES_2D`, `INTEL_CASES` at the top of the script). To add a figure, write a function that takes the data and a theme and returns a matplotlib figure, and list it in `FIGURES`.
+After a new benchmark run, copy its `final-run.csv` (same columns and tiers as today's) into `data/`, write its commit, date, machine and largest difference from upstream into `data/final-run-info.csv`, and run the script. Replace `data/memory-4096.csv` only if the run measured one engine or single precision against two engines in one session. The other files hold records of other machines or estimates and stay as they are.
 
 ## Figures
 
-| figure | what it shows | data | page |
+| Figure | Page | Data | What it shows (for the alt text) |
 |---|---|---|---|
-| `speedup-production-3d` | speedup against threads for the three production 3D cases | `final-run.csv` | [../README.md](../README.md), [../benchmarks.md](../benchmarks.md) |
-| `wall-time-1024` | wall time, upstream against fork, at 1024x1024 on 16 threads | `final-run.csv` | [../benchmarks.md](../benchmarks.md) |
-| `speedup-grid-size` | speedup of the production 3D cases against grid size, at 16 and 4 threads | `final-run.csv` | [../benchmarks.md](../benchmarks.md) |
-| `speedup-other-3d` | speedup against threads for the other 3D cases, open markers below 10x | `final-run.csv` | [../benchmarks.md](../benchmarks.md) |
-| `speedup-2d` | speedup against threads for the 2D cases, open markers below 10x | `final-run.csv` | [../benchmarks.md](../benchmarks.md) |
-| `memory-ratio` | peak memory of the fork divided by upstream's, every case at its largest grid | `final-run.csv` | [../benchmarks.md](../benchmarks.md) |
-| `memory-4096` | peak memory at 4096x4096, extrapolated from 1024x1024, against the core requests | `final-run.csv` | [../benchmarks.md](../benchmarks.md) |
-| `intel-icelake` | speedup against threads on a 4-core Intel Ice Lake machine | `intel-icelake.csv` | [../benchmarks.md](../benchmarks.md) |
-| `epyc9654-speedup` | wall time, upstream against fork, at 16, 32 and 64 threads on a 96-core server | `epyc9654-speedup.csv` | [../benchmarks.md](../benchmarks.md), [many-threads page](../../benchmarks/results/many-threads-epyc9654.md) |
-| `epyc9654-scaling` | time loop of the fork against threads on the 96-core server | `epyc9654-scaling.csv` | [many-threads page](../../benchmarks/results/many-threads-epyc9654.md) |
-| `epyc9654-huge-pages` | time loop and set-up with the huge-page hint on and off | `epyc9654-huge-pages.csv` | [many-threads page](../../benchmarks/results/many-threads-epyc9654.md) |
-| `speedup-progress` | speedup of nine cases in the three official runs, at 1 and 16 threads | `official-runs.csv` | [../optimisations.md](../optimisations.md), [../process/how-this-was-built.md](../process/how-this-was-built.md) |
-| `improvements-effort` | estimated speedup of each further idea, grouped by effort (estimates, not measurements) | `further-improvements.csv` | [../further-improvements.md](../further-improvements.md) |
-| `memory-options-4096` | estimated peak memory at 4096x4096 with each memory idea, against the core requests (estimates) | `memory-options-4096.csv` | [../further-improvements.md](../further-improvements.md) |
-| `single-precision-history` | difference between the single-precision and the default build against the number of steps, five cases | `single-precision-history.csv` (from field dumps at several steps of one run per case) | [../design/convolution-engine.md](../design/convolution-engine.md#single-precision-history) |
+| `speedup-production-3d` | [README](../../README.md), [overview](../README.md) | `final-run.csv` | Speedup over upstream against threads for the three production 3D cases at 256x256, with the 10x line. |
+| `speedup-all-cases` | [results](../results.md#every-case) | `final-run.csv` | Speedup of every case of the standard tier, one row per case and one dot per thread count, against the 10x line. |
+| `wall-time-1024` | [results](../results.md) | `final-run.csv` | Wall time of upstream and the fork for the three production cases at 1024x1024 on 16 threads. |
+| `speedup-grid-size` | [results](../results.md#larger-grids) | `final-run.csv` | Speedup of the production cases from 256x256 to 1024x1024 at 16 and 4 threads, with 2048x2048 and 4096x4096 marked as not measured. |
+| `memory-4096` | [results](../results.md#memory) | `final-run.csv`, `memory-4096.csv` | Peak memory at 4096x4096 of upstream, the fork with two engines, the fork with one engine (rate and state) and the single-precision option, against the 117, 235 and 470 GB of a 16, 32 or 64-core request. |
+| `speedup-other-3d` | [measurements](../appendix/measurements.md#standard-tier) | `final-run.csv` | Speedup against threads for the five other 3D cases, on the standard grids and on grids with four times the points; open markers below 10x. |
+| `speedup-2d` | [measurements](../appendix/measurements.md#the-2d-cases) | `final-run.csv` | Speedup against threads for the five 2D cases; open markers below 10x. |
+| `memory-ratio` | [measurements](../appendix/measurements.md#memory-and-the-core-requests) | `final-run.csv` | Peak memory of the fork divided by upstream's for every case at its largest grid. |
+| `intel-icelake` | [measurements](../appendix/measurements.md#intel-ice-lake) | `intel-icelake.csv` | Speedup against threads for five 3D cases on a 4-core Intel Ice Lake machine. |
+| `epyc9654-speedup` | [measurements](../appendix/measurements.md#16-to-64-threads), [many threads](../../benchmarks/results/many-threads-epyc9654.md) | `epyc9654-speedup.csv` | Wall time of upstream and the fork for `rough_surface_3d` at 1024x1024 on 16, 32 and 64 threads of a 96-core server. |
+| `epyc9654-scaling` | [many threads](../../benchmarks/results/many-threads-epyc9654.md) | `epyc9654-scaling.csv` | Time loop of the fork against threads on that server, log scale, with perfect scaling from one thread. |
+| `epyc9654-huge-pages` | [many threads](../../benchmarks/results/many-threads-epyc9654.md) | `epyc9654-huge-pages.csv` | Whole run split into time loop and set-up, with the huge-page hint on and off, at 16 and 64 threads. |
+| `single-precision-history` | [design details](../appendix/design-details.md#single-precision-history) | `single-precision-history.csv`, `final-run-info.csv` | Largest difference of the single-precision build from the default build against the steps run, five cases, with the 1e-9 tolerance and the default build's difference from upstream. |
+| `improvements-effort` | [further work](../appendix/further-work.md) | `further-improvements.csv` | Estimated speedup range of each idea not built, grouped by the effort of one person without AI. |
+| `memory-options-4096` | [further work](../appendix/further-work.md) | `memory-options-4096.csv`, and `memory-4096`'s projection | Estimated peak memory at 4096x4096 of the builds of today and of the ideas not built, against the three core requests. |
+| `speedup-progress` | [history](../appendix/history.md) | `official-runs.csv` | Speedup of nine cases in the three official runs of the first phase, at 1 and 16 threads. |
+| `../diagrams/gains-multiply.svg` | [how it got faster](../how-it-got-faster.md) | `final-run.csv` | The speedup on one thread times the fork's gain from 16 threads, divided by upstream's, gives the speedup on 16 threads (`mode2_slip_weakening_3d`, 256x256). |
+| `../diagrams/time-step.svg` | [how it got faster](../how-it-got-faster.md) | `final-run.csv`, `final-run-info.csv` | The four stages of one time step in upstream and in the fork, which run on threads, upstream's share of each, and the wall time per step. |
 
 ## Data
 
-The measured files in `data/` hold medians of the wall time in seconds (and of the time of the last fifth of the steps, `*_tail_s`, for the production cases) and the largest peak RSS in MiB, as `benchmarks/run.py` records them and `benchmarks/compare.py` compares them. Speedups are not stored; the script divides upstream's time by the fork's. The last two files hold estimates, not measurements, and say so in their first lines; lines starting with `#` are comments.
-
-| file | source |
-|---|---|
-| `final-run.csv` | The final official run of `main` at `23fa345` on the benchmark machine (16-core AMD EPYC Milan), all three tiers, against the committed upstream baseline in `benchmarks/results/upstream-*.json`. `group` marks the cases that stand for the maintainers' production runs. |
-| `official-runs.csv` | The three official runs of `main` (`de76b0e`, `1381ccb`, `23fa345`) at 1 and 16 threads on the nine cases all three ran, against the same baseline. |
-| `intel-icelake.csv` | Upstream and the fork timed in one session on a 4-core Intel Ice Lake cloud machine, two repetitions; `fork_commit` gives the build. |
-| `epyc9654-speedup.csv` | Upstream and the fork on one socket of a shared 96-core AMD EPYC 9654 server, `rough_surface_3d` 1024x1024, 600 steps (#28). |
-| `epyc9654-scaling.csv` | The fork alone on that server at 1 to 64 threads, whole run and time loop; `run` is `profiled` for the single run under `perf`. |
-| `epyc9654-huge-pages.csv` | The fork on that server with the huge-page hint on and with transparent huge pages disabled for the process. |
-| `further-improvements.csv` | Estimates of [../further-improvements.md](../further-improvements.md): for each idea the effort group of one person without AI and the speedup at 4096x4096 as a range. |
-| `memory-options-4096.csv` | Estimates of the same page: peak memory at 4096x4096 with each memory idea, accounted from the history lengths; only the first row comes from measured runs. |
-
-The same numbers are in the tables of [../benchmark-tables.md](../benchmark-tables.md) and [../../benchmarks/results/many-threads-epyc9654.md](../../benchmarks/results/many-threads-epyc9654.md), rounded.
+`final-run.csv` holds, per case, tier, grid and thread count, the median wall time in seconds of upstream and of the fork (`*_tail_s`: the last fifth of the steps) and the largest peak RSS in MiB, as `benchmarks/run.py` records them; today it is the run of 2 December 2026 at `23fa345` on a 16-core AMD EPYC Milan machine, against the upstream baseline in `benchmarks/results/upstream-*.json`. `final-run-info.csv` names that run. `memory-4096.csv` holds two pairs of peaks measured in one session each on 3 December: one engine against two engines (`mode2_rate_state_3d`) and the single-precision option against the default build (`mode2_slip_weakening_3d`), both at 1024x1024. `official-runs.csv` holds the three official runs of the first phase. `intel-icelake.csv` and the three `epyc9654-*.csv` files hold the runs on those machines ([many threads](../../benchmarks/results/many-threads-epyc9654.md)). `single-precision-history.csv` holds field dumps of one run per case at several steps. `further-improvements.csv` and `memory-options-4096.csv` hold estimates and say so in their first lines. Lines starting with `#` are comments.

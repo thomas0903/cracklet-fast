@@ -1,24 +1,23 @@
-# Estimates, not measurements: docs/further-improvements.md, from desk studies of 3 December 2026.
+# Estimates, not measurements: the further-work page, from desk studies of 3 December 2026.
 # Speedup over the fork on one node, production runs at 4096x4096, 32 to 64 threads, as a range.
 # effort: the effort group of one person without AI (hours, days, weeks, months).
-# exact: yes if the results stay the same up to roundoff.
-# One engine is measured (#67, rate and state, 1 to 16 threads on 16 cores), the rest estimated.
-label,effort,exact,speed_lo,speed_hi
-thread binding and placement,hours,yes,1.0,1.3
-build for the node,hours,yes,1.0,1.1
-memory on the right socket,days,yes,1.0,1.4
-sweep in shared-row order,days,yes,1.0,1.25
-Newton solver (rate and state),days,yes,1.0,1.2
-two copies outside the engine,days,yes,1.0,1.1
-node with more bandwidth,days,yes,1.25,2.0
-one engine (rate and state),weeks,yes,1.2,1.4
-single precision,weeks,no,1.1,1.4
-cut-off 50,weeks,no,1.3,1.6
-time step 0.33,weeks,no,1.7,2.8
-coarser old history,weeks,no,1.15,1.4
-sums of exponentials,months,no,1.0,2.0
-engine only on GPUs,months,yes,1.2,3.0
-"MPI, modes split",months,yes,1.4,4.4
-"MPI, slabs",months,yes,1.3,13
-"one GPU, up to 2048x2048",months,yes,6,16
-GPUs of one node,months,yes,15,50
+# exact: yes if the results stay the same up to roundoff. kind: setting, code, hardware or approximation.
+# Ideas that are built (one engine for identical materials, the single-precision option) or were closed
+# (the normal history stored only where it is not zero) are no rows here.
+label,effort,kind,exact,speed_lo,speed_hi
+thread binding and placement,hours,setting,yes,1.0,1.3
+build for the node,hours,setting,yes,1.0,1.1
+memory on the right socket,days,code,yes,1.0,1.4
+sweep in shared-row order,days,code,yes,1.0,1.25
+Newton solver (rate and state),days,code,yes,1.0,1.2
+two copies outside the engine,days,code,yes,1.0,1.1
+node with more bandwidth,days,hardware,yes,1.25,2.0
+cut-off 50,weeks,approximation,no,1.3,1.6
+time step 0.33,weeks,approximation,no,1.7,2.8
+coarser old history,weeks,approximation,no,1.15,1.4
+sums of exponentials,months,approximation,no,1.0,2.0
+engine only on GPUs,months,code,yes,1.2,3.0
+"MPI, modes split",months,code,yes,1.4,4.4
+"MPI, slabs",months,code,yes,1.3,13
+"one GPU, up to 2048x2048",months,code,yes,6,16
+GPUs of one node,months,code,yes,15,50
