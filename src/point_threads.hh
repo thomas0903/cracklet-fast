@@ -1,8 +1,8 @@
 /**
  * @file   point_threads.hh
  *
- * @brief  When a loop over the interface points runs on threads (private to
- *         the library, not installed)
+ * @brief  When a loop over the interface points runs on threads, and which
+ *         points each thread takes (private to the library, not installed)
  *
  * @section LICENSE
  *
@@ -27,12 +27,23 @@
 #define __POINT_THREADS__
 /* -------------------------------------------------------------------------- */
 #include "cRacklet_common.hh"
+#include <cstdint>
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
 /* -------------------------------------------------------------------------- */
+/* Each thread gets the same block of points in every loop over the interface
+   points, so that it mostly reads what it wrote itself in the loop before.
+   Each value is computed by one thread with the same operations, so the
+   results do not depend on the number of threads. */
 namespace cRacklet {
 namespace internal {
+
+// Smallest interface on which the point loops of SpectralModel and CohesiveLaw
+// run on threads. They share it so that a step runs all of them on threads or
+// none: a serial loop after a threaded one reads every field from the caches
+// of the other cores.
+constexpr UInt point_loop_min_points = 4096;
 
 // True when a loop over n_points points should open a parallel region: false
 // without OpenMP, on one thread, inside a parallel region (where a new region
@@ -45,6 +56,33 @@ inline bool useThreads(UInt n_points, UInt min_points) {
   (void)min_points;
   return false;
 #endif
+}
+
+// Number of the calling thread in its team, and number of threads of the
+// team (0 and 1 outside of a parallel region)
+inline UInt threadNumber() {
+#if defined(_OPENMP)
+  return omp_get_thread_num();
+#else
+  return 0;
+#endif
+}
+inline UInt teamSize() {
+#if defined(_OPENMP)
+  return omp_get_num_threads();
+#else
+  return 1;
+#endif
+}
+
+// Block [begin, end) of the n_points points of the calling thread: blocks of
+// nearly equal size in thread order inside a parallel region, all the points
+// outside of one
+inline void pointBlockOfThisThread(UInt n_points, UInt & begin, UInt & end) {
+  const std::uint64_t nb_threads = teamSize();
+  const std::uint64_t thread = threadNumber();
+  begin = n_points * thread / nb_threads;
+  end = n_points * (thread + 1) / nb_threads;
 }
 
 } // namespace internal
