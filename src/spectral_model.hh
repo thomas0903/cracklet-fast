@@ -369,9 +369,9 @@ private:
   // Velocities
   std::vector<CrackProfile> velocities;
   // Displacement jumps along the interface
-  InterfaceFields *displ_jump;
+  InterfaceFields *displ_jump = NULL;
   // Velocity jumps along the interface
-  InterfaceFields *veloc_jump;
+  InterfaceFields *veloc_jump = NULL;
   // Stresses
   std::vector<CrackProfile> stresses;
   // Loads
@@ -383,13 +383,13 @@ private:
   // Uniform loading condition per dimension applied along the interface
   std::vector<Real> uniform_loading;
   // Objects managing convolution integrals for top and bottom half-space
-  SpectralConvolutionManager *convo_manager_top;
-  SpectralConvolutionManager *convo_manager_bot;
+  SpectralConvolutionManager *convo_manager_top = NULL;
+  SpectralConvolutionManager *convo_manager_bot = NULL;
   // Arrays allocated to store result of convolution integrals
-  Real *h11u1, *h22u2, *h33u3, *h12u1, *h12u2, *h12u3, *h13u3, *h11u3, *h33u1;
+  Real *h11u1 = NULL, *h22u2, *h33u3, *h12u1, *h12u2, *h12u3, *h13u3, *h11u3, *h33u1;
   // Arrays allocated to store Fourier decomposition of the current
   // displacements field
-  Real *U_top, *U_bot, *F_k;
+  Real *U_top = NULL, *U_bot = NULL, *F_k = NULL;
   // Number of convolution kernel per domain used by the model
   UInt nb_kernels;
   // Plan for the Fastest Fourier Transform in the West

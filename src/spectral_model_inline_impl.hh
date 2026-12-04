@@ -305,11 +305,7 @@ inline void SpectralModel::computeConvolutions<2>(Real * F_it, UInt side) {
 /* -------------------------------------------------------------------------- */
 inline SpectralModel::~SpectralModel(){
 
-  for (UInt side = 0; side < 2; ++side) {
-    displacements[side].finalizeFFT();
-    stresses[side].finalizeFFT();
-  }
-
+  // (the profiles finalize their FFTs when they are destroyed)
   this->data_finalize();
   
   delete displ_jump;
