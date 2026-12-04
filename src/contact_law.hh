@@ -59,6 +59,9 @@ public:
   /* ------------------------------------------------------------------------ */
 public:
   /// Compute the frictionnal strength with the normal compressive stress
+  /// A contact law of a user type is called on one thread, point after point
+  /// as in CohesiveLaw::computeVelocities. The built-in laws read only point i
+  /// and may be called from several threads.
   virtual void computeFricStrength(Real & norm_comp_stress, Real & strength, UInt i, UInt it) = 0;
   /// Method used in restart framework in case of history dependant contact law
   /// pausing=true->generate restart files | pausing=false->restart simulation from existing files

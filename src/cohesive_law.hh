@@ -119,9 +119,21 @@ protected:
   virtual void updateCohesiveLaw();
   /** Compute velocities */
   virtual void computeVelocities();
-  /** Velocities of the points [begin, end) in one pass, with the per-point
-      methods of Law inlined: *this must be a Law */
+  /** Update the strength of the points [begin, end) from the cohesive law */
+  virtual void updateStrengthOfPoints(UInt begin, UInt end,
+				      const CrackProfile * nor_opening,
+				      const CrackProfile * shr_opening);
+  /** Compute the velocities of the points [begin, end) */
+  virtual void computeVelocitiesOfPoints(UInt begin, UInt end);
+  /** Loop of computeVelocitiesOfPoints, with the per-point methods of Law
+      inlined: *this must be a Law */
   template <class Law> void velocityLoop(UInt begin, UInt end);
+  /** May strength and velocity be updated block by block on threads? True
+      when the law, its formulation and its contact law, if any, are built-in
+      types, which update every point from its own data */
+  bool canUpdatePointsConcurrently() const;
+  /** Smallest number of points on which the law runs on threads */
+  virtual UInt pointLoopThreshold() const;
   /** May the velocities be computed in one pass over the points? True for no
       contact law or a built-in one (CoulombLaw, RegularizedCoulombLaw) */
   bool hasBuiltInContactLaw() const;

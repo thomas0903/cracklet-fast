@@ -32,6 +32,7 @@
 /* -------------------------------------------------------------------------- */
 #include "cohesive_law.hh"
 #include "cohesive_law_viscoelastic.hh"
+#include "point_threads.hh"
 #include "coulomb_law.hh"
 #include "regularized_coulomb_law.hh"
 #include <fstream>
@@ -148,9 +149,53 @@ void CohesiveLaw::restart(bool pausing, UInt nele_2d) {
 }
 
 /* -------------------------------------------------------------------------- */
+// updateInterfaceConditions answers two questions.
+//
+// May strength and velocity be updated block by block on threads? Yes when
+// canUpdatePointsConcurrently() is true and the interface has at least
+// pointLoopThreshold() points: each thread then runs updateStrengthOfPoints
+// and computeVelocitiesOfPoints on its block. This code reads and writes only
+// the fields of its own point (and the per-point history of the contact law),
+// so the order of the points does not matter. canUpdatePointsConcurrently()
+// compares exact types: a new built-in law, formulation or contact law must be
+// added to its list, or the laws that use it run on one thread. A point that
+// fails calls cRacklet::error, which ends the process and does not throw past
+// the parallel region.
+//
+// Otherwise updateCohesiveLaw and computeVelocities run on the calling thread,
+// as they always do for a law, formulation or contact law of a user type (a
+// derived class included). computeVelocities then asks the second question:
+// may the velocities be computed in one pass over the points
+// (hasBuiltInContactLaw())? With a contact law of a user type it makes two
+// passes, so that the contact law sees every point after the first one.
 void CohesiveLaw::updateInterfaceConditions() {
-  updateCohesiveLaw();
-  computeVelocities();
+
+  UInt n_points = n_ele[0]*n_ele[1];
+
+  if (!canUpdatePointsConcurrently() ||
+      !cRacklet::internal::useThreads(n_points, pointLoopThreshold())) {
+    updateCohesiveLaw();
+    computeVelocities();
+    return;
+  }
+
+  CrackProfile * nor_opening = datas[_normal_displacement_jumps];
+  CrackProfile * shr_opening = datas[_shear_displacement_jumps];
+
+#if defined (_OPENMP)
+#pragma omp parallel
+#endif
+  {
+    UInt begin, end;
+    cRacklet::internal::pointBlockOfThisThread(n_points, begin, end);
+    updateStrengthOfPoints(begin, end, nor_opening, shr_opening);
+    computeVelocitiesOfPoints(begin, end);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+UInt CohesiveLaw::pointLoopThreshold() const {
+  return cRacklet::internal::point_loop_min_points;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -161,6 +206,24 @@ bool CohesiveLaw::hasBuiltInContactLaw() const {
   const ContactLaw & law = *contact_law;
   return (typeid(law) == typeid(CoulombLaw) ||
 	  typeid(law) == typeid(RegularizedCoulombLaw));
+}
+
+/* -------------------------------------------------------------------------- */
+bool CohesiveLaw::canUpdatePointsConcurrently() const {
+
+  // The viscoelastic formulation is always a built-in one: it can only be set
+  // by the init*Formulation methods
+  if (typeid(*this) == typeid(CohesiveLawViscoelastic))
+    return hasBuiltInContactLaw();
+  if (typeid(*this) != typeid(CohesiveLaw) || formulation == nullptr)
+    return false;
+  const CohesiveFormulation & form = *formulation;
+  bool built_in_formulation = (typeid(form) == typeid(RegularCohesiveFormulation) ||
+			       typeid(form) == typeid(RestrengtheningCohesiveFormulation) ||
+			       typeid(form) == typeid(DualCohesiveFormulation) ||
+			       typeid(form) == typeid(MultiCohesiveFormulation) ||
+			       typeid(form) == typeid(ExponentialCohesiveFormulation));
+  return built_in_formulation && hasBuiltInContactLaw();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -190,25 +253,7 @@ void CohesiveLaw::updateCohesiveLaw() {
   CrackProfile * shr_opening = datas[_shear_displacement_jumps];
   CrackProfile * nor_opening = datas[_normal_displacement_jumps];
   
-  UInt n_ele = max_nor_strength.size();
-  
-  for (UInt i = 0; i < n_ele; ++i) {
-    
-    if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
-      
-      nor_strength[i] = max_nor_strength[i];
-      shr_strength[i] = max_shr_strength[i];
-    }
-    
-    else {
-      formulation->updateStrengthAndIdCrack(nor_strength[i], shr_strength[i],
-					    (*nor_opening)[i], (*shr_opening)[i],
-					    ind_crack[i],
-					    crit_nor_opening[i], crit_shr_opening[i], 
-					    max_nor_strength[i], max_shr_strength[i], 
-					    res_nor_strength[i], res_shr_strength[i]);
-    }
-  }
+  updateStrengthOfPoints(0, max_nor_strength.size(), nor_opening, shr_opening);
   
   
   /*
@@ -257,6 +302,30 @@ void CohesiveLaw::updateCohesiveLaw() {
 }
 
 /* -------------------------------------------------------------------------- */
+void CohesiveLaw::updateStrengthOfPoints(UInt begin, UInt end,
+					 const CrackProfile * nor_opening,
+					 const CrackProfile * shr_opening) {
+
+  for (UInt i = begin; i < end; ++i) {
+
+    if (((*nor_opening)[i]==0)&&((*shr_opening)[i]==0)&&(ind_crack[i]!=2)){
+
+      nor_strength[i] = max_nor_strength[i];
+      shr_strength[i] = max_shr_strength[i];
+    }
+
+    else {
+      formulation->updateStrengthAndIdCrack(nor_strength[i], shr_strength[i],
+					    (*nor_opening)[i], (*shr_opening)[i],
+					    ind_crack[i],
+					    crit_nor_opening[i], crit_shr_opening[i],
+					    max_nor_strength[i], max_shr_strength[i],
+					    res_nor_strength[i], res_shr_strength[i]);
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 void CohesiveLaw::computeVelocities(){
 
   // One pass without a contact law or with a built-in one: a point needs only
@@ -300,6 +369,10 @@ void CohesiveLaw::computeVelocities(){
   }
 }
 
+/* -------------------------------------------------------------------------- */
+void CohesiveLaw::computeVelocitiesOfPoints(UInt begin, UInt end){
+  velocityLoop<CohesiveLaw>(begin, end);
+}
 
 /* -------------------------------------------------------------------------- */
 template <class Law>

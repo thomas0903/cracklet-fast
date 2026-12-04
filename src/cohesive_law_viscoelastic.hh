@@ -71,6 +71,15 @@ protected:
   void updateCohesiveLaw() override;
   /** Compute velocities */
   void computeVelocities() override;
+  /** Update the strength of the points [begin, end) */
+  void updateStrengthOfPoints(UInt begin, UInt end,
+                              const CrackProfile * nor_opening,
+                              const CrackProfile * shr_opening) override;
+  /** Compute the velocities of the points [begin, end) */
+  void computeVelocitiesOfPoints(UInt begin, UInt end) override;
+  /** A point of this law costs much more than a point of CohesiveLaw (Newton
+      iterations), so threads pay off on smaller interfaces */
+  UInt pointLoopThreshold() const override;
   /** Compute normal velocities in case of relative slip */
   inline void computeIndepNormalVelocities(UInt ix, UInt iz);
   /** Compute shear velocities with a given shear strength */
