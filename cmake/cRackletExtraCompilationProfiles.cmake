@@ -33,6 +33,11 @@ string(STRIP "${CMAKE_CXX_FLAGS_RELEASE_INIT}" _cracklet_default_release_flags)
 if(_cracklet_given_release_flags STREQUAL _cracklet_default_release_flags)
   set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -DAKANTU_NDEBUG")
 endif()
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  # cRacklet never reads errno. Without this flag, sqrt, exp and pow keep a
+  # side effect that blocks inlining and vectorisation; no result changes.
+  string(APPEND CMAKE_CXX_FLAGS_RELEASE " -fno-math-errno")
+endif()
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
   string(APPEND CMAKE_CXX_FLAGS_DEBUG " -ggdb3")
   string(APPEND CMAKE_CXX_FLAGS_RELWITHDEBINFO " -ggdb3")
