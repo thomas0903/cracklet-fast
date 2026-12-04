@@ -6,7 +6,7 @@ Gains are estimates from the code's bytes and operations and public hardware fig
 
 ## Done since
 
-Two ideas of the first list are built. One engine for identical materials serves both sides while the bottom moves as the mirror image of the top; rate-and-state runs keep it throughout and measured about 0.54 of the memory and 0.72 to 0.89 of the time per 3D step on 16 cores, bit for bit, so a 4096x4096 run fits a 32-core request (slip weakening only with a zero normal load, [question 8](upstream-bugs-and-questions.md#8-the-small-load-component-from-cosm_pi2)). The opt-in single-precision history measured about 0.58 of the memory, results within about 1e-6, and the same speed at 1 and 4 threads, 10 to 20% faster at 16 ([question 54](upstream-bugs-and-questions.md#54-is-a-single-precision-history-acceptable-for-your-science)).
+Two ideas of the first list are built. One engine for identical materials serves both sides while the bottom moves as the mirror image of the top; rate-and-state runs keep it throughout and measured about 0.54 of the memory and 0.72 to 0.89 of the time per 3D step on 16 cores, bit for bit, so a 4096x4096 run fits a 32-core request (slip weakening only with a zero normal load, [question 8](upstream-bugs-and-questions.md#8-the-small-load-component-from-cosm_pi2)). The opt-in single-precision history measured about 0.58 of the memory, results within about 1e-6 ([question 54](upstream-bugs-and-questions.md#54-is-a-single-precision-history-acceptable-for-your-science)).
 
 ## Overview
 
@@ -41,12 +41,12 @@ A 16, 32 or 64-core request on the maintainers' cluster gives 117, 235 or 470 GB
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../figures/memory-options-4096-dark.svg">
-  <img alt="Estimated peak memory at 4096x4096 against 117, 235 and 470 GB: about 283 GB with two engines, 164 GB in single precision, 152 GB with one engine, 95 to 100 GB with both, 160 GB with a cut-off of 50, 65 to 80 GB with sums of exponentials, and other options between" src="../figures/memory-options-4096-light.svg">
+  <img alt="Estimated peak memory at 4096x4096 against 117, 235 and 470 GB: about 283 GB with two engines, 163 GB in single precision, 153 GB with one engine, 95 to 100 GB with both, 160 GB with a cut-off of 50, 65 to 80 GB with sums of exponentials, and other options between" src="../figures/memory-options-4096-light.svg">
 </picture>
 
 ## Where the time goes
 
-Upstream spends 85% of a one-thread step in the history convolutions (3D asperity case, 256x64). The fork has not been profiled stage by stage since its engine was finished; a profile of the production cases on the cluster node comes before any idea below. {{PROFILE_PRODUCTION}}
+Upstream spends 85% of a one-thread step in the history convolutions (3D asperity case, 256x64). The final state of the fork was not profiled stage by stage; the nearest is a profile of the code before the slimming at 1024x1024 ([measurements](measurements.md#large-and-xlarge-tiers)). A profile of the production cases on the cluster node comes before any idea below.
 
 ## Sweep in the order of shared kernel rows
 

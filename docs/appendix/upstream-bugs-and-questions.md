@@ -8,11 +8,11 @@ Most important first:
 
 1. Should a load along one axis put exactly nothing on the others? `cos(M_PI/2)` is not zero, so every load at 90 degrees has a tiny normal part. With an exactly zero normal load, homogeneous slip-weakening runs would keep one convolution engine, as rate-and-state runs do (about half the memory), and the single-precision option would become safe for them. Results move at roundoff level and one reference file changes. [Question 8](#8-the-small-load-component-from-cosm_pi2).
 2. Is the step counter after a restart meant to be one step ahead? A paused and continued run is one step later in time than an uninterrupted one, and with `RegularizedCoulombLaw` its fields differ. [Question 27](#27-the-step-counter-after-a-restart-is-one-ahead).
-3. Are seven significant digits in the stored history acceptable for your science? That is the opt-in single-precision option, which brings any 4096x4096 run under a 32-core request. [Question 54](#54-is-a-single-precision-history-acceptable-for-your-science), with [question 55](#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon) on the contact test it trips over.
+3. Are seven significant digits in the stored history acceptable for your science? That is the opt-in single-precision option, which brings a 4096x4096 run under a 32-core request; for homogeneous slip weakening only with an exactly zero normal load (decision 1). [Question 54](#54-is-a-single-precision-history-acceptable-for-your-science), with [question 55](#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon) on the contact test it trips over.
 4. Do your rate-and-state runs ever treat the two sides differently? If they never do, they keep one engine for the whole run and fit a 32-core request at 4096x4096. [Question 56](#56-do-your-rate-and-state-runs-ever-treat-the-two-sides-differently), with the cheap check of [question 57](#57-does-fftw-on-your-nodes-keep-the-mirror-image).
 5. Would you run the cluster job on one of your nodes? Nothing has been measured on a two-socket node, at 32 or 64 threads on a quiet machine, or at 4096x4096. [Question 6](#6-would-you-run-bench_nodesh-on-one-node).
 
-The other open questions are smaller: keeping OpenMP linked publicly ([10](#10-openmp-reaches-the-library-sources-only)), repairing the K12 kernel files ([51](#51-wrong-samples-in-the-k12-kernel-files)), and those listed under [open questions](#open-questions).
+The other open questions are smaller: whether upstream wants OpenMP linked publicly, as the fork does ([10](#10-openmp-reaches-the-library-sources-only)), repairing the K12 kernel files ([51](#51-wrong-samples-in-the-k12-kernel-files)), and those listed under [open questions](#open-questions).
 
 ## Overview
 
@@ -23,6 +23,8 @@ Fifty-three bugs. Kinds: wrong results or output, results that vary with the thr
 | Not fixed: the fix changes behaviour and needs your decision | 10 | [27](#27-the-step-counter-after-a-restart-is-one-ahead), [28](#28-every-error-ends-the-process), [20](#20-two-models-cannot-exist-at-the-same-time), [24](#24-initpointsdumper-ignores-its-format-argument), [29](#29-the-power-law-viscoelastic-formulation-on-the-viscoelastic-tests-input), [13](#13-onset_of_slidingcc-runs-half-its-steps-and-divides-by-zero-below-100-steps), [14](#14-test_asperity_restart-restarts-from-3d-not-from-2d), [51](#51-wrong-samples-in-the-k12-kernel-files), [52](#52-broken-points-in-contact-slide-without-friction-in-the-viscoelastic-law), [55](#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon) |
 | [Left as they are](#left-as-they-are): small, off the production path | 13 | 22, 32, 33, 39 (half fixed), 41, 42 to 49 |
 | [Fixed in the fork](#fixed-in-the-fork), each in a commit of its own | 30 | 1, 9, 10, 12, 15 to 19, 21, 23, 25, 26, 31, 34a to 34k, 36, 37, 38, 40, 50 |
+
+Of the thirty fixed, 19 are crashes, undefined behaviour or wrong results in the library (1, 19, 21, 23, 26, 31, 34a to 34i, 36, 37, 38, 40; unchecked files counted as wrong results) and 11 are faults of the build, the tests or an example (9, 10, 12, 15 to 18, 25, 34j, 34k, 50). Bug 10 is fixed in the fork; whether upstream wants the fix is question 10.
 
 Questions that are not about a bug: 4, 5, 6, 7, 8, 11, 53, 54, 56, 57. [Answered or closed](#answered): 1, 2, 3, 30 and 35.
 
@@ -63,7 +65,7 @@ The build option `CRACKLET_SINGLE_PRECISION_HISTORY`, off by default, stores the
 
 - Slip, slip rate and stresses differ by 1e-11 to 1e-9 of the field's largest value with rate and state and 1e-8 to 1e-6 with the cohesive laws, against about 1e-12 between the default build and upstream.
 - In homogeneous slip weakening, broken points can read crack state 3 (in contact) instead of 2 (open), because of the contact test of bug 55. Everything that looks for state 2 then changes (`getCrackTipPosition`, `getNbBrokenNodes`, the energy integrator's tip window, `launchCrack`), and the 2D example `mode_II_slip_weakening.cc` arrests its crack. With an exactly zero normal load (question 8) the flags are those of the default build.
-- A run needs about 0.58 of the memory: at 4096x4096 about 164 GB instead of about 283 GB (extrapolated from 1024x1024), which fits the 235 GB of a 32-core request for both production laws. Speed was the same at 1 and 4 threads and 10 to 20% higher at 16 threads on a 16-core machine (measured before the code was reduced).
+- A run needs about 0.58 of the memory: at 4096x4096 about 163 GB instead of about 283 GB (extrapolated from 1024x1024), which fits the 235 GB of a 32-core request for both production laws. Speed was the same at 1 and 4 threads and 10 to 20% higher at 16 threads on a 16-core machine (measured before the code was reduced).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../figures/single-precision-history-dark.svg">
@@ -88,7 +90,7 @@ Needed: a tolerance in metres, or the test as it is?
 
 ### 56. Do your rate-and-state runs ever treat the two sides differently?
 
-A model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, which the rate and state law always does. The rate-and-state production case then needs about 0.54 of the memory, about 152 GB at 4096x4096, inside a 32-core request, and a 3D step takes 0.72 to 0.89 of the time on a 16-core machine. Results are unchanged.
+A model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, which the rate and state law always does. The rate-and-state production case then needs about 0.54 of the memory, about 153 GB at 4096x4096, inside a 32-core request, and a 3D step takes 0.72 to 0.89 of the time on a 16-core machine. Results are unchanged.
 
 A program that treats the two sides differently (`setVelocities` or `setDisplacements` on one side, a load written into the bottom load field, restart files whose two histories are not mirror images) gets the second engine at the first step where the bottom side is no longer the mirror image. Its results are the same; its memory is that of two engines from then on, added at that step. Nothing is printed when it happens, so a job should be sized for two engines unless the program is known to keep the mirror.
 
@@ -133,11 +135,13 @@ Needed: whether to repair them, and whether your published results used these fi
 
 Where: [`src/CMakeLists.txt:100-101`](https://gitlab.com/cracklet/cracklet/-/blob/64520a3cec59c8c3db0bd5d5636395d969005c71/src/CMakeLists.txt#L100-101).
 
-What goes wrong: upstream adds the OpenMP flags to `src/` only. Tests, examples and downstream projects are compiled without OpenMP, so pragmas in the headers vanish there, and with Apple clang and Homebrew libomp the OpenMP build does not compile (`omp.h` not found).
+What goes wrong: upstream adds the OpenMP flags to `src/` only, through `add_definitions`, without the include directory of the OpenMP target, so with Apple clang and Homebrew libomp the OpenMP build does not compile (`omp.h` not found). Tests, examples and downstream projects are compiled without OpenMP.
 
-Fork: in a multi-threaded build `src/CMakeLists.txt` links `OpenMP::OpenMP_CXX` publicly (commit [5d3f707](https://github.com/thomas0903/cracklet-fast/commit/5d3f707)), so code that includes the cRacklet headers is compiled with OpenMP. This is the one source incompatibility found: user code under `#ifdef _OPENMP` now compiles and runs, which exposed bug 12. The fork's own compile definitions are private and do not reach user code. The guard `compat_openmp_flags_reach_user_code` records the choice.
+Fork: this is a change the fork made. In a multi-threaded build `src/CMakeLists.txt` links `OpenMP::OpenMP_CXX` publicly (commit [5d3f707](https://github.com/thomas0903/cracklet-fast/commit/5d3f707)), so code that links cRacklet in CMake is compiled with OpenMP. This is the one source incompatibility found: user code under `#ifdef _OPENMP` now compiles and runs, which exposed bug 12. The fork's own compile definitions are private and do not reach user code. The guard `compat_openmp_flags_reach_user_code` records the choice.
 
-Needed: keep the public link, or go back to upstream's behaviour, which breaks the Apple clang build again? Related: class sizes changed, so code compiled against upstream must be recompiled ([what changes for your programs](../changes.md#your-programs)); is that acceptable?
+Public is a choice, not a need: no installed header contains an OpenMP pragma or depends on `_OPENMP` beyond including `omp.h`. With the link made `PRIVATE`, the library, upstream's C++ tests and the example `single_asp_3d.cc` built with Apple clang and Homebrew libomp, and the tests passed (macOS ARM, 4 December 2026); only the fork's unit tests, which include `omp.h` themselves, failed to build, and the guard above failed. A public link keeps a future OpenMP pragma in an inline header function working in user code.
+
+Needed: does upstream want the public link, a private link of the same target, which also fixes the Apple clang build, or its own behaviour? Related: class sizes changed, so code compiled against upstream must be recompiled ([what changes for your programs](../changes.md#your-programs)); is that acceptable?
 
 ### 20. Two models cannot exist at the same time
 
