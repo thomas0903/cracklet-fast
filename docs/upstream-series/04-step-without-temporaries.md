@@ -1,20 +1,14 @@
 ## One pass over the fields per stage of the time step
 
-The jump fields, the displacement update, the loads and the addition of the load to the stress each walk the points once, in memory order, writing into fields allocated once, instead of building temporary `CrackProfile` objects with operators. The traction spectrum is written straight into the input of the backward FFT. The cohesive laws compute the velocities of a point in one pass, without allocating small vectors per point. Release builds add `-fno-math-errno`.
+The jump fields, the displacement update, the loads and the addition of the load to the stress each walk the points once, in memory order, into fields allocated once, instead of building temporary `CrackProfile` objects. The traction spectrum is written straight into the input of the backward FFT (`CrackProfile::getSpectrum`). The cohesive laws compute a point's velocities in one pass without allocating per point; a contact law of a user type keeps the two passes. Release builds add `-fno-math-errno`.
 
-Why: these loops were a large share of a step once the convolution is fast; each temporary profile is an allocation and a pass over every point. The fork has no separate number for this branch.
+Why: {{speed-04}}
 
-What a user sees: nothing. The loops are written for a block of points `[begin, end)` (here all the points), so that branch 10 can share them between threads.
+What a user sees: nothing. The loops are written for a block of points, through a helper that runs them as one block: a maintainer who takes this branch without 10 keeps that one-block indirection.
 
-Results: bitwise identical to the branch before at 1 and 4 threads. Each value is computed with the same operations, in separate statements where clang would otherwise fuse a product into a sum.
-Speed and memory: fewer passes and no temporaries; no measurement of this piece alone.
+Results: the test programs write the same bytes as with the branch before, at 1 and 4 threads; each value keeps its operations, in separate statements where clang would fuse them.
 
-How to review:
-- `src/spectral_model.cc`: `computeJumpFieldsOfPoints`, `updateDisplacements`, `computeStress`.
-- `src/cohesive_law.cc`: `velocityLoop` against upstream's two passes of `computeVelocities`; a contact law of a user type keeps the two passes.
+How to check: the test programs; the fork compared the bytes with [`tools/compare_test_outputs.sh`](https://github.com/thomas0903/cracklet-fast/blob/main/tools/compare_test_outputs.sh).
 
-How to check: `tools/compare_test_outputs.sh` of the fork between this branch and the one before, at 1 and 4 threads: `IDENTICAL`.
-Size: 12 files, 238 lines added, 58 removed.
-Tests: the upstream test programs; no new test, since nothing a user can see changes.
-Depends on: 03 (the FFT buffer accessor).
-Brings on its own: a little speed; mainly the shape the threaded loops of branch 10 need.
+Size: library +238 -58 lines, tests none, in 4 commits.
+Needs: 03 (the checks in `CrackProfile`).

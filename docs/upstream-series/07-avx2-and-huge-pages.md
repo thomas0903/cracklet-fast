@@ -1,20 +1,14 @@
 ## AVX2 version of the sweep, huge pages for the engine
 
-Two small switches on the engine of branch 06. Where compiler and linker accept `target_clones` (x86-64 ELF), the sweep is compiled for baseline x86-64 and for x86-64-v3 (AVX2 with FMA), and the loader picks one. On Linux the engine asks for transparent huge pages for its large arrays, unless `CRACKLET_HUGE_PAGES=0`.
+Two changes to the engine of 06, one commit each. Where the compiler and the linker accept `target_clones` (x86-64 ELF), the sweep is built for baseline x86-64 and for x86-64-v3 (AVX2, FMA), and the loader picks one. On Linux the engine asks for transparent huge pages for its large arrays before it touches them.
 
-Why: a build for baseline x86-64 uses 128-bit vectors; the baseline sweep is 22% slower at one thread and 7 to 8% at 16 ([dropped pieces](https://github.com/thomas0903/cracklet-fast/blob/main/docs/appendix/design-details.md#dropped-in-the-reduction)). Without huge pages a run took 4 to 22% longer on the benchmark machine ([huge pages](https://github.com/thomas0903/cracklet-fast/blob/main/docs/appendix/measurements.md#huge-pages)).
+Why: {{speed-07}}
 
-What a user sees:
-- `-DCRACKLET_HAVE_TARGET_CLONES=OFF` builds the baseline only (needed for ThreadSanitizer builds).
-- `CRACKLET_HUGE_PAGES=0` turns the hint off, for machines with fragmented memory, where finding huge pages costs set-up time.
+What a user sees: `-DCRACKLET_HAVE_TARGET_CLONES=OFF` builds the baseline only (ThreadSanitizer builds need it). `CRACKLET_HUGE_PAGES=0`, read when the first engine is built, turns the hint off for machines with fragmented memory, where it costs set-up time.
 
-Results: huge pages change no result. The AVX2 version gives the same bits on every AVX2 machine. Against the baseline version, on an AVX2 machine with GCC 13, 27 restart files of the test programs change by at most 3.2e-13 of their largest value (multiply-adds); every printed output is the same. Built with `-DCRACKLET_HAVE_TARGET_CLONES=OFF`, the branch gives the bits of the branch before.
-Speed and memory: as above; memory unchanged.
+Results: huge pages change no result. On an AVX2 machine with GCC 13, the AVX2 version changes the same 27 restart files by at most 3.2e-13; built without clones, the branch writes the bytes of 06. Under Intel SDE, an AVX2 and an AVX-512 CPU give the same bits.
 
-How to review: `src/CMakeLists.txt` (the probe), the attribute on `modalConvolutionSweep`, `adviseHugePages`.
+How to check: build once with `-DCRACKLET_HAVE_TARGET_CLONES=OFF` and compare the test outputs with the default build (the fork used [`tools/compare_test_outputs.sh`](https://github.com/thomas0903/cracklet-fast/blob/main/tools/compare_test_outputs.sh)).
 
-How to check: the fork's `tools/check_instruction_sets.sh` runs a build under Intel SDE as AVX2 and AVX-512 CPUs and requires the same bits; `tools/compare_test_outputs.sh` against branch 06.
-Size: 3 files, 78 lines added, 5 removed.
-Tests: no unit test; the fork's CI runs the SDE check.
-Depends on: 06.
-Brings on its own: the speed above.
+Size: library +78 -5 lines, tests none, in 2 commits.
+Needs: 06.

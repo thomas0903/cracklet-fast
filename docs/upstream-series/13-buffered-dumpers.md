@@ -1,18 +1,14 @@
 ## Dumpers write their values in a few large writes
 
-A text dump inserted each value into the stream and a binary dump wrote each value with its own call. The values of a dump are now formatted into a 64 KB buffer (`std::to_chars`, which gives the characters of the stream in the classic locale) and written in a few calls; a contiguous binary dump is one write. A stream that a program changed (locale, flags, width) gets each value inserted as before. `endl` also flushes binary files, so every file holds complete dumps.
+The values of a text dump are formatted into a 64 KB buffer and written in a few calls, reals with `std::to_chars` where the standard library has it for doubles; a stream whose state a program changed (locale, flags, width) gets every value inserted as before. A binary dump of contiguous values is one write. `endl` also flushes binary files, so a file holds complete dumps while the dumper is open.
 
-Why: output-heavy runs spent much of their time in the dumpers; the fork has no number for this piece on the slimmed code.
+Why: {{speed-13}}
 
-What a user sees: faster output, the same bytes.
+What a user sees: the same file bytes; binary files complete after each dump.
 
-Results: bitwise identical to the branch before at 1 and 4 threads, output files included.
-Speed and memory: faster dumps; memory unchanged.
+Results: the test programs write the same bytes as with the branch before, at 1 and 4 threads.
 
-How to review: `writeValues` and `streamMatchesFormatValue` in `src/data_dumper.cc`.
+How to check: `ctest -R DumperOutput`: text dumps equal what the stream writes, binary dumps the raw values, changed streams fall back, a binary file is complete after `endl`.
 
-How to check: `ctest -R DumperOutput`: text dumps of edge cases and random bit patterns equal what the stream writes, binary dumps the raw values, changed streams fall back.
-Size: 4 files, 257 lines added, 11 removed; 145 added in the library.
-Tests: two tests in `tests/unit/test_data_dumper.cc`.
-Depends on: 12 in the stack; it needs only 01 and 02.
-Brings on its own: faster output.
+Size: library +144 -10 lines, tests +130 -1, in 1 commit.
+Needs: 12 in the stack. Can be taken after 02.

@@ -1,20 +1,22 @@
 ## Small library bug fixes
 
-Ten fixes of the library, one commit each, none of which changes the output of a test program. Each commit can be taken or left alone.
+Thirteen fixes in eleven commits (two commits carry two related fixes: the two header problems, and `setV0` with its restart), each with a regression test where one can be written:
+- the tip searches read one point past the end of a row;
+- field restart files were neither checked when written nor when read;
+- a points dumper lost values on some grid sizes (49 elements, for one);
+- a dump to a name without dumper crashed;
+- `CrackProfile` in Python accepted indices outside the profile;
+- setters read short vectors past their end;
+- `setV0` wrote past `V_0`, and a 2D-to-3D restart gave every row half of `V_0`;
+- a bimaterial model could ask for the kernel file of another Poisson ratio;
+- a closed crack without a contact law used an uninitialised strength;
+- a missing include guard and a non-inline specialisation; a `memcpy` onto itself.
 
-Why: fixes upstream bugs 1, 25, 26, 31, 34d, 34e, 34f, 34g, 34h, 34i, 36 and 40 ([list](https://github.com/thomas0903/cracklet-fast/blob/main/docs/appendix/upstream-bugs-and-questions.md#fixed-in-the-fork)): reads and writes past the end of arrays (tip searches, `setV0`, a 2D-to-3D restart of `V_0`, the Python `CrackProfile` index, setters given short vectors), unchecked restart files, a points dumper that loses values on some grid sizes, a segmentation fault for an unknown dumper name, the wrong kernel file name for some bimaterial models, an uninitialised contact strength, a missing include guard.
+What a user sees: an error with a message instead of a crash or a silent read out of bounds.
 
-What a user sees:
-- Errors with a message where the code read or wrote out of bounds or crashed: a short vector given to a setter, a short or unwritable restart file, an unknown dumper name; `IndexError` in Python.
-- A points dumper writes every value on every grid size; a bimaterial model reads the kernel files of its own Poisson ratios.
+Results: the test programs write the same bytes as with the branch before, at 1 and 4 threads.
 
-Results: bitwise identical to the branch before at 1 and 4 threads: no test program reaches these bugs.
-Speed and memory: unchanged.
+How to check: `ctest -R 'TipPosition|RestartFiles|PointsDumper|DataDumper|SetterVectorSizes|RateAndStateV0|SpectralModelKernelFiles'` and `test_pybind_2d.py`.
 
-How to review: one commit at a time; each has its own short test.
-
-How to check: `ctest -R 'TipPosition|RestartFiles|SetterVectorSizes|RateAndStateV0|SpectralModelKernelFiles|PointsDumper|DataDumper'`, and `test_pybind_2d.py`.
-Size: 20 files, 896 lines added, 13 removed; 103 lines added in the library, the rest tests.
-Tests: `tests/unit/test_tip_position.cc`, `test_restart_file_errors.cc`, `test_setter_vector_sizes.cc`, `test_rate_and_state_v0.cc`, `test_spectral_model_kernel_files.cc`, `test_data_dumper.cc`, and a Python test.
-Depends on: 01, for tests that can fail. The fixes apply to upstream alone.
-Brings on its own: the fixes.
+Size: library +103 -13 lines, tests +550, in 11 commits.
+Needs: 01, for tests that fail; the fixes alone apply to the current code.
