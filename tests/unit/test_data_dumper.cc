@@ -6,6 +6,8 @@
 /* -------------------------------------------------------------------------- */
 #include <gtest/gtest.h>
 #include "data_dumper.hh"
+#include "spectral_model.hh"
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -58,4 +60,23 @@ TEST(PointsDumper, WritesEveryValueOfEachField) {
   std::ifstream written(file);
   const std::vector<Real> values{std::istream_iterator<Real>(written), {}};
   EXPECT_EQ(values, (std::vector<Real>{3. * point, 3. * point + 1, 3. * point + 2, 0.5}));
+}
+
+/* -------------------------------------------------------------------------- */
+void dumpToFileWithoutDumper() {
+  const std::string dir = "data_dumper/unknown_file/";
+  std::filesystem::create_directories(dir);
+  const Real nu = 0.33, mu = 3e9, rho = 1200;
+  SpectralModel model({32, 1}, 10, {1.0, 0.}, nu, 2 * mu * (1 + nu), std::sqrt(mu / rho), 100,
+                      "Data dumper test", dir);
+  model.initModel();
+  DataDumper dumper(model);
+  dumper.initDumper("known.cra", _top_velocities);
+  dumper.dump("unknown.cra");
+}
+
+// A dump to a file name that has no dumper stops with a message
+TEST(DataDumperDeathTest, DumpOfUnknownFileIsAnError) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(dumpToFileWithoutDumper(), "No dumper writing to unknown.cra");
 }

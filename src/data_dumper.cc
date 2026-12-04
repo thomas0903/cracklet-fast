@@ -58,6 +58,11 @@ void IntegratorsDumper::dump() {
 
 /* -------------------------------------------------------------------------- */
 void DataDumper::dump(std::string filename) {
+  if (dumper.find(filename) == dumper.end()) {
+    std::stringstream err;
+    err << "No dumper writing to " << filename << " !";
+    cRacklet::error(err);
+  }
   dumper[filename]->dump();
   dumper[filename]->endl();
   printTime(filename);
