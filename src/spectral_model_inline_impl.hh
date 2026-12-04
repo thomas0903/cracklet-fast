@@ -324,7 +324,6 @@ inline SpectralModel::~SpectralModel(){
     }
     delete[] U_top;
     delete[] U_bot;
-    delete[] F_k;
   }
 
   delete convo_manager_top;

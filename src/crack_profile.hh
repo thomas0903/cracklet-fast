@@ -92,6 +92,12 @@ public:
   void stridedFFT(Real * output, UInt stride);
   // compute a backward FFT from half spectrum (mean set as {0,0}) to a real strided profile
   void backwardFFT(Real * input, UInt stride);
+  // compute a backward FFT of the spectrum written in getSpectrum(), means included
+  void backwardFFT();
+  // the spectrum, output of the forward FFT and input of the backward FFT:
+  // three components of n[1]*(n[0]/2+1) modes, each starting with its mean,
+  // as {re,im} pairs. NULL without initFFT. The backward FFT overwrites it.
+  Real * getSpectrum() {return reinterpret_cast<Real *>(data_fft);}
   // return the array of values
   std::vector<Real> & getValues(){return heights;}
   const std::vector<Real> & getValues() const {return heights;}

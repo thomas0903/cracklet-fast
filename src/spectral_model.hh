@@ -389,7 +389,7 @@ private:
   Real *h11u1 = NULL, *h22u2, *h33u3, *h12u1, *h12u2, *h12u3, *h13u3, *h11u3, *h33u1;
   // Arrays allocated to store Fourier decomposition of the current
   // displacements field
-  Real *U_top = NULL, *U_bot = NULL, *F_k = NULL;
+  Real *U_top = NULL, *U_bot = NULL;
   // Number of convolution kernel per domain used by the model
   UInt nb_kernels;
   // Plan for the Fastest Fourier Transform in the West

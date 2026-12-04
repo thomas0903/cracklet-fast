@@ -208,7 +208,6 @@ void SpectralModel::initModel(Real reset_beta, bool blank) {
 
     U_top = new Real[2*(total_nele_fft-1)*dim]();
     U_bot = new Real[2*(total_nele_fft-1)*dim]();
-    F_k = new Real[2*total_nele_fft*dim];
   }
   else
     h11u1 = NULL;
@@ -600,7 +599,8 @@ void SpectralModel::computeStress() {
 
   for (UInt side = 0; side < 2; ++side) {
    
-    Real * F_it(F_k);
+    // The traction spectrum goes into the input of the side's backward FFT
+    Real * F_it = stresses[side].getSpectrum();
 
     if (interface_dim==2)
       computeConvolutions<2>(F_it, side);
@@ -609,15 +609,27 @@ void SpectralModel::computeStress() {
 
     for (UInt d = 0; d < dim; ++d) {
       for (UInt img = 0; img < 2; ++img) {
-	*(F_k+d*(total_nele_fft*2)+img)=0.0;
+	*(F_it+d*(total_nele_fft*2)+img)=0.0;
       }
     }
 
-    stresses[side].backwardFFT(F_k, dim); 
-    stresses[side] *= normalize;
-    stresses[side] += loads[side];
-    
-  }  
+    stresses[side].backwardFFT();
+  }
+
+  // normalization of the FFT and addition of the load in one pass
+  auto addLoadsOfPoints = [&](UInt begin, UInt end) {
+    for (UInt side = 0; side < 2; ++side) {
+      Real * stress = stresses[side].getValues().data();
+      const Real * load = loads[side].getValues().data();
+      for (UInt k = begin*dim; k < end*dim; ++k) {
+        // separate statements, see computeJumpFieldsOfPoints
+        const Real dynamic_stress = stress[k]*normalize;
+        stress[k] = dynamic_stress + load[k];
+      }
+    }
+  };
+
+  forEachPointBlock(total_n_ele, addLoadsOfPoints);
 }
 
 /* -------------------------------------------------------------------------- */
