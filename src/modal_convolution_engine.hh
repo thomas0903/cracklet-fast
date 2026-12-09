@@ -338,17 +338,15 @@ private:
   RestartFileOutcome readRestartValues(std::ifstream & file, UInt nb_2d_modes,
                                        Real scaling_2d, Visit visit, UInt & step) const;
 
-  // Run body(engine, engine index, mode) for every mode of every engine (all
-  // with the same modes), the threads taking chunks of modes as they become
-  // free; serial below the threshold of the summed work(engine, mode)
+  // Run body(engine, engine index, mode) for every mode of every engine, in
+  // contiguous ranges of equal total work(engine, mode); serial below the threshold
   template <class Work, class Body>
   static void forEachMode(const std::vector<ModalConvolutionEngine *> & engines, Work work,
                           Body body);
-  // Same with one range of equally many modes per thread, the same ranges at
-  // every call with the same team; serial below the threshold of total_work
+  // Same with the same work for every mode
   template <class Body>
-  static void forEachModeEvenly(const std::vector<ModalConvolutionEngine *> & engines,
-                                Idx total_work, Body body);
+  static void forEachModeEvenly(const std::vector<ModalConvolutionEngine *> & engines, Idx work,
+                                Body body);
 
   /* ------------------------------------------------------------------------ */
   /* Accessors                                                                */
@@ -398,6 +396,9 @@ private:
   std::vector<KernelRows> kernel_rows;
   // Number of samples pushed so far
   UInt nb_pushes;
+  // Scratch of forEachMode (one value per thread), kept to avoid allocations
+  std::vector<Idx> split_work;
+  std::vector<Idx> split_bounds;
 };
 
 /* -------------------------------------------------------------------------- */
