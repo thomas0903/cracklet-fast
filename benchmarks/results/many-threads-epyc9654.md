@@ -182,6 +182,8 @@ What this shows:
 
 What it does not show: a two-socket Ice Lake node has a remote distance of about 20 and a socket link with much less bandwidth than local memory, so remote accesses cost more there than between the nodes of one EPYC socket. Interleaving over two sockets sends half of all accesses over that link; it may lose there, and the mislocated half of each history that `touch` fixes may cost more. Both are cheap to try on a cluster node: one run with `numactl --interleave=all` and bound threads, one without, and, if the first-touch change is made in `main`, one with it.
 
+A two-socket Ice Lake node of the maintainers' cluster tried both on 8 December 2026 ([measurements](../../docs/appendix/measurements.md#the-maintainers-cluster-node)): interleaving made the fork 1.2x to 1.4x faster at 16, 32 and 64 threads (one run each), and the work-balanced split, which places each history near the thread that sweeps it, was 1.08x to 1.11x faster than the dynamic schedule at 64 threads and came back into `main`.
+
 Advice for a user on a two-socket node: set `OMP_PROC_BIND=close` and `OMP_PLACES=cores` and one thread per core, and compare one run with `numactl --interleave=all` against one without.
 
 ## AVX-512 clone and compilers

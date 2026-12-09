@@ -2,7 +2,11 @@
 
 `bench_node.sh` measures upstream cRacklet at commit [64520a3](https://gitlab.com/cracklet/cracklet/-/commit/64520a3cec59c8c3db0bd5d5636395d969005c71) against cracklet-fast on one node. It clones both codes, builds them on the compute node, runs the two 3D production cases (`mode2_slip_weakening_3d` and `mode2_rate_state_3d`, described in `../README.md`) at 16, 32 and 64 OpenMP threads in several binding variants, compares the fields of the fork with those of upstream, and writes one text report. Its defaults are for Jed, the EPFL cluster run by SCITAS. The script is plain bash and also runs on a Linux machine without SLURM.
 
-The script and the code it measures are pinned to the tag `cluster-run-1`, so that what runs is what was tested; `main` moves.
+The script and the code it measures are pinned to the tag `cluster-run-1`, so that what runs is what was tested; `main` moves. This page stays the record of what ran; the optional jobs C and D at the end of [the jobs](#two-optional-jobs-interleaved-memory) use the same script on newer code.
+
+## What the first run gave
+
+On 8 December 2026 a maintainer ran the default job, job A and job B below on Jed, each to completion with no failure. At 1024x1024 the fork was 17x to 21x faster than upstream on 16 threads, 23x to 27x on 32 and 29x to 39x on 64, with fields within 6.1e-13 of upstream's. `numactl --interleave=all` made the fork another 1.2x to 1.4x faster, in single runs; the huge page hint changed nothing. In A the work-balanced split was 1.08x to 1.11x faster at 64 threads, so `main` took it back (tag `cluster-run-2`). In B rate and state at 4096x4096 peaked at 142 GiB on a 32-core request and took about 0.54 s per step. The three jobs took 0.75, 0.5 and 0.25 of the time `estimate` printed. Every row: [measurements](../../docs/appendix/measurements.md#the-maintainers-cluster-node).
 
 ## Quick start on Jed
 
@@ -26,7 +30,7 @@ STATUS: check only, no measurements; no failures
 and the line under `== Check` is `Result: correctness: PASS`. Then submit the measurements:
 
 ```sh
-ACCOUNT=<lab account> bash bench_node.sh submit         # a whole node for about 7 h, 64 threads at most
+ACCOUNT=<lab account> bash bench_node.sh submit         # a whole node for about 7 h (it took 5 h 08), 64 threads at most
 ```
 
 If the first line says anything else, or the check line is not `Result: correctness: PASS`, do not submit: run `bash bench_node.sh pack` and send us the file it names. The report's last section says what failed.
@@ -54,23 +58,21 @@ The factor 16 is an extrapolation. Upstream's time per grid point stayed the sam
 
 ### Two more jobs: the thread schedule and the memory of rate and state
 
-Three jobs, in this order, each after the one before has ended:
+Three jobs ran in this order, each after the one before had ended:
 
-1. The default job above: how much faster the fork is than upstream on your node, at 16, 32 and 64 threads, and with which thread binding and memory placement. Its upstream rows also tell `estimate` how fast your cores are.
-2. A: whether the way the fork hands its Fourier modes to the threads costs time on two sockets.
-3. B: whether a rate-and-state production run, 4096x4096, fits a 32-core request.
+1. The default job above: how much faster the fork is than upstream on your node, at 16, 32 and 64 threads, and with which thread binding and memory placement.
+2. A: whether the way the fork hands its Fourier modes to the threads costs time on two sockets. It did, at 64 threads.
+3. B: whether a rate-and-state production run, 4096x4096, fits a 32-core request. It does.
 
-The 4096x4096 jobs above are separate and need only the default job before them; their commands start with an `unset` line for the settings of A and B.
+The 4096x4096 jobs above are separate and need only the default job before them; their commands start with an `unset` line for the settings of the other blocks. Each job has its own `WORK_DIR` and its own archive.
 
-From each job, send the archive that `bash bench_node.sh pack` names; each job has its own `WORK_DIR`, so there are three.
+Why A. At the start of each block of 16 steps `cluster-run-1` shares the modes between threads with a dynamic schedule: a thread that is done takes the next chunk. Until pull request [#77](https://github.com/thomas0903/cracklet-fast/pull/77) the fork gave each thread a fixed range of equal work, which in a run with one convolution engine, as with rate and state, keeps each thread on the part of the history it first wrote. That had never been measured at 32 or 64 threads or on two sockets. A timed `cluster-run-1` against the same code with only that change reverted, both cases at 1024x1024, 16, 32 and 64 threads, five repetitions. Found: the same time at 16 and 32 threads, the fixed split 1.08x (rate and state) and 1.11x (slip weakening) faster at 64, fields bitwise identical. By the rule under "Reading A", the fork took the fixed split back (pull request [#91](https://github.com/thomas0903/cracklet-fast/pull/91), tag `cluster-run-2`).
 
-Why A. At the start of each block of 16 steps the fork shares the modes between threads with a dynamic schedule: a thread that is done takes the next chunk. Until pull request [#77](https://github.com/thomas0903/cracklet-fast/pull/77) it gave each thread a fixed range of equal work. On our 16-core single-socket machine the dynamic schedule is as fast or faster, but it was never measured at 32 or 64 threads or on two sockets. There the fixed split had one advantage in a run with one convolution engine, as with rate and state: each thread swept the part of the history it had first written, so that memory sat next to it. A times `main` against the same code with only that change reverted (the branch `schedule-balanced-split`), both cases at 1024x1024, 16, 32 and 64 threads, five repetitions, on one node.
-
-Why B. With rate and state the fork keeps one convolution engine, and at 4096x4096 it is expected to peak at about 142 GiB, against the 218.75 GiB of 32 cores x 7000 MiB. That figure is projected from 1024x1024. B makes the run: `main`, rate and state alone, 4096x4096, 32 threads on a 32-core request with the default memory per core.
+Why B. With rate and state the fork keeps one convolution engine, and at 4096x4096 it was projected from 1024x1024 to peak at about 142 GiB, against the 218.75 GiB of 32 cores x 7000 MiB. B made the run: rate and state alone, 4096x4096, 32 threads on a 32-core request with the default memory per core. Found: 142.2 GiB, and about 0.54 s per step at the end of 1000 steps.
 
 Both jobs time the fork only (`UPSTREAM_VARIANTS=none`); upstream still builds and runs in the check, as the reference of the smoke fields. They measure tags, not branches. A sets `FORK2_COMMIT=cluster-run-1-balanced-split`: `FORK2_COMMIT` builds a second commit next to `FORK_COMMIT`, and the job times both in turn, one repetition at a time in alternating order, so that both see the same node in the same state. The tags `cluster-run-1` and `cluster-run-1-balanced-split` are created together, the second on the branch `schedule-balanced-split` after the final `main` has been merged into it, so that the two differ by the reverted commit only. As for the default job, what runs is what was tested; a branch can move between two `prepare` runs, and a tag does not. `submit` refuses while any job of this script is queued, so run the blocks one after the other, each to its end. Each block starts with the same `unset` line, so that no setting of the block before carries over in the same shell.
 
-A (whole node, 1.8 h and about 127 core-hours by the estimate, 288 at most):
+A (whole node, 1.8 h and about 127 core-hours by the estimate, 288 at most; it took 52 minutes):
 
 ```sh
 unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT FIELD_DUMPS TIME_LIMIT
@@ -86,7 +88,7 @@ head -3 $WORK_DIR/report.txt    # STATUS: complete
 bash bench_node.sh pack         # send the file it names
 ```
 
-B (32 cores, 0.8 h and about 26 core-hours by the estimate, 80 at most):
+B (32 cores, 0.8 h and about 26 core-hours by the estimate, 80 at most; it took 11 minutes):
 
 ```sh
 unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT FIELD_DUMPS TIME_LIMIT
@@ -102,15 +104,59 @@ head -3 $WORK_DIR/report.txt    # STATUS: complete
 bash bench_node.sh pack         # send the file it names
 ```
 
-B's time limit is about twice what `submit` requires (2.5 against 1.2 h), because the fork's time at 4096x4096 has never been measured and may be up to twice the estimate. A new `WORK_DIR` holds no upstream timings, so `estimate` there assumes `CPU_FACTOR`.
+B's time limit was about twice what `submit` required (2.5 against 1.2 h), because the fork's time at 4096x4096 had never been measured. A new `WORK_DIR` holds no upstream timings, so `estimate` there assumes `CPU_FACTOR`.
 
-Reading A. Each case and thread count has a `cracklet-fast bound` row (`main`) and a `second commit bound` row (the reverted schedule), and the speedup of the second is main's time divided by its own: above 1, the old split is faster. `compare-fork2-bound.md` in the results directory has the full comparison. The field comparison runs without tolerance and says "fields bitwise identical" or gives the largest difference; a schedule changes which thread handles a mode, not what is computed, so a difference would be a finding. It does not spoil the timings. If the sessions section says a row was timed in more than one job, the job was stopped and resumed, perhaps on another node, and a difference of a few percent means little. What it means: if the old split is clearly faster at 32 or 64 threads (a speedup of about 1.03 or more in either case), the fork takes the old split back; if the two are within a few percent, the dynamic schedule stays. Repetitions spread by 2 to 7% in our final run, so read a difference as real only when the median speedup of the report and the speedup of the fastest repetitions (the column `speedup (min)` of `compare-fork2-bound.md`) agree; the time of every repetition is in the `results.json` files of the archive.
+Reading A. Each case and thread count has a `cracklet-fast bound` row (`cluster-run-1`) and a `second commit bound` row (the fixed split), and the speedup of the second is the first's time divided by its own: above 1, the fixed split is faster. `compare-fork2-bound.md` in the results directory has the full comparison, with the column `speedup (min)` for the fastest repetitions; the field comparison runs without tolerance, since a schedule changes which thread handles a mode, not what is computed. The rule, set before the run: if the fixed split is clearly faster at 32 or 64 threads (a speedup of about 1.03 or more in either case, in the medians and in the fastest repetitions), the fork takes it back; if the two are within a few percent, the dynamic schedule stays. The run gave 1.08 and 1.11 at 64 threads (1.09 and 1.13 for the fastest repetitions), with repetitions within 2%.
 
-Before B, look at the default job's report: its `cracklet-fast bound` row of `mode2_rate_state_3d` gives the fork's peak RSS at 1024x1024. About 8.9 GiB means one convolution engine, as expected; about 16.5 GiB means two, and then B needs about 264 GiB, more than the 218.75 GiB of 32 cores: do not submit B on 32 cores.
+Before B, the default job's `cracklet-fast bound` row of `mode2_rate_state_3d` showed 8.98 GiB at 1024x1024, the memory of one engine. With about 16.5 GiB, two engines, B would have needed about 264 GiB, more than 32 cores have.
 
-Reading B. The row gives the peak RSS, to read against 218.75 GiB and against "Memory this job may use" in the report, and the time loop, which divided by 1000 is the time per step on 32 cores; `sacct` in the archive gives MaxRSS too. If the job completes with its peak well under 218.75 GiB, rate-and-state runs of this size fit a 32-core request on your nodes. If the run is killed for lack of memory, its failure line says so, or names memory as a possible cause when the job cannot read the kernel's counters, and `sacct` shows `OUT_OF_MEMORY`: compare with the default job's row above. With about 8.9 GiB there, these runs need 64 cores, as slip weakening does; with about 16.5 GiB, the run took a second engine. The job stops at its memory check, after the builds and before the run, only if it may use less than 1.1 times the estimated peak, 157 GiB, well below what 32 cores should get: then do not resubmit, and send the archive, whose report says how much memory the job had and where that limit came from.
+Reading B. The row gives the peak RSS, to read against 218.75 GiB and against "Memory this job may use" in the report, and the time loop, which divided by 1000 is the time per step on 32 cores; `sacct` in the archive gives MaxRSS too. The run gave 142.2 GiB and a time loop of 623 s; the job's cores were spread over three of the node's four NUMA domains.
 
-The same settings time any other commit of the fork against `main`: put that commit's tag in `FORK2_COMMIT` in block A. `FORK_KIB_PER_POINT` gives the estimate and the memory checks the peak memory of a commit that needs more or less than `main`, and `FIELD_DUMPS=0` drops the field dump runs, one per commit and case, which at 4096x4096 add a long run per commit.
+The same settings time any other commit of the fork against `cluster-run-1`: put that commit's tag in `FORK2_COMMIT` in block A. `FORK_KIB_PER_POINT` gives the estimate and the memory checks the peak memory of a commit that needs more or less than `cluster-run-1`, and `FIELD_DUMPS=0` drops the field dump runs, one per commit and case, which at 4096x4096 add a long run per commit.
+
+### Two optional jobs: interleaved memory
+
+In the default job `numactl --interleave=all` made the fork 1.18x to 1.44x faster than one bound thread per core, but in one run per row, with the dynamic schedule of `cluster-run-1`, on a node the job had to itself. C and D say whether that holds with the code of `cluster-run-2`, which has the fixed split of A, with repetitions: C on a whole node at 1024x1024, D on a 32-core request of a shared node at 4096x4096, where the memory controllers of the other NUMA domains also serve other jobs. Neither runs upstream, so neither says whether upstream would gain from interleaving too.
+
+Both use the script you already have, the one of `cluster-run-1`. `FORK_COMMIT=cluster-run-2` makes `prepare` clone that tag, and the job builds and times it; like the other tags, `cluster-run-2` never moves. Run C, then D, each to its end; each block starts with the `unset` line and has a `WORK_DIR` of its own, and each gives one archive to send.
+
+C (whole node, 1.7 h and about 122 core-hours by the estimate, 216 at most; A, with as many runs, took half its estimate, so expect about 50 minutes):
+
+```sh
+unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT FIELD_DUMPS TIME_LIMIT
+export WORK_DIR=$SCRATCH/cracklet-bench-interleave FORK_COMMIT=cluster-run-2 UPSTREAM_VARIANTS=none
+export FORK_VARIANTS="bound interleave" REPS=5 TIME_LIMIT=03:00:00
+bash bench_node.sh prepare
+bash bench_node.sh estimate     # 30 runs per case, about 1.7 h, at least 2.5 h of time limit
+ACCOUNT=<lab account> bash bench_node.sh submit-check
+squeue -u $USER                 # wait until the check job has left the queue
+head -12 $WORK_DIR/report.txt   # STATUS: check only, no measurements; no failures; under == Check a line ending in PASS
+ACCOUNT=<lab account> bash bench_node.sh submit
+squeue -u $USER                 # wait until the job has left the queue
+head -3 $WORK_DIR/report.txt    # STATUS: complete
+bash bench_node.sh pack         # send the file it names
+```
+
+D (32 cores of a shared node, 2.4 h and about 76 core-hours by the estimate, 128 at most; B's run took 629 s, so expect about an hour for six runs):
+
+```sh
+unset FORK_COMMIT FORK2_COMMIT UPSTREAM_VARIANTS FORK_VARIANTS CASES NX NZ THREADS REPS EXCLUSIVE FORK_KIB_PER_POINT FIELD_DUMPS TIME_LIMIT
+export WORK_DIR=$SCRATCH/cracklet-bench-interleave-4096 FORK_COMMIT=cluster-run-2 UPSTREAM_VARIANTS=none
+export FORK_VARIANTS="bound interleave" CASES=mode2_rate_state_3d NX=4096 NZ=4096 THREADS=32 EXCLUSIVE=0 REPS=3 TIME_LIMIT=04:00:00
+bash bench_node.sh prepare
+bash bench_node.sh estimate     # 6 runs, about 2.4 h, at least 3.6 h of time limit
+ACCOUNT=<lab account> bash bench_node.sh submit-check
+squeue -u $USER                 # wait until the check job has left the queue
+head -12 $WORK_DIR/report.txt   # STATUS: check only, no measurements; no failures; under == Check a line ending in PASS
+ACCOUNT=<lab account> bash bench_node.sh submit
+squeue -u $USER                 # wait until the job has left the queue
+head -3 $WORK_DIR/report.txt    # STATUS: complete
+bash bench_node.sh pack         # send the file it names
+```
+
+The time limits are round values above the 1.5 times the estimate that `submit` requires. The estimates assume `CPU_FACTOR`, since a new `WORK_DIR` holds no upstream timings, and the first run took less than its estimates, so the limits leave a wide margin; the core-hours "at most" are those of a job that runs until its limit.
+
+Reading C and D. For each case and thread count the report has a `cracklet-fast bound` and a `cracklet-fast interleave` row, medians over the repetitions, and no speedup column, since nothing is compared with upstream or a second commit; the field comparison section says "none without upstream runs or a second commit" (the check still compares the smoke fields with upstream). The ratio to read is the `bound` time divided by the `interleave` time; every repetition is in the `results.json` files of `fork-bound/` and `fork-interleave/` in the archive. The job makes all `bound` runs first and then all `interleave` runs, so on the shared node of D a change in the neighbours' load between the two shows as a difference: compare it with the spread of the repetitions. Where `interleave` is faster by about 1.05x or more, in the medians and in the fastest repetitions, the fork's pages will advise it for that kind of job; where it is not, they will say so.
 
 ## What it does
 
@@ -258,7 +304,7 @@ Time: the estimate starts from the whole-run times at 16 threads on the benchmar
 | `submit` | `NX=4096 NZ=4096 THREADS=64 UPSTREAM_VARIANTS=bound FORK_VARIANTS=bound CASES=mode2_slip_weakening_3d` | 2, 2 | 13.9 h | 1000 | `TIME_LIMIT=1-00:00:00` |
 | `submit` | the same with `CASES=mode2_rate_state_3d` | 2, 2 | 14.7 h | 1060 | `TIME_LIMIT=1-00:00:00` |
 
-For 4096x4096, recompute after the default job (see [The 4096x4096 jobs](#the-4096x4096-jobs)); both cases in one job would take about 28 h.
+For 4096x4096, recompute after the default job (see [The 4096x4096 jobs](#the-4096x4096-jobs)); both cases in one job would take about 28 h. On Jed the first run's jobs took less than the estimate: the default job 0.75 of it, A 0.5 and B 0.25, mostly because runs at 32 and 64 threads are shorter than at 16, which the estimate does not assume, and because the builds and the check took minutes, not the half hour it adds.
 
 Cost: SCITAS bills jobs by the cores they are allocated, with memory beyond 7000 MiB per core counted as more cores, against a lab account; the debug QOS is free, so `submit-check` costs nothing. The full job asks for the whole node (`EXCLUSIVE=1`), which as far as the documentation shows is billed as 72 cores: about 6.8 h x 72 = 490 core-hours for the default job. A job that runs until its time limit is billed for all of it: at most 12 h x 72 = 864 core-hours for the default job. The scheduler accepts a job without `--account` and charges your default account; set `ACCOUNT` to choose. The whole node costs 12% more than 64 cores and keeps other jobs off the node's memory controllers, caches and remaining cores during the timings, which matters most for the 64-thread rows, where both codes are limited by memory bandwidth (`../results/many-threads-epyc9654.md`). Set `EXCLUSIVE=0` to share the node; the report's cores section then shows which cores the job got.
 
@@ -308,15 +354,19 @@ Not documented, or documented two ways, with what the script does if the assumpt
 - How fast a Jed core runs these codes: `CPU_FACTOR` is an assumption until the default job has timed upstream; the 1.5 margin on the time limit covers cores up to about twice as slow as the benchmark machine.
 - How long a 4096x4096 run takes: extrapolated from 1024x1024 and from 16 threads (see [The 4096x4096 jobs](#the-4096x4096-jobs)). After the default job, the 1.5 margin covers only this; with one case per job, a wrong guess loses one case's runs.
 
+The first run settled several of these: the scheduler accepted `--exclusive` and gave the job all 72 cores, a job without a memory option got 7000 MiB per core, and the default module names loaded (`gcc/13.2.0`, `cmake/3.27.9`, `fftw/3.3.10-openmp`, `gsl/2.7.1`, `python/3.11.7`, `py-numpy/1.26.4`).
+
 ## How it was tested
 
-The script has never run under SLURM. On the project's Linux benchmark machine (one socket, one NUMA node, ninja and no make, no SLURM, no module command), restricted to 4 cores, at 64x64 with 1 and 2 threads, for real: `prepare` (including a `FORK_COMMIT` that does not exist), `estimate`, `build`, `check`, `job` with all four variants, `prepare` at another fork commit followed by `job` (both codes rebuilt, results directory and `run.py`'s recorded commit both name the new commit), a changed `CMAKE_ARGS` (rebuilt), Ctrl-C and SIGTERM during a job (stopped, no process left behind), an unexpected exit of the shell during module loading (recorded with its exit status and step), the thread placement of the `site` and `bound` variants (`OMP_DISPLAY_AFFINITY`: unbound on the first N cores, one per core), and `pack`. The estimate's self-calibration was tried on a results file with a known ratio.
+Before the first run on Jed the script had never run under SLURM; there, on 8 December 2026, its three jobs ran without a failure. On the project's Linux benchmark machine (one socket, one NUMA node, ninja and no make, no SLURM, no module command), restricted to 4 cores, at 64x64 with 1 and 2 threads, for real: `prepare` (including a `FORK_COMMIT` that does not exist), `estimate`, `build`, `check`, `job` with all four variants, `prepare` at another fork commit followed by `job` (both codes rebuilt, results directory and `run.py`'s recorded commit both name the new commit), a changed `CMAKE_ARGS` (rebuilt), Ctrl-C and SIGTERM during a job (stopped, no process left behind), an unexpected exit of the shell during module loading (recorded with its exit status and step), the thread placement of the `site` and `bound` variants (`OMP_DISPLAY_AFFINITY`: unbound on the first N cores, one per core), and `pack`. The estimate's self-calibration was tried on a results file with a known ratio.
 
 Against stub `sbatch`, `squeue`, `scontrol`, `sinfo` and `sacct` commands written for the test, which print what the real ones print and run the job in the foreground with `SLURM_JOB_ID` set: `submit-check` and `submit`; refusals by `sbatch --test-only` and by the real submission; no `DefMemPerCPU` shown (noted, submitted); a time limit below 1.5 times the estimate; a job of the script already queued (`submit` and `prepare` refuse); a job given less memory than the estimate (stopped before measuring); a timed run that crashed, followed by the time limit later in the same variant (SIGUSR1 to the batch shell, then SIGTERM and SIGKILL to the job), and two resubmissions, after which the crash and the stop were still in the report, in `failures.txt` and in the results directory's `failures.txt`; and the time limit during the first run of a variant, followed by a resubmission that moved the directory aside and completed. The crash scenarios ran with the `run.py` of `main` and with the one that keeps failed runs on record across a resume; with the latter, a job after a crash reports no failure of its own, lists the crash under the earlier jobs, and lists the row with its crashed run.
 
 The settings `UPSTREAM_VARIANTS=none`, `FORK2_COMMIT` and `FORK_KIB_PER_POINT` were tested the same way on a 4-core machine with the same CPU, with `main` and another commit of the fork as the two commits: `prepare`, `check` (three builds, both smoke comparisons PASS), `job` with two variants and two repetitions (runs in the order fork, fork2, fork2, fork; fields bitwise identical), and `pack`. Against the stubs, also: a crash of a timed run of each commit, the time limit during a run of the second commit and a resubmission (the report then flags the rows timed in two jobs), an exit the script did not decide on between the two commits and during their comparison, a failed build of the second commit (the report shows no older verdict), a field of the second commit raised by one unit in the last place (reported as not bitwise identical, with the size of the difference), a misspelt or changed `FORK_COMMIT` or `FORK2_COMMIT` (refused until `prepare` has run with it), and the two settings naming one commit. In a cgroup of 700 to 900 MiB with `FORK_KIB_PER_POINT` set, a run was killed for lack of memory, with the cgroup's counters readable, hidden and unreadable, alone and followed by the time limit or by SIGTERM, and the time limit and SIGTERM alone: a failure line names memory only when the kernel counted a kill since the last failure line, the time limit is never blamed on memory, and with the counters unreadable a run killed or a SIGTERM names both possible causes. With none of the new settings, the job made the same report, files and log lines as before, apart from the timings, the host name in the report and the `NodeList` column asked of `sacct`.
 
 After the memory and time model of the fork was updated for its one-engine mode and the final run, again on the 4-core machine: every mode of the old and the new script with the default settings (through the stub commands where SLURM is needed) gave the same output, files, log lines and `sbatch` options, apart from the numbers of the estimate, the order of lines in the parallel build logs, and what depends on the timings (the times, the CPU time check and the speedup verdicts). The two blocks of [Two more jobs](#two-more-jobs-the-thread-schedule-and-the-memory-of-rate-and-state) were followed literally in one shell against the stubs, with a local copy of the repository carrying both tags, the second made as described there: the check jobs ran (A: three builds, two smoke comparisons PASS), and the full jobs were accepted but not run, since their settings are for a cluster node. With B's settings the old script refuses the job for memory (264 GiB estimated) and the new one accepts it (142.4 GiB against 218.75). A scaled down to 128x128 with two repetitions completed, ran the commits in the order fork, fork2, fork2, fork, and gave bitwise identical fields; B scaled down to 128x128 completed; B at 4096x4096 with less memory in the job than the scheduler showed stopped at the job's memory check. On the two-commit path, also again: a crashed timed run of each commit, the time limit during a run of the second commit followed by a resubmission, and an exit the script did not decide on between the two commits (followed by a resubmission) and during their comparison. With a test commit that gives the bottom side its own engine at step 20, B scaled down to 512x512 on 2 threads in a cgroup of 3200 MiB passed the job's memory check, and the kernel killed the run: its failure line, and the stop line of a SIGTERM that followed, named the memory limit as the cause with the kernel's counters readable and as a possible cause with them unreadable. The 4096x4096 commands were run in the same shell after block A and after block B, and estimated and submitted the job of the default `WORK_DIR` with none of their settings.
+
+Blocks C and D were followed on 9 December 2026 in a Docker container (Ubuntu 24.04, GCC 13.3, 14 cores, no SLURM, no module command), with the script of `cluster-run-1` and `FORK_COMMIT=cluster-run-2` as written, one block after the other in one shell: `estimate` with the settings as written (C: 30 runs per case, 1.7 h, at least 2.5 h of time limit; D: 6 runs, 2.4 h, at least 3.6 h, 76 core-hours), then the block scaled down (C: `NX=64 NZ=64 STEPS=300 THREADS="2 4" REPS=2`; D: `NX=128 NZ=128 STEPS=300 THREADS=4 REPS=2`), with `check` in place of `submit-check` and `job` in place of `submit`. Both checks passed, both jobs ended with `STATUS: complete; no failures`, the reports had one `bound` and one `interleave` row per case and thread count, and `pack` wrote both archives. The container's kernel has no NUMA support, so for these two runs a stand-in `numactl` on the `PATH` ran the program without a memory policy. With the real `numactl` there, every `interleave` run fails ("This system does not support NUMA policy") and the report lists it as a failure: the script checks only that `numactl` is installed. Jed's nodes have NUMA, and the default job ran its `interleave` rows there.
 
 ## When something fails
 

@@ -2,12 +2,13 @@
 # Speedup over the fork on one node, production runs at 4096x4096, 32 to 64 threads, as a range.
 # effort: the effort group of one person without AI (hours, days, weeks, months).
 # exact: yes if the results stay the same up to roundoff. kind: setting, code, hardware or approximation.
-# Ideas that are built (one engine for identical materials, the single-precision option) or were closed
-# (the normal history stored only where it is not zero) are no rows here.
+# Ideas that are built (one engine for identical materials, the single-precision option, memory on the
+# right socket) or were closed (the normal history stored only where it is not zero) are no rows here.
+# thread binding and placement: the top of the range is what interleaving gave once on the maintainers'
+# node on 8 December 2026 (1.18x to 1.44x, one run per point).
 label,effort,kind,exact,speed_lo,speed_hi
-thread binding and placement,hours,setting,yes,1.0,1.3
+thread binding and placement,hours,setting,yes,1.0,1.4
 build for the node,hours,setting,yes,1.0,1.1
-memory on the right socket,days,code,yes,1.0,1.4
 sweep in shared-row order,days,code,yes,1.0,1.25
 Newton solver (rate and state),days,code,yes,1.0,1.2
 two copies outside the engine,days,code,yes,1.0,1.1

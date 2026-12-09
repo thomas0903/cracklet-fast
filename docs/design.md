@@ -82,7 +82,7 @@ Lines and smaller planes keep upstream's FFTW plan for the whole grid, on one th
 - Each value is computed by one thread with the same operations; the split only decides which thread.
 - Every point loop gives each thread the same block of points (`pointBlockOfThisThread` in `src/point_threads.hh`), so a thread mostly reads what it last wrote.
 - One minimum number of points, `point_loop_min_points`, decides whether the point loops of `SpectralModel` and `CohesiveLaw` use threads. The viscoelastic and rate and state laws, whose points cost more, have smaller minimums.
-- At a block start the modes go to the threads in chunks under a dynamic schedule, since their work differs by orders of magnitude; between block starts each thread gets an equal range. Phases below `parallel_work_threshold` stay on one thread.
+- At a block start each thread gets one contiguous range of modes of equal total work, since the work of a mode differs by orders of magnitude; between block starts each thread gets an equal number of modes. The constructor zeroes the modes in ranges of equal history length, close to the block-start ranges once the histories are full, so in a run with one engine a thread sweeps the memory it first wrote, which the system placed near it. Phases below `parallel_work_threshold` stay on one thread.
 - A law, formulation or contact law of a user's type runs on one thread, in upstream's order (`CohesiveLaw::canUpdatePointsConcurrently`).
 - No region asks for fewer threads than the team: GCC's runtime would end and restart the threads left out.
 

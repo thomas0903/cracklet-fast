@@ -41,6 +41,7 @@ branches=(
   12-one-engine
   13-buffered-dumpers
   14-single-precision
+  15-balanced-mode-split
 )
 library=(src cmake CMakeLists.txt python examples get_release_info.sh)
 tooling=(benchmarks tests/compat tools .github docs)

@@ -9,8 +9,7 @@ Most important first:
 1. Should a load along one axis put exactly nothing on the others? `cos(M_PI/2)` is not zero, so every load at 90 degrees has a tiny normal part. With an exactly zero normal load, homogeneous slip-weakening runs would keep one convolution engine, as rate-and-state runs do (about half the memory), and the single-precision option would become safe for them. Results move at roundoff level and one reference file changes. [Question 8](#8-the-small-load-component-from-cosm_pi2).
 2. Is the step counter after a restart meant to be one step ahead? A paused and continued run is one step later in time than an uninterrupted one, and with `RegularizedCoulombLaw` its fields differ. [Question 27](#27-the-step-counter-after-a-restart-is-one-ahead).
 3. Are seven significant digits in the stored history acceptable for your science? That is the opt-in single-precision option, which brings a 4096x4096 run under a 32-core request; for homogeneous slip weakening only with an exactly zero normal load (decision 1). [Question 54](#54-is-a-single-precision-history-acceptable-for-your-science), with [question 55](#55-the-contact-test-compares-an-opening-in-metres-with-machine-epsilon) on the contact test it trips over.
-4. Do your rate-and-state runs ever treat the two sides differently? If they never do, they keep one engine for the whole run and fit a 32-core request at 4096x4096. [Question 56](#56-do-your-rate-and-state-runs-ever-treat-the-two-sides-differently), with the cheap check of [question 57](#57-does-fftw-on-your-nodes-keep-the-mirror-image).
-5. Would you run the cluster job on one of your nodes? Nothing has been measured on a two-socket node, at 32 or 64 threads on a quiet machine, or at 4096x4096. [Question 6](#6-would-you-run-bench_nodesh-on-one-node).
+4. Do your rate-and-state runs ever treat the two sides differently? If they never do, they keep one engine for the whole run and fit a 32-core request at 4096x4096, as the cluster run measured (142 GiB). [Question 56](#56-do-your-rate-and-state-runs-ever-treat-the-two-sides-differently); the FFTW of your nodes keeps the mirror image ([question 57](#57-does-fftw-on-your-nodes-keep-the-mirror-image)).
 
 The other open questions are smaller: whether upstream wants OpenMP linked publicly, as the fork does ([10](#10-openmp-reaches-the-library-sources-only)), repairing the K12 kernel files ([51](#51-wrong-samples-in-the-k12-kernel-files)), and those listed under [open questions](#open-questions).
 
@@ -26,7 +25,7 @@ Fifty-three bugs. Kinds: wrong results or output, results that vary with the thr
 
 Of the thirty fixed, 19 are crashes, undefined behaviour or wrong results in the library (1, 19, 21, 23, 26, 31, 34a to 34i, 36, 37, 38, 40; unchecked files counted as wrong results) and 11 are faults of the build, the tests or an example (9, 10, 12, 15 to 18, 25, 34j, 34k, 50). Bug 10 is fixed in the fork; whether upstream wants the fix is question 10.
 
-Questions that are not about a bug: 4, 5, 6, 7, 8, 11, 53, 54, 56, 57. [Answered or closed](#answered): 1, 2, 3, 30 and 35.
+Questions that are not about a bug: 4, 5, 6, 7, 8, 11, 53, 54, 56, 57. [Answered or closed](#answered): 1, 2, 3, 6, 30, 35 and 57.
 
 ## Open questions
 
@@ -90,25 +89,11 @@ Needed: a tolerance in metres, or the test as it is?
 
 ### 56. Do your rate-and-state runs ever treat the two sides differently?
 
-A model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, which the rate and state law always does. The rate-and-state production case then needs about 0.54 of the memory, about 153 GB at 4096x4096, inside a 32-core request, and a 3D step takes 0.72 to 0.89 of the time on a 16-core machine. Results are unchanged.
+A model with the same material on both sides keeps one convolution engine while the bottom side moves as the mirror image of the top side, which the rate and state law always does. The rate-and-state production case then needs about 0.54 of the memory, about 153 GB at 4096x4096 (142.2 GiB measured on your node), inside a 32-core request, and a 3D step takes 0.72 to 0.89 of the time on a 16-core machine. Results are unchanged.
 
 A program that treats the two sides differently (`setVelocities` or `setDisplacements` on one side, a load written into the bottom load field, restart files whose two histories are not mirror images) gets the second engine at the first step where the bottom side is no longer the mirror image. Its results are the same; its memory is that of two engines from then on, added at that step. Nothing is printed when it happens, so a job should be sized for two engines unless the program is known to keep the mirror.
 
 Needed: do your production programs do any of these? If not, they keep one engine for the whole run, and a 4096x4096 rate-and-state run needs 32 cores instead of 64.
-
-### 57. Does FFTW on your nodes keep the mirror image?
-
-One engine needs the forward FFT to turn the mirror image of the top field into the mirror image of the top spectrum, bit for bit (signs of exact zeros aside). That holds with FFTW 3.3.10 of Ubuntu 24.04 on x86-64 and with Homebrew's on ARM. Another FFTW build could round the two sides differently; results would stay the same, but the run would switch to two engines at the first step and lose the gain.
-
-Needed: the peak memory of one short run on one of your nodes, for example `/usr/bin/time -v ./bench_mode2_rate_state --nx 512 --nz 512 --steps 50` from the benchmark build with 16 threads. About 2.3 GB means FFTW keeps the mirror there, about 4.3 GB that it does not (measured on our machines).
-
-### 6. Would you run `bench_node.sh` on one node?
-
-`benchmarks/cluster/bench_node.sh` is written for your cluster from its public documentation. It builds both codes on the node, runs the two 3D production cases at 16, 32 and 64 threads with several thread and memory placements, and writes one report. It has never run under SLURM. The [cluster README](../../benchmarks/cluster/README.md) downloads it from the tag `cluster-run-1`, which pins the commit it measures.
-
-Needed: `bash bench_node.sh submit-check` (debug QOS, free) and, if it passes, `bash bench_node.sh submit` (a whole node for about 6.8 hours, about 490 core-hours by the script's estimate), then the archive that `bash bench_node.sh pack` writes. The 4096x4096 runs are one job per case, about 1000 core-hours each by an uncalibrated estimate, to run only after the default job has calibrated it ([cost table](../../benchmarks/cluster/README.md#run-time-memory-and-cost)).
-
-It would give the speedup on your hardware, whether interleaving memory over the two sockets helps, whether the huge-page default suits your nodes, and whether memory placement needs work on two sockets ([further work](further-work.md#memory-on-the-socket-that-uses-it)).
 
 ### 51. Wrong samples in the K12 kernel files
 
@@ -408,7 +393,7 @@ CMake 4 rejects it. Fork: 3.11, the project's own minimum (commit [d2abf47](http
 
 ## Answered
 
-The maintainers answered questions 1 to 3 on 2 December 2026; questions 30 and 35 were closed in the fork.
+The maintainers answered questions 1 to 3 on 2 December 2026 and question 6 on 8 December, by running the cluster job, which also answered question 57; questions 30 and 35 were closed in the fork.
 
 ### 1. Frictionless contact when overlap is prevented without a contact law
 
@@ -423,6 +408,14 @@ The engine sums upstream's terms in another order: results differ from upstream 
 Answer: the rate-and-state and slip-weakening laws, with `examples/005_friction/mode_II_rate_and_state.cc` (its `while` condition replaced by a step limit) and `mode_II_slip_weakening.cc` as representative, tcut 100, beta 0.2. Grids are powers of two, typically 4096x4096, and 20 000 steps is the lower bound. Their nodes have two Intel Xeon Platinum 8360Y (Ice Lake, 36 cores each) and up to 512 GB; one task per node with 16, 32 or 64 OpenMP threads, at most 7 GB per requested core (7000 MiB in SLURM: 117, 235 or 470 GB for 16, 32 or 64 cores), `OMP_NUM_THREADS` equal to the cores requested.
 
 This led to the production benchmark cases, the removal of the AVX-512 sweep, tests above 16 threads, and the cluster job of question 6.
+
+### 6. Would you run `bench_node.sh` on one node?
+
+Asked: whether you would run `benchmarks/cluster/bench_node.sh`, pinned to the tag `cluster-run-1`, on one of your nodes. Answer: a maintainer ran its default job and the two further jobs of the [cluster recipe](../../benchmarks/cluster/README.md) on 8 December 2026, all complete with no failure. On a Jed node the fork was 17x to 21x faster than upstream at 1024x1024 on 16 threads, 23x to 27x on 32 and 29x to 39x on 64, with fields within 6.1e-13 of upstream's; the work-balanced split of the modes was 1.08x to 1.11x faster at 64 threads and came back; interleaving the memory made the fork 1.2x to 1.4x faster again, in single runs; the huge page hint changed nothing; a 4096x4096 rate-and-state run peaked at 142 GiB on a 32-core request ([measurements](measurements.md#the-maintainers-cluster-node)). The 4096x4096 jobs against upstream were not run. Two optional jobs in the recipe would check interleaving with repetitions.
+
+### 57. Does FFTW on your nodes keep the mirror image?
+
+Asked: whether the forward FFT of your nodes turns the mirror image of the top field into the mirror image of the top spectrum, bit for bit, which one engine needs. Answer, from the cluster run: it does with Jed's module `fftw/3.3.10-openmp`. The rate-and-state case peaked at 8.98 GiB at 1024x1024, 0.39 of upstream's and the memory of one engine (two need about 16.5 GiB), and at 142.2 GiB at 4096x4096.
 
 ### 30. A user contact law that writes the fields of other points
 

@@ -1,6 +1,6 @@
 # How cracklet-fast got faster
 
-This page explains where the speed of cracklet-fast comes from, for readers new to this code and to high-performance computing. The original cRacklet is "upstream", this repository "the fork". On the 3D production cases the fork is about 15 to 20 times faster at 1024x1024 on 16 threads, the largest grid measured, and 12 to 27 times at 256x256 on 1 to 16 threads. The speedup falls as the grid grows, and the maintainers' 4096x4096 was not measured. Two gains multiply: each step needs far less work, and many threads stay busy.
+This page explains where the speed of cracklet-fast comes from, for readers new to this code and to high-performance computing. The original cRacklet is "upstream", this repository "the fork". On a node of the maintainers' cluster the fork runs the two 3D production laws at 1024x1024 17 to 21 times faster than upstream on 16 threads and 29 to 39 times on 64; a 4096x4096 run, the maintainers' usual size, was timed for the fork only. On a 16-core machine the 3D production cases are 12 to 27 times faster at 256x256 on 1 to 16 threads. Two gains multiply: each step needs far less work, and many threads stay busy.
 
 ## What does the program compute?
 
@@ -83,4 +83,5 @@ On the slip-weakening production case at 256x256, the gain on one thread times t
 ## Where do the gains run out?
 
 - 2D models on four threads or more: a 2D step is too short to share.
-- Larger grids, and what was never measured: 4096x4096 and two-socket nodes ([results](results.md#larger-grids)).
+- Larger grids: the speedup falls from 256x256 to 1024x1024, and upstream was never timed at 4096x4096 ([results](results.md#larger-grids)).
+- Memory placement on a node with several memory domains: on the maintainers' node, spreading the memory over all domains with `numactl --interleave=all` made the fork up to 1.4 times faster again, in single runs ([results](results.md#the-maintainers-cluster-node)).

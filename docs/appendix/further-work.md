@@ -6,7 +6,9 @@ Gains are estimates from the code's bytes and operations and public hardware fig
 
 ## Done since
 
-Two ideas of the first list are built. One engine for identical materials serves both sides while the bottom moves as the mirror image of the top; rate-and-state runs keep it throughout and measured about 0.54 of the memory and 0.72 to 0.89 of the time per 3D step on 16 cores, bit for bit, so a 4096x4096 run fits a 32-core request (slip weakening only with a zero normal load, [question 8](upstream-bugs-and-questions.md#8-the-small-load-component-from-cosm_pi2)). The opt-in single-precision history measured about 0.58 of the memory, results within about 1e-6 ([question 54](upstream-bugs-and-questions.md#54-is-a-single-precision-history-acceptable-for-your-science)).
+Three ideas of the first list are built. One engine for identical materials serves both sides while the bottom moves as the mirror image of the top; rate-and-state runs keep it throughout and measured about 0.54 of the memory and 0.72 to 0.89 of the time per 3D step on 16 cores, bit for bit, so a 4096x4096 run fits a 32-core request (slip weakening only with a zero normal load, [question 8](upstream-bugs-and-questions.md#8-the-small-load-component-from-cosm_pi2)). The opt-in single-precision history measured about 0.58 of the memory, results within about 1e-6 ([question 54](upstream-bugs-and-questions.md#54-is-a-single-precision-history-acceptable-for-your-science)).
+
+Memory on the socket that uses it: at a block start each thread again gets one range of modes of equal work, and the constructor zeroes the modes in ranges of equal history length, so in a one-engine run a thread sweeps the history it first wrote, which the system placed near it. Against the dynamic schedule it replaced, on the maintainers' two-socket node: the same time at 16 and 32 threads, 1.08x faster with rate and state and 1.11x with slip weakening at 64 threads, bit for bit ([measurements](measurements.md#job-a-the-split-of-modes-between-threads)). It cost 117 lines added and 55 removed in the engine.
 
 ## Overview
 
@@ -15,11 +17,10 @@ Speed is at 4096x4096 on 32 to 64 threads against the fork on the same node; mem
 | Idea | Speed | Memory | Results | Effort | Verdict |
 |---|---|---|---|---|---|
 | [Sweep in shared-row order](#sweep-in-the-order-of-shared-kernel-rows) | 1.0x to 1.25x | none | bit for bit | 3 to 5 days | measure first |
-| [Memory on the right socket](#memory-on-the-socket-that-uses-it) | 1.0x to 1.4x, two sockets | none | bit for bit | 2 to 4 days | if the cluster run shows a loss |
 | [Two copies outside the engine](#two-copies-outside-the-engine) | 1.0x to 1.1x | −0.8 GB | bit for bit | 3 to 7 days | if a profile shows them |
 | [Newton solver](#the-rate-and-state-newton-solver) | 1.0x to 1.2x, rate and state | none | same | 3 to 7 days | count iterations first |
 | [Energy totals, restart files on threads](#energy-totals-and-restart-files-on-threads) | none for production | none | same | 2 to 7 days | for such programs only |
-| [Binding and placement](#settings-that-cost-no-code) | avoids losses of 0 to 30% | none | bit for bit | hours | now |
+| [Binding and placement](#settings-that-cost-no-code) | 1.2x to 1.4x from interleaving, measured once | none | bit for bit | hours | check, then use |
 | [A build for the node](#settings-that-cost-no-code) | 1.0x to 1.1x | none | same | hours | measure |
 | [Several runs per node](#settings-that-cost-no-code) | 1.3x to 2.5x more 3D runs | none | bit for bit | none | advice |
 | [Cut-off 50](#approximations) | 1.3x to 1.6x | −120 GB | change | a study | after a convergence study |
@@ -52,10 +53,6 @@ Upstream spends 85% of a one-thread step in the history convolutions (3D asperit
 
 Modes with the same kernel weights share a row of the kernel table, but the sweep visits them far apart, so each reads the row again. Sweeping them together keeps the same sums and could cut the sweep's memory traffic by a third: up to a quarter of a run on 64 threads. Cost: bookkeeping in the hottest loop. Verdict: measure the sweep's memory counters on 64 threads first.
 
-## Memory on the socket that uses it
-
-Linux places a page on the socket of the thread that first writes it. Each engine zeroes its modes in equal ranges per thread, while the push and the sweep hand chunks of modes to whichever thread is free (a dynamic schedule), so on two sockets a mode's history can sit on the other socket from the thread that sweeps it. The fix would bring back a fixed split of modes, the same for zeroing and every push. Gain: nothing on one socket, up to about 1.4x on two at 64 threads if the link between sockets limits the run. Cost: tens of lines. Verdict: on a two-socket node, first measure whether the dynamic schedule costs anything (the `bound` and `interleave` rows of the cluster job, `numastat` during a run); build this only for a gap above about 5%.
-
 ## Two copies outside the engine
 
 Each side's spectrum is copied after the forward FFT (about 0.8 GB per step at 4096x4096, `CrackProfile::stridedFFT`), and `increaseTimeStep` computes the jump fields again. Gain: a few percent. Cost: the engine would depend on the FFT buffer's layout, and skipping the second jump pass needs a flag, since a program may change fields between the calls of a step. Verdict: only if a profile shows them.
@@ -70,9 +67,9 @@ Energy totals are summed on one thread; the production programs register none. R
 
 ## Settings that cost no code
 
-- Binding and placement: one bound thread per core (`OMP_PROC_BIND`, `OMP_PLACES=cores`), `spread` against `close` at 64 threads, memory interleaved or not. On one socket of a 96-core AMD server binding and interleaving each gained about a tenth (measured); the cluster job runs most variants.
+- Binding and placement: one bound thread per core (`OMP_PROC_BIND`, `OMP_PLACES=cores`), `spread` against `close` at 64 threads, memory interleaved or not. On the maintainers' node binding gained nothing (threads left unbound, as the cluster sets them, were as fast or up to 10% faster), and `numactl --interleave=all` made the fork 1.2x to 1.4x faster at 16, 32 and 64 threads, also at 16 threads on one NUMA domain, since the pages then reach the memory controllers of all four domains (one run per point, a node the job had to itself, the dynamic schedule; [measurements](measurements.md#default-job)). On a shared node those controllers also serve other jobs, so the gain there is open. The huge page hint gives nothing on that cluster, which gives huge pages to every allocation.
 - A build for the node: only the sweep has an AVX2 version. Everything built for the node (`-march=native` in `CMAKE_CXX_FLAGS`), a newer GCC or a tuned FFT library could each give 0 to 10%, with roundoff changes.
-- Several runs per node: the last 48 threads gain far less than the first 16, so four 3D runs on 16 cores do more work than one on 64.
+- Several runs per node: the last 48 threads gain far less than the first 16 (on the maintainers' node 64 threads ran 1.8x to 1.9x faster than 16), so four 3D runs on 16 cores do more work than one on 64.
 
 ## Approximations
 
@@ -92,13 +89,13 @@ Measured and rejected ideas (other block lengths, AVX-512, padded kernel rows, F
 
 ## What we would do, in order
 
-First measure on the maintainers' node:
+The first step, the cluster job of [question 6](upstream-bugs-and-questions.md#6-would-you-run-bench_nodesh-on-one-node), ran on 8 December 2026: the speedup on the maintainers' node, the balanced split taken back, interleaving worth trying. Next, on the same node:
 
-1. The cluster job of [question 6](upstream-bugs-and-questions.md#6-would-you-run-bench_nodesh-on-one-node): both laws at 16, 32 and 64 threads, with and without binding, interleaving and huge pages. It shows whether two sockets and the dynamic schedule cost anything.
-2. If possible, a second job: `spread`, a build for the node, a profile, `numastat` at 64 threads.
-3. One 4096x4096 run of each law at 64 threads.
+1. Check interleaving with the current code and repetitions, on a whole node at 1024x1024 and on a 32-core request at 4096x4096: jobs C and D of the [cluster recipe](../../benchmarks/cluster/README.md#two-optional-jobs-interleaved-memory).
+2. A profile of both laws at 64 threads, with `numastat`, to see where the time and the remote memory traffic go.
+3. If the maintainers want a measured speedup at their size, the 4096x4096 jobs against upstream, one per law.
 
-Then: the best settings in the job scripts; memory on the right socket if two sockets lose; the shared-row order if kernel rows come from memory; the copies and the solver if a profile shows them. The rule is to push past 10x only for free wins that keep the code readable, so stop there unless a measurement shows a clear gain for little code.
+Then: interleaving in the job scripts if it holds; the shared-row order if kernel rows come from memory; the copies and the solver if a profile shows them. The rule is to push past 10x only for free wins that keep the code readable, so stop there unless a measurement shows a clear gain for little code.
 
 ## Sources
 

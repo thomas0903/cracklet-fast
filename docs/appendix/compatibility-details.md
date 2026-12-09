@@ -249,4 +249,4 @@ Settings the library does not read but that matter on many-core nodes, from meas
 
 - `OMP_NUM_THREADS` equal to the number of cores of the job, one thread per core.
 - `OMP_PROC_BIND=close` and `OMP_PLACES=cores`. Unbound threads were slower, and many times slower when other jobs shared some cores, because every barrier waits for the slowest thread.
-- `numactl --interleave=all` (or the list of the threads' NUMA nodes) gained at 32 and 64 threads on that server. On a two-socket node it may help less or lose; compare one run with it and one without on each kind of machine. `benchmarks/cluster/bench_node.sh` makes that comparison.
+- `numactl --interleave=all` (or the list of the threads' NUMA nodes) gained at 32 and 64 threads on that server. On a two-socket node of the maintainers' cluster it made the fork 1.2x to 1.4x faster at 16, 32 and 64 threads on 8 December 2026, one run per point on a node the job had to itself ([measurements](measurements.md#default-job)); not yet confirmed with repetitions, so compare one run with it and one without on each kind of machine. `benchmarks/cluster/bench_node.sh` makes that comparison.

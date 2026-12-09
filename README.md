@@ -3,7 +3,7 @@ cRacklet: a spectral boundary integral method library for interfacial rupture si
 
 ## About this fork
 
-This repository is cracklet-fast, a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) at commit `64520a3` with the same results within roundoff, API, Python module, output and restart files. On the maintainers' three 3D production cases it is about 15x to 20x faster at 1024x1024 on 16 threads, the largest grid measured, and 12x to 27x at 256x256 on 1 to 16 threads; the speedup falls as the grid grows, and 4096x4096 was not measured.
+This repository is cracklet-fast, a fork of [cRacklet](https://gitlab.com/cracklet/cracklet) at commit `64520a3` with the same results within roundoff, API, Python module, output and restart files. On a node of the maintainers' cluster (two Intel Xeon sockets, 72 cores) the two 3D production laws at 1024x1024 run 17x to 21x faster than upstream on 16 threads, 23x to 27x on 32 and 29x to 39x on 64, and a 4096x4096 rate-and-state run fits a 32-core request (142 GiB, about 0.54 s per step). On a 16-core machine the three production cases are 12x to 27x faster at 256x256 on 1 to 16 threads.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/speedup-production-3d-dark.svg">

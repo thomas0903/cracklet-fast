@@ -695,7 +695,7 @@ def fig_epyc9654_speedup(data, theme):
     lo, hi = min(map(speedup, rows)), max(map(speedup, rows))
     title = f"On one socket of a 96-core server the fork stays {lo:.0f}x to {hi:.0f}x faster at 16, 32 and 64 threads"
     subtitle = ("rough_surface_3d 1024x1024, 600 steps, whole run, AMD EPYC 9654 shared with "
-                "other users; 64 threads bound, two runs each. Two sockets: not measured.")
+                "other users; 64 threads bound, two runs each.")
     fig, (ax,) = new_figure(theme, title, subtitle, height=4.2, legend_rows=1)
     width = 0.36
     x = range(len(rows))
@@ -709,6 +709,52 @@ def fig_epyc9654_speedup(data, theme):
     ax.set_ylabel("Wall time (seconds)")
     horizontal_grid(ax, theme)
     add_legend(fig, [swatch("upstream", theme.upstream), swatch("fork", theme.fork)], ncol=2)
+    return fig
+
+
+CLUSTER_CASES = ["mode2_slip_weakening_3d", "mode2_rate_state_3d"]  # the two laws of the cluster run
+
+
+def fig_cluster_speedup(data, theme):
+    """Speedup over upstream on the maintainers' cluster node, threads bound one per core."""
+    rows = rows_of(data["cluster-run"], variant="bound")
+    counts = sorted({r["threads"] for r in rows})
+    lo, hi = min(map(speedup, rows)), max(map(speedup, rows))
+    grows = all(speedup(a) < speedup(b) for c in CLUSTER_CASES
+                for a, b in zip(sorted(rows_of(rows, case=c), key=lambda r: r["threads"]),
+                                sorted(rows_of(rows, case=c), key=lambda r: r["threads"])[1:]))
+    first, last = counts[0], counts[-1]
+
+    def gain(code, case):
+        """Wall time at the first thread count over the best time at more threads."""
+        times = {r["threads"]: r[f"{code}_s"] for r in rows_of(rows, case=case)}
+        return times[first] / min(t for n, t in times.items() if n > first)
+
+    upstream_gain = max(gain("upstream", c) for c in CLUSTER_CASES)
+    fork_gain = min(gain("fork", c) for c in CLUSTER_CASES)
+    title = (f"On the maintainers' two-socket node: {fmt_speedup(lo)}x to {fmt_speedup(hi)}x at "
+             f"{rows[0]['grid']}" + (", more with more threads" if grows else ""))
+    subtitle = (f"Whole run, {rows[0]['steps']} steps, one bound thread per core, one run per point, "
+                f"2 x Intel Xeon Platinum 8360Y. Beyond {first} threads upstream gains at most "
+                f"{fmt_factor(upstream_gain)}x, the fork at least {fmt_factor(fork_gain)}x.")
+    fig, (ax,) = new_figure(theme, title, subtitle, height=4.9, legend_rows=1, right=0.45)
+    handles = []
+    for i, case in enumerate(CLUSTER_CASES):
+        color, marker = theme.series[i], MARKERS[i]
+        case_rows = rows_of(rows, case=case)
+        plot_speedup_series(ax, theme, case_rows, color, marker)
+        # Labels below the lower line and above the higher one
+        below = i == min(range(len(CLUSTER_CASES)),
+                         key=lambda k: sum(map(speedup, rows_of(rows, case=CLUSTER_CASES[k]))))
+        for r in case_rows:
+            ax.annotate(f"{fmt_speedup(speedup(r))}x", xy=(r["threads"], speedup(r)),
+                        xytext=(0, -15 if below else 9), textcoords="offset points", ha="center",
+                        va="center", fontsize=9.5, color=theme.ink)
+        handles.append(series_handle(case, color, marker, theme))
+    add_legend(fig, handles, ncol=2)
+    thread_axis(ax, counts)
+    target_line(ax, theme)
+    speedup_axis(ax, theme, top=40, bottom=0)
     return fig
 
 
@@ -1080,6 +1126,7 @@ FIGURES = {
     "memory-4096": fig_memory_4096,
     "intel-icelake": fig_intel_icelake,
     "epyc9654-speedup": fig_epyc9654_speedup,
+    "cluster-speedup": fig_cluster_speedup,
     "epyc9654-scaling": fig_epyc9654_scaling,
     "epyc9654-huge-pages": fig_epyc9654_huge_pages,
     "speedup-progress": fig_speedup_progress,
