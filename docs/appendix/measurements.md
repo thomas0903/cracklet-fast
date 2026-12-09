@@ -1,6 +1,6 @@
 # Measurements
 
-The numbers behind [results.md](../results.md), each with when and on what code it was taken. The final run is that of 4 December 2026, `main` at `5a3b17e`; its wall times and peak memory are in [final-run.csv](../figures/data/final-run.csv). The pages and tables as they were before the code was slimmed are at the tag [`pre-slim`](https://github.com/thomas0903/cracklet-fast/tree/pre-slim/docs).
+The numbers behind [results.md](../results.md), each with when and on what code it was taken. The final run on the 16-core machine is that of 4 December 2026, `main` at `5a3b17e`; its wall times and peak memory are in [final-run.csv](../figures/data/final-run.csv). The run on the maintainers' cluster node is that of 8 December 2026 ([below](#the-maintainers-cluster-node)). The pages and tables as they were before the code was slimmed are at the tag [`pre-slim`](https://github.com/thomas0903/cracklet-fast/tree/pre-slim/docs).
 
 ## Method
 
@@ -23,8 +23,9 @@ Where each target stands:
 | Memory at or below upstream's | Every case but `bimaterial_2d` (1.04) |
 | Same results up to roundoff | Met: at most 4.2e-12 of a field's largest value |
 | Intel Ice Lake | 10.2x to 14.7x, code of 2 December |
-| 32 and 64 threads | 11.3x to 12.2x on a shared server, code of 2 and 3 December |
-| Two sockets, 4096x4096 | Not measured |
+| 16, 32 and 64 threads on the maintainers' two-socket node | 17.2x to 38.8x at 1024x1024, cluster run of 8 December |
+| 32 and 64 threads elsewhere | 11.3x to 12.2x on a shared server, code of 2 and 3 December |
+| 4096x4096 | The fork alone: rate and state fits a 32-core request; upstream not run |
 
 ### The cases
 
@@ -64,6 +65,66 @@ The margins: upstream at different thread counts on small grids differs from its
 The tolerance is relative to the whole field on purpose: each value comes out of spectral sums over the whole field, so its roundoff scales with the field's maximum. Value by value, relative differences reach 5e-8 for values a millionth of the maximum.
 
 Every case passes at every thread count, with the same differences at each. The largest difference over the field's maximum is the last column of the tables below; the worst field is a velocity or traction, or for `asperity_restart_3d_output` an output file.
+
+## The maintainers' cluster node
+
+On 8 December 2026 a maintainer ran the three jobs of the [cluster recipe](../../benchmarks/cluster/README.md) on Jed, with upstream at `64520a3` and the fork at the tag `cluster-run-1`. All three completed with no failure. The rows of the default job: [cluster-run.csv](../figures/data/cluster-run.csv).
+
+The node: two Intel Xeon Platinum 8360Y, 72 cores, one thread per core, four NUMA domains of 18 cores (each socket split in two), about 128 GB per domain; transparent huge pages `always`, defrag `madvise`; RHEL 9.4, GCC 13.2.0, CMake 3.27.9, FFTW 3.3.10 (the OpenMP module). The fork's AVX2 sweep ran; the build has no AVX-512 version. A run with N threads used the first N cores: 16 threads one NUMA domain, 32 threads both domains of one socket (18 and 14 cores), 64 threads both sockets.
+
+### Default job
+
+Both laws at 1024x1024, 1000 steps, one run per row, on a node the job had to itself; 5 h 08 in all, against 6.8 h estimated. Wall time of the whole run in seconds, threads bound one per core (`bound`), and the speedup over upstream; `site` is the speedup with threads not bound, as the cluster sets them:
+
+| case | threads | upstream | fork | speedup | last fifth | `site` |
+|---|---:|---:|---:|---:|---:|---:|
+| `mode2_rate_state_3d` | 16 | 1317.6 | 61.3 | 21.5 | 22.3 | 21.4 |
+| `mode2_rate_state_3d` | 32 | 1107.6 | 41.8 | 26.5 | 30.4 | 27.4 |
+| `mode2_rate_state_3d` | 64 | 1317.7 | 34.0 | 38.8 | 46.9 | 37.2 |
+| `mode2_slip_weakening_3d` | 16 | 1253.1 | 73.0 | 17.2 | 16.2 | 17.1 |
+| `mode2_slip_weakening_3d` | 32 | 1106.4 | 48.6 | 22.7 | 23.4 | 22.3 |
+| `mode2_slip_weakening_3d` | 64 | 1131.8 | 39.0 | 29.0 | 28.3 | 36.4 |
+
+- Upstream is fastest at 32 threads, 1.13x to 1.19x faster than at 16, and at 64 threads takes 0.90 to 1.00 of its 16-thread time. Its CPU seconds per wall second are about 9 of 16, 14 to 15 of 32 and 28 to 31 of 64. The fork gets 1.5x faster from 16 to 32 threads and 1.2x from 32 to 64.
+- Peak memory: upstream 22.76 GiB with either law; the fork 8.98 GiB with rate and state (0.39, one convolution engine for the whole run with the cluster's FFTW) and 16.53 GiB with slip weakening (0.73, two engines).
+- Fields against upstream at 64 threads: largest difference 6.06e-13 of the field's maximum with rate and state (velocities), 2.2e-14 with slip weakening. Both pass.
+
+The fork's other variants, wall time in seconds, and the `bound` time divided by the `interleave` time:
+
+| case | threads | `bound` | `interleave` (`numactl --interleave=all`) | `bound` / `interleave` | `nohugepages` |
+|---|---:|---:|---:|---:|---:|
+| `mode2_rate_state_3d` | 16 | 61.3 | 48.1 | 1.27 | 61.9 |
+| `mode2_rate_state_3d` | 32 | 41.8 | 35.5 | 1.18 | 41.7 |
+| `mode2_rate_state_3d` | 64 | 34.0 | 25.1 | 1.35 | 34.3 |
+| `mode2_slip_weakening_3d` | 16 | 73.0 | 55.2 | 1.32 | 72.8 |
+| `mode2_slip_weakening_3d` | 32 | 48.6 | 40.5 | 1.20 | 49.3 |
+| `mode2_slip_weakening_3d` | 64 | 39.0 | 27.1 | 1.44 | 39.0 |
+
+- Interleaving: one run per row, on a node the job had to itself, with the dynamic schedule of `cluster-run-1`. Upstream was not run this way, so these ratios are no speedup over upstream; upstream may gain from interleaving too. Not tried: repetitions, the work-balanced split, a shared node, a long run.
+- `nohugepages` (`CRACKLET_HUGE_PAGES=0`) is within 1.5% of `bound` in every row: with huge pages set to `always`, the system gives them to every allocation without the hint.
+
+### Job A: the split of modes between threads
+
+The fork's dynamic schedule (`cluster-run-1`) against the work-balanced split (`cluster-run-1-balanced-split`), both laws at 1024x1024, 1000 steps, threads bound, five repetitions in alternating order; 52 minutes, against 1.8 h estimated. Median wall time in seconds:
+
+| case | threads | dynamic | balanced | dynamic / balanced | the same, fastest repetitions |
+|---|---:|---:|---:|---:|---:|
+| `mode2_rate_state_3d` | 16 | 61.0 | 61.9 | 0.99 | 0.99 |
+| `mode2_rate_state_3d` | 32 | 41.1 | 40.8 | 1.01 | 1.01 |
+| `mode2_rate_state_3d` | 64 | 33.7 | 31.2 | 1.08 | 1.09 |
+| `mode2_slip_weakening_3d` | 16 | 72.1 | 71.5 | 1.01 | 1.01 |
+| `mode2_slip_weakening_3d` | 32 | 47.7 | 47.7 | 1.00 | 1.00 |
+| `mode2_slip_weakening_3d` | 64 | 38.9 | 34.9 | 1.11 | 1.13 |
+
+Repetitions spread by less than 2%, and the fields of the two commits were bitwise the same. The recipe had set the rule before the run: take the balanced split back if it is about 1.03x faster or more at 32 or 64 threads. It is, at 64 threads with both laws, so `main` took it back on 9 December 2026 (117 lines added and 55 removed in the two engine files).
+
+### Job B: rate and state at 4096x4096
+
+The fork alone, 1000 steps, 32 threads on a 32-core request of a shared node, whose cores were spread over three of the four NUMA domains; 11 minutes, against 0.8 h estimated.
+
+- Whole run 629 s, time loop 623 s, last fifth of the steps 108.4 s: about 0.54 s per step, with histories about nine tenths full. At that rate a 20 000-step run would take about 3 hours; this is an extrapolation.
+- Peak memory 142.2 GiB, projected 142.4, against the 218.75 GiB of the request: one engine for the whole run, with about a third of the request to spare.
+- Upstream was not run at 4096x4096, so there is no measured speedup at that size, and the separate 4096x4096 jobs of the recipe were not run.
 
 ## Standard tier
 
@@ -117,7 +178,7 @@ Why the speedup falls with the grid, measured on 2 December 2026 on the code bef
 
 A core request on the maintainers' cluster gives 7000 MiB per core: 16, 32 and 64 cores are 117, 235 and 470 GB (109.4, 218.75 and 437.5 GiB). GB means 10^9 bytes, GiB 2^30.
 
-Peak memory per grid point is nearly constant at fixed `tcut` and `beta`, so a 4096x4096 run is projected linearly from the 1024x1024 runs of the final run: 22.1 KiB per point for upstream, 16.5 for the fork with two engines (slip weakening and the rough surface, 0.74 of upstream) and 8.9 with one engine (rate and state, 0.40). Single precision, measured on 3 December 2026, needs 0.58 of the default build.
+Peak memory per grid point is nearly constant at fixed `tcut` and `beta`, so a 4096x4096 run is projected linearly from the 1024x1024 runs of the final run (on the cluster the rate-and-state run peaked at 142.2 GiB against the 142.4 projected): 22.1 KiB per point for upstream, 16.5 for the fork with two engines (slip weakening and the rough surface, 0.74 of upstream) and 8.9 with one engine (rate and state, 0.40). Single precision, measured on 3 December 2026, needs 0.58 of the default build.
 
 | build | at 4096x4096 | smallest request |
 |---|---|---|
@@ -168,7 +229,7 @@ On 2 and 3 December 2026 one socket of a shared 96-core AMD EPYC 9654 server (Ze
 - Placement (`rough_surface_3d` 512x512, 32 and 64 threads), against threads bound with `OMP_PROC_BIND=close OMP_PLACES=cores`: unbound 10% slower at 32 and many times slower at 64; all memory on one node 37% and 78% slower; `numactl --interleave` 12% and 14% faster.
 - GCC 11 builds run the baseline sweep, 7 to 8% slower at 16 threads (the slimmed code dropped the fix).
 
-Not measured: two sockets, and the slimmed code's dynamic schedule of the modes at 32 to 64 threads (the work-balanced split it replaced kept each thread on the memory it had first touched in one-engine runs).
+Two sockets and the slimmed code's dynamic schedule at 32 to 64 threads were measured later, on the maintainers' node ([above](#the-maintainers-cluster-node)): the work-balanced split it had replaced was 1.08x to 1.11x faster at 64 threads and came back.
 
 ## Single precision
 
@@ -217,10 +278,11 @@ Below 2^16 points rows then columns was 6 to 10% slower on one thread and lost b
 
 ## Huge pages
 
-On Linux the engine asks for transparent huge pages for its history, partial sums and block buffer, unless `CRACKLET_HUGE_PAGES=0`. Results do not depend on it. Two measurements on the code before the slimming, which has the same hint:
+On Linux the engine asks for transparent huge pages for its history, partial sums and block buffer, unless `CRACKLET_HUGE_PAGES=0`. Results do not depend on it. Two measurements on the code before the slimming, which has the same hint, and one on the cluster:
 
 - On the benchmark machine, where huge pages are available, turning the hint off cost 4 to 22% of the whole run, most at 16 threads on larger grids.
 - On the 96-core server, whose memory was fragmented, every first write in an advised range tried to compact memory and nearly always failed: `rough_surface_3d` 1024x1024 took 55.1 s with the hint and 39.6 s without at 16 threads, all of it in set-up (16.0 against 1.3 s).
+- On the maintainers' node, where transparent huge pages are set to `always`, the runs without the hint were within 1.5% of those with it, set-up included ([cluster node](#default-job)).
 
 The hint stays on because the maintainers' runs are long: the cost is paid once, the gain in every step. Not measured: a long run on fragmented memory. [design-details.md](design-details.md#known-limits) says how to tell which case a machine is in.
 
@@ -240,7 +302,7 @@ Kept after measuring: threads in the viscoelastic law, the two sides side by sid
 
 ## Speed after each branch
 
-The [upstream series](../upstream-series.md) timed on 4 December 2026 on the 16-core cloud machine in one session: the three production cases at 256x256, the library of upstream and of each branch with the benchmark cases of `main`, wall time of the whole run, median of 3 to 5 repetitions, neighbours timed in A B B A order. Medians per branch: [series-speed.csv](../figures/data/series-speed.csv). Upstream's own 16-thread runs drifted by about 10% over the session, so the 16-thread ratios of upstream to 05 carry that much (with upstream's fastest runs the top is about 22x on slip weakening instead of 26x); the one-thread column spreads below 1%. 01 and 02 were not timed on their own, 03, 05 and 14 only at 16 threads.
+Branches 01 to 14 of the [upstream series](../upstream-series.md) timed on 4 December 2026 on the 16-core cloud machine in one session: the three production cases at 256x256, the library of upstream and of each branch with the benchmark cases of `main`, wall time of the whole run, median of 3 to 5 repetitions, neighbours timed in A B B A order. Medians per branch: [series-speed.csv](../figures/data/series-speed.csv). Upstream's own 16-thread runs drifted by about 10% over the session, so the 16-thread ratios of upstream to 05 carry that much (with upstream's fastest runs the top is about 22x on slip weakening instead of 26x); the one-thread column spreads below 1%. 01 and 02 were not timed on their own, 03, 05 and 14 only at 16 threads.
 
 Speedup over upstream after each branch:
 
@@ -278,3 +340,5 @@ Each branch against the branch below (above 1: faster; a star: the ranges of the
 | 14 | | | | 1.01 | 0.96 | 1.03 | 1.00; 0.58 to 0.62 with the single-precision history |
 
 The starred 16-thread ratios of 03, 04 and 05 are the machine's drift, not effects of those branches: 05 adds only a class that nothing calls, and a second batch gave 04 and 05 the same time. Peak memory is 1447 MiB for upstream to 05, 1075 MiB from 06 on and 586 MiB for rate and state from 12 on. Two smaller timings on the same machine, 5 interleaved runs each: 08 makes the 2D cases faster on one thread (`mode2_rate_state_2d` 1.57x, `mode2_slip_weakening_2d` 1.16x, `bimaterial_2d` 1.11x, standard grids) and changes nothing measurable on 16 threads; 13 makes one dump of a field of 65,536 values 3.5x faster as text (13.6 to 14.0 ms down to 3.9 ms) and 3.6x to 4.4x as binary (1.10 to 1.36 ms down to 0.31 ms), medians of 200 dumps, while the output case `asperity_restart_3d_output` stays within 2%.
+
+Branch 15 came later and was timed only on the maintainers' node, since that cloud machine no longer exists, so the figure of the series keeps fourteen points. It is the split that [job A](#job-a-the-split-of-modes-between-threads) timed against 14's dynamic schedule at 1024x1024: the same time at 16 and 32 threads, 1.08x faster with rate and state and 1.11x with slip weakening at 64 threads, the same peak memory and the same bits.

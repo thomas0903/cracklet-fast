@@ -1,6 +1,6 @@
 # History of the work
 
-How cracklet-fast was made, in three short phases, and where the full record is kept.
+How cracklet-fast was made, in three short phases and a run on the maintainers' cluster, and where the full record is kept.
 
 The work was done by AI coding agents under the direction of the repository's owner, who set the goals, the rules and every trade-off. One orchestrating agent planned the work and handed each change to an implementation agent, which delivered it as a pull request with its tests. Independent agents, some on other models, reviewed the larger changes before they were merged. Every change that touched the time step was compared with the code before it on a Linux machine, for identical results wherever it was meant to give them, and timed there.
 
@@ -20,6 +20,10 @@ The second phase looked for bugs, made the code easier to read, made CI faster a
 ## 4 December: the reduction
 
 The owner then asked for the smallest difference from upstream that keeps every gain, so that the maintainers can review each change. Every piece was weighed against what it gives on the production cases: a piece that gave less than about 2% there and cost real code was dropped, and each drop was reported with its cost. The library's difference from upstream (`git diff --shortstat 64520a3 -- src`) went from 31 files, 5270 lines added and 1053 removed, to 26 files, 3104 added and 416 removed (3097 and 417 after the leftovers the review of the upstream series removed). Each step was shown to give the same bits as before on Linux x86-64 (test outputs, field dumps and restart files), and three independent reviews read the reduced diff as a maintainer would. The documentation was condensed into the pages it has now.
+
+## 8 and 9 December: the cluster run
+
+A maintainer ran the three jobs of the [cluster recipe](../../benchmarks/cluster/README.md) on one of their Jed nodes, two Intel Xeon sockets with 72 cores: the default job, the split of modes between threads (A) and rate and state at 4096x4096 on 32 cores (B). All three completed with no failure. At 1024x1024 the fork was 17x to 39x faster than upstream at 16 to 64 threads, with the same fields, and the 4096x4096 run fit its request ([measurements](measurements.md#the-maintainers-cluster-node)). Job A showed the work-balanced split, dropped in the reduction, 8 to 11% faster at 64 threads, above the threshold the recipe had set before the run, so on 9 December `main` took it back and the upstream series got a fifteenth branch. The library's difference from upstream is now 3159 lines added and 417 removed. Interleaving the memory made the fork faster again, in single runs; two optional jobs in the recipe would check it.
 
 ## The full record
 

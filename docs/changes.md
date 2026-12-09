@@ -24,7 +24,7 @@ The C++ API and the Python module are upstream's, plus a few methods; output and
 
 ## Run-time settings
 
-On Linux the library asks for large memory pages; `CRACKLET_HUGE_PAGES=0` turns that off for short runs on machines with fragmented memory. On a many-core node, set `OMP_NUM_THREADS` to the job's cores and `OMP_PROC_BIND=close OMP_PLACES=cores`, and time `numactl --interleave=all` with and without; it was not measured on two sockets.
+On Linux the library asks for large memory pages; `CRACKLET_HUGE_PAGES=0` turns that off for short runs on machines with fragmented memory. On a many-core node, set `OMP_NUM_THREADS` to the job's cores and `OMP_PROC_BIND=close OMP_PLACES=cores`. On a node with several NUMA domains, `numactl --interleave=all` in front of the program is worth a try: on a two-socket node of the maintainers' cluster it made 1024x1024 runs 1.2x to 1.4x faster at 16 to 64 threads. That was one run per point, on a node the job had to itself, and is not yet confirmed.
 
 ## Inputs that now stop with an error
 
