@@ -1,0 +1,30 @@
+# Jed cluster node of the maintainers, 8 December 2026: 2 x Intel Xeon Platinum 8360Y (72 cores, four NUMA domains),
+# GCC 13.2, FFTW 3.3.10; upstream 64520a3 against the fork at the tag cluster-run-1; 1024x1024, 1000 steps, one run per row.
+# variant: bound = OMP_PROC_BIND=close OMP_PLACES=cores; site = threads not bound; interleave = bound and numactl --interleave=all;
+# nohugepages = bound and CRACKLET_HUGE_PAGES=0. Upstream ran site and bound only; the fork's other rows compare with upstream bound.
+# Times are whole runs in seconds (*_tail_s: the last fifth of the steps), rss in MiB.
+case,grid,steps,threads,variant,upstream_s,fork_s,upstream_tail_s,fork_tail_s,upstream_rss_mib,fork_rss_mib
+mode2_slip_weakening_3d,1024x1024,1000,16,bound,1253.08,73.01,247.36,15.24,23313,16922
+mode2_slip_weakening_3d,1024x1024,1000,32,bound,1106.36,48.65,224.44,9.59,23307,16920
+mode2_slip_weakening_3d,1024x1024,1000,64,bound,1131.77,38.98,208.50,7.37,23306,16919
+mode2_rate_state_3d,1024x1024,1000,16,bound,1317.63,61.34,258.08,11.56,23308,9199
+mode2_rate_state_3d,1024x1024,1000,32,bound,1107.61,41.79,207.77,6.84,23309,9200
+mode2_rate_state_3d,1024x1024,1000,64,bound,1317.68,34.00,264.60,5.64,23308,9197
+mode2_slip_weakening_3d,1024x1024,1000,16,site,1244.96,72.86,245.58,15.22,23314,16922
+mode2_slip_weakening_3d,1024x1024,1000,32,site,1032.19,46.30,195.78,9.33,23306,16921
+mode2_slip_weakening_3d,1024x1024,1000,64,site,1293.01,35.54,250.79,6.98,23303,16920
+mode2_rate_state_3d,1024x1024,1000,16,site,1314.86,61.54,257.32,11.60,23308,9198
+mode2_rate_state_3d,1024x1024,1000,32,site,1106.53,40.45,204.09,6.97,23310,9198
+mode2_rate_state_3d,1024x1024,1000,64,site,1243.54,33.42,223.37,5.80,23307,9196
+mode2_slip_weakening_3d,1024x1024,1000,16,interleave,,55.21,,11.65,,16922
+mode2_slip_weakening_3d,1024x1024,1000,32,interleave,,40.52,,8.44,,16921
+mode2_slip_weakening_3d,1024x1024,1000,64,interleave,,27.05,,5.56,,16919
+mode2_rate_state_3d,1024x1024,1000,16,interleave,,48.13,,8.87,,9199
+mode2_rate_state_3d,1024x1024,1000,32,interleave,,35.48,,6.28,,9199
+mode2_rate_state_3d,1024x1024,1000,64,interleave,,25.13,,4.14,,9198
+mode2_slip_weakening_3d,1024x1024,1000,16,nohugepages,,72.80,,15.21,,16921
+mode2_slip_weakening_3d,1024x1024,1000,32,nohugepages,,49.26,,9.67,,16920
+mode2_slip_weakening_3d,1024x1024,1000,64,nohugepages,,39.03,,7.35,,16920
+mode2_rate_state_3d,1024x1024,1000,16,nohugepages,,61.86,,11.66,,9199
+mode2_rate_state_3d,1024x1024,1000,32,nohugepages,,41.65,,6.82,,9199
+mode2_rate_state_3d,1024x1024,1000,64,nohugepages,,34.34,,5.73,,9196
